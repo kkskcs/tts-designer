@@ -1,0 +1,1643 @@
+"""Tests for the built-in web management UI and admin CRUD/upload endpoints."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from fastapi.testclient import TestClient
+
+from tts_designer.audio import encode_audio
+from tts_designer.config import Settings
+from tts_designer.engine import TTSEngine
+from tts_designer.manager import ModelManager
+from tts_designer.server import create_app
+from tts_designer.voices import VoiceRegistry
+
+
+def _make_sample_wav_bytes(duration_sec: float = 1.0, sample_rate: int = 16000) -> bytes:
+    t = np.linspace(0.0, duration_sec, int(sample_rate * duration_sec), endpoint=False)
+    audio = (0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    buf = io.BytesIO()
+    sf.write(buf, audio, sample_rate, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
+
+
+def _make_sample_mp3_bytes(duration_sec: float = 1.0, sample_rate: int = 24000) -> bytes:
+    t = np.linspace(0.0, duration_sec, int(sample_rate * duration_sec), endpoint=False)
+    audio = (0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    return encode_audio(audio, sample_rate, "mp3")
+
+
+def _build_admin_client(tmp_path: Path) -> TestClient:
+    profiles = tmp_path / "profiles.yaml"
+    profiles.write_text(
+        """
+default_voice: sohee
+voices:
+  sohee:
+    mode: custom_voice
+    speaker: Sohee
+    language: Korean
+    description: "Korean preset"
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+
+    settings = Settings(
+        _env_file=None,
+        voices_config_path=profiles,
+        presets_config_path=tmp_path / "presets.yaml",
+        history_dir=tmp_path / "history",
+        runtime_settings_path=tmp_path / "runtime.yaml",
+        project_root=tmp_path,
+        idle_timeout_seconds=0.0,
+    )
+    registry = VoiceRegistry(profiles, tmp_path)
+    manager = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda mid: {"id": mid},
+        cache_clearer=lambda: None,
+    )
+
+    def fake_transcriber(_audio_path: str, **_kwargs):
+        return {"text": "안녕하세요 테스트 음성입니다."}
+
+    engine = TTSEngine(settings, manager, registry, transcriber=fake_transcriber)
+    app = create_app(settings=settings, manager=manager, registry=registry, engine=engine)
+    return TestClient(app)
+
+
+def test_ui_html_and_static_assets(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    with client:
+        # GET / is accessible without Bearer header so the browser can load the UI
+        r = client.get("/")
+        assert r.status_code == 200
+        assert '<meta name="color-scheme" content="light dark">' in r.text
+        assert "<dialog" in r.text
+        assert "progress-panel" in r.text
+        assert "<progress" in r.text
+        assert "activity-log-list" in r.text
+        assert "vf-trim-waveform" in r.text
+        assert "duplicate-dialog" in r.text
+        assert "dup-trim-waveform" in r.text
+        assert "save-clone-dialog" in r.text
+        assert "sc-trim-waveform" in r.text
+        assert "result-drawer" in r.text
+        assert "studio-right-rail" in r.text
+        assert "btn-toggle-drawer" in r.text
+        assert "btn-toggle-log" in r.text
+        assert "btn-generate-label" in r.text
+        assert "activity-log-section" in r.text
+        assert "voice-page-size" in r.text
+        assert "btn-filter-favorite" in r.text
+        assert "btn-reload-voices" in r.text
+        assert "btn-close-drawer" not in r.text
+        assert "voice-sort" in r.text
+        assert "btn-open-clip" not in r.text
+        assert "clip-dialog" not in r.text
+        assert "btn-clip-result" not in r.text
+        assert "btn-copy-timings" not in r.text
+        assert "btn-save-as-clone" in r.text
+        assert "btn-download-audio" in r.text
+        assert "btn-download-timings" in r.text
+        assert "aliases-list" not in r.text
+        assert "btn-filter-published" in r.text
+        assert "btn-card-menu-publish" in r.text
+        assert "api-cat-published" in r.text
+        assert "api-snippet-lifecycle" in r.text
+        assert "btn-import-voice" in r.text
+        assert "voice-import-file" in r.text
+        assert "btn-card-menu-export" in r.text
+        assert "btn-card-menu-reveal" in r.text
+        assert "voice-search" in r.text
+        assert "pg-design-row" in r.text
+        assert "pg-tab-design" in r.text
+        assert "pg-tab-profile" in r.text
+        assert "pg-design-lang" not in r.text
+        assert "btn-clear-voice" not in r.text
+        assert "voxcpm2" not in r.text.lower()
+        assert "supertonic" not in r.text.lower()
+        assert "data-tooltip=" in r.text
+        assert "pop-tag" in r.text
+        assert "voices-pagination" in r.text
+        assert "result-empty" in r.text
+        assert 'data-filter-group="gender"' in r.text
+        assert "presets-dialog" in r.text
+        assert "btn-manage-scripts" in r.text
+        assert "btn-manage-designs" in r.text
+        assert '<textarea id="tts-instructions"' in r.text
+        assert "vf-display-name" in r.text
+        assert "vf-avatar-file" in r.text
+        assert "vf-mode-voxcpm2" not in r.text
+        assert "vf-supertonic-section" not in r.text
+        assert "tab-btn-studio" in r.text
+        assert "tab-btn-api" in r.text
+        assert "tab-btn-settings" in r.text
+        assert "panel-api" in r.text
+        assert "panel-settings" in r.text
+        assert "history-list" in r.text
+        assert "btn-expand-right" in r.text
+        assert "btn-collapse-right" not in r.text
+        assert "voices-rail-count" in r.text
+        assert 'data-profiles="open"' in r.text
+        assert "auth-dialog" not in r.text
+        assert "tts-designer" in r.text
+        assert "https://github.com/kkskcs/tts-designer" in r.text
+        assert "/llms.txt" in r.text
+        assert "/static/i18n.js" in r.text
+        assert "set-ui-lang" in r.text
+        assert "set-default-language" in r.text
+        assert "btn-expand-scripts" in r.text
+        assert "btn-expand-designs" in r.text
+        assert "btn-reset-local-storage" in r.text
+        assert "pf-design-language" in r.text
+        assert "tts-voice-mode" in r.text
+
+        from tts_designer.presets import PresetsFile
+        import yaml
+
+        defaults_path = (
+            Path(__file__).resolve().parent.parent
+            / "src"
+            / "tts_designer"
+            / "defaults"
+            / "presets.yaml"
+        )
+        defaults_parsed = PresetsFile.model_validate(
+            yaml.safe_load(defaults_path.read_text(encoding="utf-8"))
+        )
+        assert {s.language for s in defaults_parsed.scripts} == {
+            "English",
+            "Korean",
+            "Japanese",
+            "Chinese",
+        }
+        assert {d.language for d in defaults_parsed.voice_designs} == {
+            "English",
+            "Korean",
+            "Japanese",
+            "Chinese",
+        }
+
+        i18n_js = client.get("/static/i18n.js")
+        assert i18n_js.status_code == 200
+        en_loc = client.get("/static/locales/en.json")
+        ko_loc = client.get("/static/locales/ko.json")
+        assert en_loc.status_code == 200
+        assert ko_loc.status_code == 200
+        assert set(en_loc.json().keys()) == set(ko_loc.json().keys())
+
+        loc_list = client.get("/admin/locales")
+        assert loc_list.status_code == 200
+        locs = loc_list.json()["locales"]
+        assert locs[0] == {"code": "en", "name": "English"}
+        assert {"code": "ko", "name": "한국어"} in locs
+
+        h = client.get("/health")
+        assert h.status_code == 200
+        h_json = h.json()
+        assert h_json["stage"] == "idle"
+        assert "detail" in h_json
+        assert "progress" in h_json
+        assert "elapsed_seconds" in h_json
+
+        css = client.get("/static/app.css")
+        assert css.status_code == 200
+        assert "overscroll-behavior: contain" in css.text
+
+        js = client.get("/static/app.js")
+        assert js.status_code == 200
+        assert "speech-with-timings" in js.text
+        assert "기본 지정" not in js.text
+        assert "api_key" not in js.text
+        assert "voxcpm2" not in js.text.lower()
+        assert "supertonic" not in js.text.lower()
+        assert "pushState" in js.text
+        assert "popstate" in js.text
+
+        for path in ("/studio", "/api", "/settings"):
+            tab_page = client.get(path)
+            assert tab_page.status_code == 200
+            assert "tab-btn-studio" in tab_page.text
+
+        assert client.get("/admin/voices/sohee").status_code == 200
+        assert client.get("/admin/activity").status_code == 200
+
+
+def test_voice_crud_lifecycle_and_validation(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    with client:
+        # Create CustomVoice profile with gender & tags
+        r = client.post(
+            "/admin/voices",
+            json={
+                "name": "news-anchor",
+                "mode": "custom_voice",
+                "gender": "female",
+                "language": "Korean",
+                "speaker": "Sohee",
+                "instruct": "차분한 톤",
+                "description": "뉴스 테스트",
+                "tags": ["뉴스", "고정", "뉴스"],
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["name"] == "news-anchor"
+        assert r.json()["gender"] == "female"
+        assert r.json()["tags"] == ["뉴스", "고정"]
+        assert r.json()["ready"] is True
+
+        # Create VoiceDesign profile and validate empty instruct rejection
+        bad_vd = client.post(
+            "/admin/voices",
+            json={
+                "name": "bad-vd",
+                "mode": "voice_design",
+                "gender": "male",
+                "language": "Korean",
+                "instruct": "",
+            },
+        )
+        assert bad_vd.status_code == 400
+
+        ok_vd = client.post(
+            "/admin/voices",
+            json={
+                "name": "good-vd",
+                "mode": "voice_design",
+                "gender": "male",
+                "language": "Korean",
+                "instruct": "차분한 30대 한국인 남성",
+            },
+        )
+        assert ok_vd.status_code == 200
+        assert ok_vd.json()["gender"] == "male"
+        assert ok_vd.json()["mode"] == "voice_design"
+        assert ok_vd.json()["ready"] is True
+        assert client.delete("/admin/voices/good-vd").status_code == 200
+
+        # Fetch detail
+        d = client.get("/admin/voices/news-anchor")
+        assert d.status_code == 200
+        assert d.json()["instruct"] == "차분한 톤"
+
+        # Update description
+        u = client.post(
+            "/admin/voices",
+            json={
+                "name": "news-anchor",
+                "mode": "custom_voice",
+                "language": "Korean",
+                "speaker": "Sohee",
+                "description": "업데이트됨",
+            },
+        )
+        assert u.status_code == 200
+        assert u.json()["description"] == "업데이트됨"
+
+        del_voice = client.delete("/admin/voices/news-anchor")
+        assert del_voice.status_code == 200
+        assert client.get("/admin/voices/news-anchor").status_code == 404
+
+        h_after = client.get("/health")
+        assert h_after.status_code == 200
+        assert "default_voice" not in h_after.json()
+
+        # Reject path traversal / invalid voice names
+        bad = client.post(
+            "/admin/voices",
+            json={"name": "../evil", "mode": "custom_voice", "speaker": "Sohee"},
+        )
+        assert bad.status_code == 400
+
+
+def test_ref_audio_upload_transcribe_and_delete_files(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    with client:
+        mp3_bytes = _make_sample_mp3_bytes(1.0)
+        up = client.post(
+            "/admin/voices/my-clone/ref-audio",
+            files={"file": ("sample.mp3", mp3_bytes, "audio/mpeg")},
+            data={"auto_transcribe": "true", "language": "Korean"},
+        )
+        assert up.status_code == 200
+        up_json = up.json()
+        assert up_json["ref_audio"] == "voices/my-clone/ref.wav"
+        assert up_json["transcript"] == "안녕하세요 테스트 음성입니다."
+        assert (tmp_path / "voices" / "my-clone" / "ref.wav").is_file()
+
+        # Save clone profile and stream ref audio back
+        saved = client.post(
+            "/admin/voices",
+            json={
+                "name": "my-clone",
+                "mode": "clone",
+                "language": "Korean",
+                "ref_audio": up_json["ref_audio"],
+                "ref_text": up_json["transcript"],
+            },
+        )
+        assert saved.status_code == 200
+        assert saved.json()["ready"] is True
+        assert saved.json()["has_ref_audio"] is True
+        assert not (tmp_path / "voices" / "my-clone" / "profile.yaml").exists()
+        assert "my-clone" in (tmp_path / "profiles.yaml").read_text(encoding="utf-8")
+
+        stream = client.get("/admin/voices/my-clone/ref-audio")
+        assert stream.status_code == 200
+        assert stream.content[:4] == b"RIFF"
+
+        # Standalone transcribe endpoint
+        wav_bytes = _make_sample_wav_bytes(1.0)
+        tr = client.post(
+            "/admin/transcribe",
+            files={"file": ("clip.wav", wav_bytes, "audio/wav")},
+            data={"language": "Korean"},
+        )
+        assert tr.status_code == 200
+        assert tr.json()["text"] == "안녕하세요 테스트 음성입니다."
+
+        # Activity endpoint reflects recent transcribe logs and cache keys
+        act = client.get("/admin/activity")
+        assert act.status_code == 200
+        act_json = act.json()
+        assert set(act_json["cached_models"].keys()) == {
+            "custom_voice",
+            "base",
+            "voice_design",
+            "whisper",
+        }
+        assert any("Whisper" in entry["message"] for entry in act_json["logs"])
+
+        # Delete profile along with saved ref.wav
+        dl = client.delete("/admin/voices/my-clone?delete_files=true")
+        assert dl.status_code == 200
+        assert not (tmp_path / "voices" / "my-clone").exists()
+
+
+def test_rename_voice_updates_default_aliases_and_ref_files(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    with client:
+        # 1. Rename default voice 'sohee' -> 'sohee-main'
+        r1 = client.put(
+            "/admin/voices/sohee",
+            json={
+                "name": "sohee-main",
+                "mode": "custom_voice",
+                "gender": "female",
+                "language": "Korean",
+                "speaker": "Sohee",
+                "description": "Renamed default",
+            },
+        )
+        assert r1.status_code == 200
+        assert r1.json()["name"] == "sohee-main"
+        assert "is_default" not in r1.json()
+        assert client.get("/admin/voices/sohee").status_code == 404
+
+        voices_resp = client.get("/v1/voices").json()
+        assert "default_voice" not in voices_resp
+        assert "openai_aliases" not in voices_resp
+
+        # 2. Create clone voice with ref.wav, then rename it and verify folder moves
+        mp3_bytes = _make_sample_mp3_bytes(1.0)
+        up = client.post(
+            "/admin/voices/clone-old/ref-audio",
+            files={"file": ("sample.mp3", mp3_bytes, "audio/mpeg")},
+            data={"auto_transcribe": "false"},
+        )
+        assert up.status_code == 200
+        assert client.post(
+            "/admin/voices",
+            json={
+                "name": "clone-old",
+                "mode": "clone",
+                "gender": "male",
+                "language": "Korean",
+                "ref_audio": up.json()["ref_audio"],
+                "ref_text": "테스트 대본",
+            },
+        ).status_code == 200
+
+        r2 = client.put(
+            "/admin/voices/clone-old",
+            json={
+                "name": "clone-new",
+                "mode": "clone",
+                "gender": "male",
+                "language": "Korean",
+                "ref_audio": "voices/clone-old/ref.wav",
+                "ref_text": "테스트 대본",
+            },
+        )
+        assert r2.status_code == 200
+        assert r2.json()["ref_audio"] == "voices/clone-new/ref.wav"
+        assert r2.json()["ready"] is True
+        assert not (tmp_path / "voices" / "clone-old").exists()
+        assert (tmp_path / "voices" / "clone-new" / "ref.wav").is_file()
+        assert not (tmp_path / "voices" / "clone-new" / "profile.yaml").exists()
+        assert client.get("/admin/voices/clone-new/ref-audio").status_code == 200
+        assert client.get("/admin/voices/clone-old").status_code == 404
+
+        # 3. Reject renaming onto an existing voice name
+        dup = client.put(
+            "/admin/voices/clone-new",
+            json={
+                "name": "sohee-main",
+                "mode": "clone",
+                "language": "Korean",
+                "ref_audio": "voices/clone-new/ref.wav",
+                "ref_text": "테스트 대본",
+            },
+        )
+        assert dup.status_code == 400
+
+
+def test_clip_sample_creates_new_profile(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    with client:
+        mp3_bytes = _make_sample_mp3_bytes(3.0)
+        r1 = client.post(
+            "/admin/voices/clipped-a/clip",
+            files={"file": ("long.mp3", mp3_bytes, "audio/mpeg")},
+            data={
+                "start_sec": "0.5",
+                "end_sec": "2.0",
+                "mode": "clone",
+                "gender": "male",
+                "language": "Korean",
+                "ref_text": "잘린 문장",
+                "description": "1.5s clip",
+                "tags": "클리핑, 저음",
+            },
+        )
+        assert r1.status_code == 200
+        j1 = r1.json()
+        assert j1["name"] == "clipped-a"
+        assert j1["mode"] == "clone"
+        assert j1["gender"] == "male"
+        assert j1["tags"] == ["클리핑", "저음"]
+        assert j1["ready"] is True
+        assert j1["has_ref_audio"] is True
+        wav_path = tmp_path / "voices" / "clipped-a" / "ref.wav"
+        assert wav_path.is_file()
+        audio, sr = sf.read(wav_path, dtype="float32")
+        assert sr == 24000
+        assert 1.3 <= (len(audio) / sr) <= 1.7
+
+        # Clip from existing voice into another clone profile
+        r2 = client.post(
+            "/admin/voices/clipped-b/clip",
+            data={
+                "source_voice": "clipped-a",
+                "start_sec": "0.1",
+                "end_sec": "1.1",
+                "mode": "clone",
+                "gender": "male",
+                "language": "Korean",
+                "auto_transcribe": "true",
+            },
+        )
+        assert r2.status_code == 200
+        j2 = r2.json()
+        assert j2["name"] == "clipped-b"
+        assert j2["mode"] == "clone"
+        assert j2["ref_text"] == "안녕하세요 테스트 음성입니다."
+        assert j2["ready"] is True
+
+        # Reject overwriting existing profile
+        dup = client.post(
+            "/admin/voices/clipped-a/clip",
+            data={"source_voice": "clipped-b", "start_sec": "0.0", "end_sec": "0.8"},
+        )
+        assert dup.status_code == 400
+
+        # Reject invalid range
+        bad_range = client.post(
+            "/admin/voices/clipped-c/clip",
+            data={"source_voice": "clipped-a", "start_sec": "1.2", "end_sec": "0.5"},
+        )
+        assert bad_range.status_code == 400
+
+
+def test_presets_crud(tmp_path: Path) -> None:
+    (tmp_path / "presets.yaml").write_text("scripts: []\nvoice_designs: []\n", encoding="utf-8")
+    client = _build_admin_client(tmp_path)
+    with client:
+        # Initially empty when presets.yaml does not exist yet
+        r0 = client.get("/admin/presets")
+        assert r0.status_code == 200
+        assert r0.json() == {"scripts": [], "voice_designs": []}
+
+        # Upsert script preset
+        rs = client.post(
+            "/admin/presets/scripts",
+            json={
+                "id": "demo-script",
+                "label": "데모 문장",
+                "language": "Korean",
+                "text": "첫 번째 테스트 문장입니다.",
+            },
+        )
+        assert rs.status_code == 200
+        assert rs.json()["id"] == "demo-script"
+
+        # Update existing script preset
+        rs_upd = client.post(
+            "/admin/presets/scripts",
+            json={
+                "id": "demo-script",
+                "label": "데모 문장 수정",
+                "language": "Korean",
+                "text": "수정된 테스트 문장입니다.",
+            },
+        )
+        assert rs_upd.status_code == 200
+        assert rs_upd.json()["label"] == "데모 문장 수정"
+
+        # Upsert voice design preset (multiline instruct + language)
+        rd = client.post(
+            "/admin/presets/voice-designs",
+            json={
+                "id": "demo-design",
+                "label": "데모 목소리",
+                "language": "Korean",
+                "gender": "male",
+                "instruct": "Calm male voice\nSteady studio pace",
+            },
+        )
+        assert rd.status_code == 200
+        assert rd.json()["language"] == "Korean"
+        assert "Steady studio pace" in rd.json()["instruct"]
+
+        # Verify persisted list
+        r1 = client.get("/admin/presets")
+        assert r1.status_code == 200
+        data = r1.json()
+        assert len(data["scripts"]) == 1
+        assert data["scripts"][0]["text"] == "수정된 테스트 문장입니다."
+        assert len(data["voice_designs"]) == 1
+        assert data["voice_designs"][0]["id"] == "demo-design"
+        assert data["voice_designs"][0]["language"] == "Korean"
+
+        # Delete script and design presets
+        del_s = client.delete("/admin/presets/scripts/demo-script")
+        assert del_s.status_code == 200
+        del_d = client.delete("/admin/presets/voice-designs/demo-design")
+        assert del_d.status_code == 200
+
+        # Deleting missing preset returns 404
+        assert client.delete("/admin/presets/scripts/missing").status_code == 404
+        assert client.delete("/admin/presets/voice-designs/missing").status_code == 404
+
+        # Verify empty again
+        r2 = client.get("/admin/presets")
+        assert r2.status_code == 200
+        assert r2.json() == {"scripts": [], "voice_designs": []}
+
+
+def test_voice_display_name_and_avatar_lifecycle(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+        b"\x00\x00\x00\rIDATx\x9cc`\x00\x00\x00\x02\x00\x01H\xaf\xa4q"
+        b"\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    with client:
+        r = client.post(
+            "/admin/voices",
+            json={
+                "name": "anchor-1",
+                "display_name": "뉴스 앵커",
+                "mode": "custom_voice",
+                "gender": "male",
+                "language": "Korean",
+                "speaker": "Sohee",
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["display_name"] == "뉴스 앵커"
+        assert r.json()["avatar_url"] is None
+
+        vlist = client.get("/v1/voices").json()["voices"]
+        match = [v for v in vlist if v["name"] == "anchor-1"][0]
+        assert match["display_name"] == "뉴스 앵커"
+
+        # Reject invalid/SVG avatar upload
+        bad_av = client.post(
+            "/admin/voices/anchor-1/avatar",
+            files={"file": ("evil.svg", b"<svg></svg>", "image/svg+xml")},
+        )
+        assert bad_av.status_code == 400
+
+        # Upload valid PNG avatar
+        up_av = client.post(
+            "/admin/voices/anchor-1/avatar",
+            files={"file": ("photo.png", png_bytes, "image/png")},
+        )
+        assert up_av.status_code == 200
+        av_json = up_av.json()
+        assert av_json["avatar"] == "voices/anchor-1/avatar.png"
+        assert av_json["avatar_url"].startswith("/voices/anchor-1/avatar")
+
+        img_resp = client.get("/voices/anchor-1/avatar")
+        assert img_resp.status_code == 200
+        assert img_resp.headers["content-type"] == "image/png"
+        assert img_resp.content == png_bytes
+
+        # Rename profile moves avatar cleanly
+        ren = client.put(
+            "/admin/voices/anchor-1",
+            json={
+                "name": "anchor-2",
+                "display_name": "메인 앵커",
+                "mode": "custom_voice",
+                "gender": "male",
+                "language": "Korean",
+                "speaker": "Sohee",
+                "avatar": "voices/anchor-1/avatar.png",
+            },
+        )
+        assert ren.status_code == 200
+        assert ren.json()["display_name"] == "메인 앵커"
+        assert ren.json()["avatar"] == "voices/anchor-2/avatar.png"
+        assert client.get("/voices/anchor-2/avatar").status_code == 200
+
+        # Delete avatar
+        del_av = client.delete("/admin/voices/anchor-2/avatar")
+        assert del_av.status_code == 200
+        assert client.get("/voices/anchor-2/avatar").status_code == 404
+
+
+def test_history_and_clip_from_history(tmp_path: Path) -> None:
+    class _FakeGenResult:
+        def __init__(self, audio: np.ndarray, sample_rate: int = 24000) -> None:
+            self.audio = audio
+            self.sample_rate = sample_rate
+
+    class _FakeModel:
+        sample_rate = 24000
+
+        def generate_custom_voice(self, **_kwargs):
+            t = np.linspace(0.0, 1.0, 24000, endpoint=False)
+            yield _FakeGenResult((0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32))
+
+    profiles = tmp_path / "profiles.yaml"
+    profiles.write_text(
+        """
+default_voice: sohee
+voices:
+  sohee:
+    mode: custom_voice
+    speaker: Sohee
+    language: Korean
+    display_name: "소희"
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    settings = Settings(
+        _env_file=None,
+        voices_config_path=profiles,
+        presets_config_path=tmp_path / "presets.yaml",
+        history_dir=tmp_path / "history",
+        runtime_settings_path=tmp_path / "runtime.yaml",
+        project_root=tmp_path,
+        idle_timeout_seconds=0.0,
+    )
+    registry = VoiceRegistry(profiles, tmp_path)
+    manager = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda _mid: _FakeModel(),
+        cache_clearer=lambda: None,
+    )
+    engine = TTSEngine(
+        settings,
+        manager,
+        registry,
+        transcriber=lambda _p, **_kw: {"text": "히스토리 테스트", "chunks": []},
+    )
+    app = create_app(settings=settings, manager=manager, registry=registry, engine=engine)
+
+    with TestClient(app) as client:
+        # Initially empty
+        assert client.get("/admin/history").json()["items"] == []
+
+        # Generate speech with save_history=True
+        r1 = client.post(
+            "/v1/audio/speech",
+            json={
+                "model": "qwen3-tts",
+                "voice": "sohee",
+                "input": "첫 번째 기록 테스트",
+                "response_format": "wav",
+                "save_history": True,
+            },
+        )
+        assert r1.status_code == 200
+        hid1 = r1.headers.get("X-History-Id")
+        assert hid1
+
+        # Generate speech-with-timings with save_history=True
+        r2 = client.post(
+            "/v1/audio/speech-with-timings",
+            json={
+                "model": "qwen3-tts",
+                "voice": "sohee",
+                "input": "두 번째 타임스탬프 기록",
+                "response_format": "mp3",
+                "save_history": True,
+            },
+        )
+        assert r2.status_code == 200
+        hid2 = r2.json()["history_id"]
+        assert hid2
+
+        hist = client.get("/admin/history").json()["items"]
+        assert len(hist) == 2
+        assert hist[0]["id"] == hid2
+        assert hist[0]["voice_label"] == "소희"
+        assert hist[0]["has_timings"] is True
+
+        # Audio and timings endpoints serve stored artifacts
+        assert client.get(f"/history/{hid1}/audio").status_code == 200
+        assert client.get(f"/admin/history/{hid2}/timings").status_code == 200
+        assert client.get(f"/admin/history/{hid1}/timings").status_code == 404
+
+        # Clip directly from history audio into a new clone profile
+        clip_r = client.post(
+            "/admin/voices/from-hist/clip",
+            data={
+                "source_history_id": hid1,
+                "start_sec": "0.1",
+                "end_sec": "0.8",
+                "mode": "clone",
+                "display_name": "히스토리 클립",
+                "language": "Korean",
+                "ref_text": "첫 번째 기록 테스트",
+            },
+        )
+        assert clip_r.status_code == 200
+        assert clip_r.json()["display_name"] == "히스토리 클립"
+        assert clip_r.json()["ready"] is True
+
+        # Delete single item & clear remaining
+        assert client.delete(f"/admin/history/{hid1}").status_code == 200
+        assert len(client.get("/admin/history").json()["items"]) == 1
+        assert client.delete("/admin/history").json()["deleted"] == 1
+        assert client.get("/admin/history").json()["items"] == []
+
+
+def test_runtime_settings_get_and_update(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    with client:
+        r0 = client.get("/admin/settings")
+        assert r0.status_code == 200
+        d0 = r0.json()
+        assert "environment" in d0
+        assert "model_presets" in d0
+        assert "tts_custom_voice_model" in d0["model_presets"]
+        assert d0["default_language"] == "English"
+
+        r1 = client.put(
+            "/admin/settings",
+            json={
+                "idle_timeout_seconds": 120.0,
+                "history_max_items": 15,
+                "default_language": "Japanese",
+            },
+        )
+        assert r1.status_code == 200
+        assert r1.json()["idle_timeout_seconds"] == 120.0
+        assert r1.json()["history_max_items"] == 15
+        assert r1.json()["default_language"] == "Japanese"
+        assert (tmp_path / "runtime.yaml").is_file()
+
+        h = client.get("/health").json()
+        assert h["idle_timeout_seconds"] == 120.0
+
+
+def test_duplicate_voice_and_created_at_and_ref_audio_trim(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+        b"\x00\x00\x00\rIDATx\x9cc`\x00\x00\x00\x02\x00\x01H\xaf\xa4q"
+        b"\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    wav_bytes = _make_sample_wav_bytes(2.0)
+
+    with client:
+        up_ref = client.post(
+            "/admin/voices/orig-voice/ref-audio",
+            files={"file": ("sample.wav", wav_bytes, "audio/wav")},
+            data={"start_sec": "0.1", "end_sec": "0.9", "auto_transcribe": "false"},
+        )
+        assert up_ref.status_code == 200
+        assert 0.7 <= up_ref.json()["duration_sec"] <= 0.9
+
+        r_create = client.post(
+            "/admin/voices",
+            json={
+                "name": "orig-voice",
+                "display_name": "원본 화자",
+                "mode": "clone",
+                "gender": "male",
+                "language": "Korean",
+                "ref_audio": up_ref.json()["ref_audio"],
+                "ref_text": "테스트 대본",
+            },
+        )
+        assert r_create.status_code == 200
+        assert r_create.json()["created_at"]
+
+        up_av = client.post(
+            "/admin/voices/orig-voice/avatar",
+            files={"file": ("a.png", png_bytes, "image/png")},
+        )
+        assert up_av.status_code == 200
+
+        # Duplicate twice -> orig-voice-copy, orig-voice-copy-2
+        d1 = client.post("/admin/voices/orig-voice/duplicate")
+        assert d1.status_code == 200
+        j1 = d1.json()
+        assert j1["name"] == "orig-voice-copy"
+        assert j1["display_name"] == "원본 화자 (Copy)"
+        assert j1["has_ref_audio"] is True
+        assert j1["avatar_url"] is not None
+        assert j1["created_at"]
+        assert (tmp_path / "voices" / "orig-voice-copy" / "ref.wav").is_file()
+        assert (tmp_path / "voices" / "orig-voice-copy" / "avatar.png").is_file()
+
+        d2 = client.post("/admin/voices/orig-voice/duplicate")
+        assert d2.status_code == 200
+        assert d2.json()["name"] == "orig-voice-copy-2"
+
+        voices = client.get("/v1/voices").json()["voices"]
+        assert any(v["name"] == "orig-voice-copy" and v["created_at"] for v in voices)
+
+
+def test_duplicate_voice_with_trim_auto_transcribe_and_instruct(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+        b"\x00\x00\x00\rIDATx\x9cc`\x00\x00\x00\x02\x00\x01H\xaf\xa4q"
+        b"\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    wav_bytes = _make_sample_wav_bytes(3.0)
+
+    with client:
+        up_ref = client.post(
+            "/admin/voices/clone-src/ref-audio",
+            files={"file": ("sample.wav", wav_bytes, "audio/wav")},
+            data={"auto_transcribe": "false"},
+        )
+        assert up_ref.status_code == 200
+        assert client.post(
+            "/admin/voices",
+            json={
+                "name": "clone-src",
+                "display_name": "원본 클론",
+                "mode": "clone",
+                "gender": "female",
+                "language": "Korean",
+                "description": "설명 유지",
+                "tags": ["뉴스", "저음"],
+                "ref_audio": up_ref.json()["ref_audio"],
+                "ref_text": "원본 전체 대본",
+            },
+        ).status_code == 200
+        assert client.post(
+            "/admin/voices/clone-src/avatar",
+            files={"file": ("a.png", png_bytes, "image/png")},
+        ).status_code == 200
+
+        # 1. Duplicate clone with trim + auto_transcribe=True
+        r1 = client.post(
+            "/admin/voices/clone-src/duplicate",
+            json={
+                "new_name": "clone-trimmed-auto",
+                "start_sec": 0.5,
+                "end_sec": 1.8,
+                "auto_transcribe": True,
+            },
+        )
+        assert r1.status_code == 200
+        j1 = r1.json()
+        assert j1["name"] == "clone-trimmed-auto"
+        assert j1["display_name"] == "원본 클론 (Copy)"
+        assert j1["gender"] == "female"
+        assert j1["language"] == "Korean"
+        assert j1["description"] == "설명 유지"
+        assert j1["tags"] == ["뉴스", "저음"]
+        assert j1["ref_text"] == "안녕하세요 테스트 음성입니다."
+        assert j1["avatar_url"] is not None
+        trimmed_wav = tmp_path / "voices" / "clone-trimmed-auto" / "ref.wav"
+        assert trimmed_wav.is_file()
+        audio, sr = sf.read(trimmed_wav, dtype="float32")
+        assert 1.1 <= (len(audio) / sr) <= 1.5
+
+        # 2. Duplicate clone with trim + explicit ref_text
+        r2 = client.post(
+            "/admin/voices/clone-src/duplicate",
+            json={
+                "new_name": "clone-trimmed-manual",
+                "start_sec": 0.2,
+                "end_sec": 1.2,
+                "auto_transcribe": False,
+                "ref_text": "수동 입력 대본",
+            },
+        )
+        assert r2.status_code == 200
+        assert r2.json()["ref_text"] == "수동 입력 대본"
+
+        # 3. Duplicate custom_voice with new instruct
+        assert client.post(
+            "/admin/voices",
+            json={
+                "name": "custom-src",
+                "display_name": "내장 원본",
+                "mode": "custom_voice",
+                "gender": "female",
+                "language": "Korean",
+                "speaker": "Sohee",
+                "instruct": "기존 지시문",
+                "description": "내장 설명",
+                "tags": ["기본"],
+            },
+        ).status_code == 200
+        r3 = client.post(
+            "/admin/voices/custom-src/duplicate",
+            json={
+                "new_name": "custom-fork",
+                "instruct": "새 스타일 지시문",
+            },
+        )
+        assert r3.status_code == 200
+        j3 = r3.json()
+        assert j3["mode"] == "custom_voice"
+        assert j3["speaker"] == "Sohee"
+        assert j3["instruct"] == "새 스타일 지시문"
+        assert j3["description"] == "내장 설명"
+        assert j3["tags"] == ["기본"]
+
+        # 4. Reject collision with existing voices/<id> folder on disk even if not in profiles.yaml
+        (tmp_path / "voices" / "orphan-folder").mkdir(parents=True, exist_ok=True)
+        r_folder_dup = client.post(
+            "/admin/voices/clone-src/duplicate",
+            json={"new_name": "orphan-folder"},
+        )
+        assert r_folder_dup.status_code == 400
+
+        # 5. Reject existing profile name, partial trim, inverted range, and trimming custom_voice
+        assert (
+            client.post(
+                "/admin/voices/clone-src/duplicate",
+                json={"new_name": "clone-trimmed-auto"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/admin/voices/clone-src/duplicate",
+                json={"new_name": "bad-partial", "start_sec": 0.5},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/admin/voices/clone-src/duplicate",
+                json={"new_name": "bad-range", "start_sec": 2.0, "end_sec": 0.5},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/admin/voices/custom-src/duplicate",
+                json={"new_name": "bad-custom-trim", "start_sec": 0.5, "end_sec": 1.5},
+            ).status_code
+            == 400
+        )
+
+
+def test_voice_favorite_toggle_and_persistence(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    with client:
+        assert client.post(
+            "/admin/voices",
+            json={
+                "name": "fav-voice",
+                "display_name": "즐겨찾기 화자",
+                "mode": "custom_voice",
+                "gender": "female",
+                "language": "Korean",
+                "speaker": "Sohee",
+            },
+        ).status_code == 200
+
+        # Toggle on
+        r1 = client.patch("/admin/voices/fav-voice/favorite")
+        assert r1.status_code == 200
+        assert r1.json()["favorite"] is True
+
+        # Persists in /v1/voices
+        voices = client.get("/v1/voices").json()["voices"]
+        fav_entry = next(v for v in voices if v["name"] == "fav-voice")
+        assert fav_entry["favorite"] is True
+
+        # Preserved across PUT metadata update when favorite is omitted
+        r2 = client.put(
+            "/admin/voices/fav-voice",
+            json={
+                "name": "fav-voice",
+                "display_name": "즐겨찾기 화자 수정",
+                "mode": "custom_voice",
+                "gender": "female",
+                "language": "Korean",
+                "speaker": "Sohee",
+                "description": "설명 수정",
+            },
+        )
+        assert r2.status_code == 200
+        assert r2.json()["favorite"] is True
+
+        # Explicit false & toggle back
+        r3 = client.patch("/admin/voices/fav-voice/favorite", json={"favorite": False})
+        assert r3.status_code == 200
+        assert r3.json()["favorite"] is False
+
+
+def test_data_root_unifies_storage_and_bootstraps_fresh_dir(tmp_path: Path) -> None:
+    class _FakeGenResult:
+        def __init__(self, audio: np.ndarray, sample_rate: int = 24000) -> None:
+            self.audio = audio
+            self.sample_rate = sample_rate
+
+    class _FakeModel:
+        sample_rate = 24000
+
+        def generate_custom_voice(self, **_kwargs):
+            t = np.linspace(0.0, 0.8, 19200, endpoint=False)
+            yield _FakeGenResult((0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32))
+
+    # Blank string DATA_ROOT falls back to None / project_root/data
+    blank_cfg = Settings(data_root="   ", project_root=tmp_path)
+    assert blank_cfg.data_root is None
+    assert blank_cfg.effective_data_root() == (tmp_path / "data").resolve()
+
+    custom_root = tmp_path / "custom-data"
+    repo_root = Path(__file__).resolve().parents[1]
+    cfg = Settings(
+        data_root=custom_root,
+        project_root=repo_root,
+        idle_timeout_seconds=0.0,
+    )
+    manager = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda _mid: _FakeModel(),
+        cache_clearer=lambda: None,
+    )
+    app = create_app(settings=cfg, manager=manager)
+
+    assert (custom_root / "voices" / "profiles.yaml").is_file()
+    assert not (custom_root / "voices" / "sohee" / "profile.yaml").exists()
+    assert (custom_root / "voices" / "presets.yaml").is_file()
+
+    with TestClient(app) as client:
+        voices_resp = client.get("/v1/voices")
+        assert voices_resp.status_code == 200
+        starter_names = [v["name"] for v in voices_resp.json()["voices"]]
+        assert set(starter_names) == {"vivian", "vivian-calm", "sohee"}
+        calm_detail = client.get("/admin/voices/vivian-calm").json()
+        assert calm_detail["instruct"]
+        assert calm_detail["display_name"] != calm_detail["speaker"]
+
+        # Create a voice profile and update runtime settings
+        r_voice = client.post(
+            "/admin/voices",
+            json={
+                "name": "custom-1",
+                "display_name": "커스텀",
+                "mode": "custom_voice",
+                "gender": "female",
+                "language": "Korean",
+                "speaker": "Sohee",
+            },
+        )
+        assert r_voice.status_code == 200
+
+        r_set = client.put("/admin/settings", json={"history_max_items": 10})
+        assert r_set.status_code == 200
+        assert (custom_root / "voices" / "runtime.yaml").is_file()
+
+        # Synthesize with save_history=True
+        r_tts = client.post(
+            "/v1/audio/speech",
+            json={
+                "model": "qwen3-tts",
+                "voice": "sohee",
+                "input": "데이터 루트 테스트",
+                "response_format": "wav",
+                "save_history": True,
+            },
+        )
+        assert r_tts.status_code == 200
+        assert (custom_root / "history" / "index.json").is_file()
+
+        # Verify GET /admin/settings storage summary
+        d_set = client.get("/admin/settings").json()
+        storage = d_set["storage"]
+        assert storage["is_custom_data_root"] is True
+        assert storage["data_root"] == str(custom_root.resolve())
+        assert storage["voices_dir"] == str((custom_root / "voices").resolve())
+        assert storage["history_dir"] == str((custom_root / "history").resolve())
+        assert storage["presets_config_path"] == str(
+            (custom_root / "voices" / "presets.yaml").resolve()
+        )
+        assert storage["runtime_settings_path"] == str(
+            (custom_root / "voices" / "runtime.yaml").resolve()
+        )
+        assert storage["voices_bytes"] > 0
+        assert storage["history_bytes"] > 0
+        assert storage["total_data_bytes"] == storage["voices_bytes"] + storage["history_bytes"]
+
+
+def test_live_switch_data_root_reloads_stores_and_persists(tmp_path: Path) -> None:
+    class _FakeGenResult:
+        def __init__(self, audio: np.ndarray, sample_rate: int = 24000) -> None:
+            self.audio = audio
+            self.sample_rate = sample_rate
+
+    class _FakeModel:
+        sample_rate = 24000
+
+        def generate_custom_voice(self, **_kwargs):
+            t = np.linspace(0.0, 0.6, 14400, endpoint=False)
+            yield _FakeGenResult((0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32))
+
+    # Empty tmp_path/data bootstraps automatically when starting with default data_root=None
+    vault_a = tmp_path / "vault-a"
+    vault_b = tmp_path / "vault-b"
+    vault_c = tmp_path / "vault-c"
+    state_file = tmp_path / "storage.yaml"
+
+    def _build_vault_app(initial_root: Path | None):
+        cfg = Settings(
+            data_root=initial_root,
+            project_root=tmp_path,
+            storage_state_path=state_file,
+            idle_timeout_seconds=0.0,
+        )
+        mgr = ModelManager(
+            idle_timeout_seconds=0.0,
+            model_loader=lambda _mid: _FakeModel(),
+            cache_clearer=lambda: None,
+        )
+        return create_app(settings=cfg, manager=mgr)
+
+    with TestClient(_build_vault_app(None)) as client:
+        # Default boot uses tmp_path/data and bootstraps starter voices + presets
+        init_set = client.get("/admin/settings").json()
+        assert init_set["storage"]["data_root"] == str((tmp_path / "data").resolve())
+        assert init_set["storage"]["is_custom_data_root"] is False
+        assert (tmp_path / "data" / "voices" / "profiles.yaml").is_file()
+        assert not (tmp_path / "data" / "voices" / "sohee" / "profile.yaml").exists()
+        assert (tmp_path / "data" / "voices" / "presets.yaml").is_file()
+
+        # 0. Switch into vault-a
+        assert (
+            client.post(
+                "/admin/storage/switch",
+                json={"data_root": str(vault_a), "copy_existing": False},
+            ).status_code
+            == 200
+        )
+
+        # 1. Populate vault-a with unique voice, preset, history, and runtime setting
+        assert (
+            client.post(
+                "/admin/voices",
+                json={
+                    "name": "alpha-voice",
+                    "display_name": "알파",
+                    "mode": "custom_voice",
+                    "gender": "female",
+                    "language": "Korean",
+                    "speaker": "Sohee",
+                },
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/admin/presets/scripts",
+                json={
+                    "id": "alpha-script",
+                    "label": "알파 문장",
+                    "language": "Korean",
+                    "text": "알파 볼트 전용 대본입니다.",
+                },
+            ).status_code
+            == 200
+        )
+        assert (
+            client.put("/admin/settings", json={"history_max_items": 12}).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/v1/audio/speech",
+                json={
+                    "model": "qwen3-tts",
+                    "voice": "alpha-voice",
+                    "input": "알파 볼트 기록",
+                    "response_format": "wav",
+                    "save_history": True,
+                },
+            ).status_code
+            == 200
+        )
+
+        # 2. Live switch to fresh vault-b without copying -> everything reloads cleanly
+        sw_b = client.post(
+            "/admin/storage/switch",
+            json={"data_root": str(vault_b), "copy_existing": False},
+        )
+        assert sw_b.status_code == 200
+        b_data = sw_b.json()
+        assert b_data["history_max_items"] == 30
+        assert b_data["storage"]["data_root"] == str(vault_b.resolve())
+        assert b_data["storage"]["recent_data_roots"][:2] == [
+            str(vault_b.resolve()),
+            str(vault_a.resolve()),
+        ]
+        b_voices = [v["name"] for v in client.get("/v1/voices").json()["voices"]]
+        assert "alpha-voice" not in b_voices
+        assert "sohee" in b_voices
+        assert client.get("/admin/history").json()["items"] == []
+        b_scripts = [s["id"] for s in client.get("/admin/presets").json()["scripts"]]
+        assert "alpha-script" not in b_scripts
+        assert "ko-news" in b_scripts
+
+        # Create beta-voice in vault-b
+        assert (
+            client.post(
+                "/admin/voices",
+                json={
+                    "name": "beta-voice",
+                    "display_name": "베타",
+                    "mode": "custom_voice",
+                    "language": "Korean",
+                    "speaker": "Sohee",
+                },
+            ).status_code
+            == 200
+        )
+
+        # 3. Switch back to vault-a -> alpha-voice, history, preset, runtime setting return immediately
+        sw_a = client.post(
+            "/admin/storage/switch",
+            json={"data_root": str(vault_a), "copy_existing": False},
+        )
+        assert sw_a.status_code == 200
+        assert sw_a.json()["history_max_items"] == 12
+        a_voices = [v["name"] for v in client.get("/v1/voices").json()["voices"]]
+        assert "alpha-voice" in a_voices
+        assert "beta-voice" not in a_voices
+        assert len(client.get("/admin/history").json()["items"]) == 1
+        assert "alpha-script" in [
+            s["id"] for s in client.get("/admin/presets").json()["scripts"]
+        ]
+
+        # 4. Copy vault-a into fresh vault-c
+        sw_c = client.post(
+            "/admin/storage/switch",
+            json={"data_root": str(vault_c), "copy_existing": True},
+        )
+        assert sw_c.status_code == 200
+        assert sw_c.json()["storage"]["data_root"] == str(vault_c.resolve())
+        assert "alpha-voice" in [v["name"] for v in client.get("/v1/voices").json()["voices"]]
+        assert len(client.get("/admin/history").json()["items"]) == 1
+
+        # Reject copy_existing onto non-empty vault-b
+        dup_err = client.post(
+            "/admin/storage/switch",
+            json={"data_root": str(vault_b), "copy_existing": True},
+        )
+        assert dup_err.status_code == 409
+
+    # 5. Simulated server restart (data_root=None in Settings) boots directly into vault-c
+    with TestClient(_build_vault_app(None)) as restarted:
+        r_set = restarted.get("/admin/settings").json()
+        assert r_set["storage"]["data_root"] == str(vault_c.resolve())
+        assert r_set["storage"]["is_custom_data_root"] is True
+        assert "alpha-voice" in [
+            v["name"] for v in restarted.get("/v1/voices").json()["voices"]
+        ]
+
+        # Resetting to "" returns to default tmp_path/data
+        r_reset = restarted.post(
+            "/admin/storage/switch",
+            json={"data_root": "", "copy_existing": False},
+        )
+        assert r_reset.status_code == 200
+        assert r_reset.json()["storage"]["data_root"] == str((tmp_path / "data").resolve())
+        assert r_reset.json()["storage"]["is_custom_data_root"] is False
+
+
+def test_model_cache_dir_template_and_settings_update(tmp_path: Path) -> None:
+    vault_a = tmp_path / "vault-a"
+    vault_b = tmp_path / "vault-b"
+    state_file = tmp_path / "storage.yaml"
+
+    # 1. Settings path resolution variants
+    assert Settings(data_root=vault_a, model_cache_dir="  ", project_root=tmp_path).resolve_model_cache_dir() is None
+    assert (
+        Settings(
+            data_root=vault_a, model_cache_dir="{data_root}/models", project_root=tmp_path
+        ).resolve_model_cache_dir()
+        == (vault_a / "models").resolve()
+    )
+    assert (
+        Settings(
+            data_root=vault_a, model_cache_dir="models", project_root=tmp_path
+        ).resolve_model_cache_dir()
+        == (vault_a / "models").resolve()
+    )
+
+    cfg = Settings(
+        data_root=vault_a,
+        project_root=tmp_path,
+        storage_state_path=state_file,
+        idle_timeout_seconds=0.0,
+    )
+    mgr = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda mid: {"id": mid},
+        cache_clearer=lambda: None,
+    )
+    with TestClient(create_app(settings=cfg, manager=mgr)) as client:
+        # Default: OS cache (not custom)
+        s0 = client.get("/admin/settings").json()
+        assert s0["storage"]["is_custom_model_cache"] is False
+        assert s0["storage"]["model_cache_dir"] == ""
+
+        # Set {data_root}/models
+        s1 = client.put(
+            "/admin/settings",
+            json={"model_cache_dir": "{data_root}/models"},
+        )
+        assert s1.status_code == 200
+        d1 = s1.json()
+        assert d1["storage"]["is_custom_model_cache"] is True
+        assert d1["storage"]["model_cache_dir"] == "{data_root}/models"
+        assert d1["storage"]["hf_cache_dir"] == str((vault_a / "models").resolve())
+        assert (vault_a / "models").is_dir()
+        assert (vault_a / "voices" / "runtime.yaml").is_file()
+
+        # Copy vault-a to vault-b -> {data_root}/models dynamically resolves to vault-b/models
+        sw = client.post(
+            "/admin/storage/switch",
+            json={"data_root": str(vault_b), "copy_existing": True},
+        )
+        assert sw.status_code == 200
+        assert sw.json()["storage"]["hf_cache_dir"] == str((vault_b / "models").resolve())
+
+        # Clear back to OS default cache
+        s2 = client.put("/admin/settings", json={"model_cache_dir": ""})
+        assert s2.status_code == 200
+        assert s2.json()["storage"]["is_custom_model_cache"] is False
+        assert s2.json()["storage"]["model_cache_dir"] == ""
+
+
+def test_voice_publish_lifecycle_and_lock_protection(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    with client:
+        # Unready clone cannot be published
+        c_unready = client.post(
+            "/admin/voices",
+            json={"name": "draft-clone", "mode": "clone", "language": "Korean"},
+        )
+        assert c_unready.status_code == 200
+        bad_pub = client.patch("/admin/voices/draft-clone/publish", json={"published": True})
+        assert bad_pub.status_code == 400
+
+        # Publish ready profile 'sohee'
+        pub = client.patch("/admin/voices/sohee/publish", json={"published": True})
+        assert pub.status_code == 200
+        assert pub.json()["published"] is True
+
+        # Edit and delete are blocked (409) while published
+        upd_blocked = client.put(
+            "/admin/voices/sohee",
+            json={
+                "name": "sohee",
+                "mode": "custom_voice",
+                "speaker": "Sohee",
+                "language": "Korean",
+                "description": "Blocked edit",
+            },
+        )
+        assert upd_blocked.status_code == 409
+
+        del_blocked = client.delete("/admin/voices/sohee")
+        assert del_blocked.status_code == 409
+
+        ref_blocked = client.post(
+            "/admin/voices/sohee/ref-audio",
+            files={"file": ("s.mp3", _make_sample_mp3_bytes(1.0), "audio/mpeg")},
+            data={"auto_transcribe": "false"},
+        )
+        assert ref_blocked.status_code == 409
+
+        # Duplicating a published profile succeeds and starts unpublished
+        dup = client.post("/admin/voices/sohee/duplicate", json={"new_name": "sohee-fork"})
+        assert dup.status_code == 200
+        assert dup.json()["published"] is False
+
+        # Unpublish -> edit succeeds
+        unpub = client.patch("/admin/voices/sohee/publish", json={"published": False})
+        assert unpub.status_code == 200
+        assert unpub.json()["published"] is False
+
+        upd_ok = client.put(
+            "/admin/voices/sohee",
+            json={
+                "name": "sohee",
+                "mode": "custom_voice",
+                "speaker": "Sohee",
+                "language": "Korean",
+                "description": "Allowed edit",
+            },
+        )
+        assert upd_ok.status_code == 200
+        assert upd_ok.json()["description"] == "Allowed edit"
+
+
+def test_voice_reveal_export_and_import_roundtrip(tmp_path: Path) -> None:
+    import zipfile
+
+    profiles = tmp_path / "profiles.yaml"
+    profiles.write_text(
+        """
+default_voice: sohee
+voices:
+  sohee:
+    mode: custom_voice
+    speaker: Sohee
+    language: Korean
+    description: "Korean preset"
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    settings = Settings(
+        _env_file=None,
+        voices_config_path=profiles,
+        presets_config_path=tmp_path / "presets.yaml",
+        history_dir=tmp_path / "history",
+        runtime_settings_path=tmp_path / "runtime.yaml",
+        project_root=tmp_path,
+        idle_timeout_seconds=0.0,
+    )
+    registry = VoiceRegistry(profiles, tmp_path)
+    manager = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda mid: {"id": mid},
+        cache_clearer=lambda: None,
+    )
+    revealed_calls: list[tuple[Path, bool]] = []
+    app = create_app(
+        settings=settings,
+        manager=manager,
+        registry=registry,
+        path_revealer=lambda p, sel: revealed_calls.append((p, sel)),
+    )
+
+    # Minimal valid 1x1 PNG
+    tiny_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00"
+        b"\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+
+    with TestClient(app) as client:
+        # Create clone voice with ref audio + avatar + tags
+        up = client.post(
+            "/admin/voices/my-clone/ref-audio",
+            files={"file": ("sample.wav", _make_sample_wav_bytes(1.0), "audio/wav")},
+            data={"auto_transcribe": "false"},
+        )
+        assert up.status_code == 200
+        av = client.post(
+            "/admin/voices/my-clone/avatar",
+            files={"file": ("avatar.png", tiny_png, "image/png")},
+        )
+        assert av.status_code == 200
+        c = client.post(
+            "/admin/voices",
+            json={
+                "name": "my-clone",
+                "display_name": "내 클론",
+                "mode": "clone",
+                "gender": "female",
+                "language": "Korean",
+                "ref_audio": up.json()["ref_audio"],
+                "ref_text": "반갑습니다",
+                "avatar": av.json()["avatar"],
+                "description": "내보내기 테스트",
+                "tags": ["뉴스", "차분"],
+            },
+        )
+        assert c.status_code == 200
+
+        # 1. Reveal in Finder: custom_voice without folder reveals profiles.yaml (select_file=True)
+        assert not (tmp_path / "voices" / "sohee" / "profile.yaml").exists()
+        rev1 = client.post("/admin/voices/sohee/reveal")
+        assert rev1.status_code == 200
+        assert rev1.json()["is_dir"] is False
+        assert revealed_calls[-1] == (profiles.resolve(), True)
+
+        # Reveal clone voice folder -> voices/my-clone (select_file=False)
+        rev2 = client.post("/admin/voices/my-clone/reveal")
+        assert rev2.status_code == 200
+        assert rev2.json()["is_dir"] is True
+        assert revealed_calls[-1] == ((tmp_path / "voices" / "my-clone").resolve(), False)
+
+        # 2. Export ZIP (self-contained profile.yaml + ref.wav + avatar.png)
+        exp = client.get("/admin/voices/my-clone/export")
+        assert exp.status_code == 200
+        assert exp.headers["content-type"] == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(exp.content), "r") as zf:
+            names = set(zf.namelist())
+            assert {"profile.yaml", "ref.wav", "avatar.png"}.issubset(names)
+            exported_yaml = zf.read("profile.yaml").decode("utf-8")
+            assert "ref_audio: ref.wav" in exported_yaml
+            assert "avatar: avatar.png" in exported_yaml
+
+        # 3. Import ZIP with default on_conflict="rename" -> my-clone_import
+        imp1 = client.post(
+            "/admin/voices/import",
+            files={"file": ("my-clone.zip", exp.content, "application/zip")},
+        )
+        assert imp1.status_code == 200
+        assert imp1.headers.get("x-original-voice-name") == "my-clone"
+        d1 = imp1.json()
+        assert d1["name"] == "my-clone_import"
+        assert not (tmp_path / "voices" / "my-clone_import" / "profile.yaml").exists()
+        assert "my-clone_import" in profiles.read_text(encoding="utf-8")
+        assert d1["display_name"] == "내 클론"
+        assert d1["ref_text"] == "반갑습니다"
+        assert d1["description"] == "내보내기 테스트"
+        assert d1["tags"] == ["뉴스", "차분"]
+        assert d1["has_ref_audio"] is True
+        assert d1["avatar_url"] is not None
+        assert d1["published"] is False
+
+        # 4. Import Finder-style wrapped ZIP (__MACOSX + wrapped folder)
+        wrapped_buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(exp.content), "r") as src_zf, zipfile.ZipFile(
+            wrapped_buf, "w"
+        ) as dst_zf:
+            for item in src_zf.infolist():
+                dst_zf.writestr(f"my-clone/{item.filename}", src_zf.read(item.filename))
+            dst_zf.writestr("__MACOSX/._profile.yaml", b"junk")
+        imp_wrapped = client.post(
+            "/admin/voices/import",
+            files={"file": ("wrapped.zip", wrapped_buf.getvalue(), "application/zip")},
+            data={"new_name": "finder-wrapped"},
+        )
+        assert imp_wrapped.status_code == 200
+        assert imp_wrapped.json()["name"] == "finder-wrapped"
+        assert imp_wrapped.json()["has_ref_audio"] is True
+
+        # 5. Import with on_conflict="error" -> 409
+        imp_err = client.post(
+            "/admin/voices/import",
+            files={"file": ("my-clone.zip", exp.content, "application/zip")},
+            data={"on_conflict": "error"},
+        )
+        assert imp_err.status_code == 409
+
+        # 6. Import with explicit new_name -> imported-voice
+        imp2 = client.post(
+            "/admin/voices/import",
+            files={"file": ("my-clone.zip", exp.content, "application/zip")},
+            data={"new_name": "imported-voice"},
+        )
+        assert imp2.status_code == 200
+        assert imp2.json()["name"] == "imported-voice"
+
+        # 7. Invalid ZIP -> 400
+        bad_zip = client.post(
+            "/admin/voices/import",
+            files={"file": ("bad.zip", b"not-a-zip", "application/zip")},
+        )
+        assert bad_zip.status_code == 400

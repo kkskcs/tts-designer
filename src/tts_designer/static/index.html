@@ -1,0 +1,1527 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var storedTheme = localStorage.getItem("color-scheme");
+      if (storedTheme === "light" || storedTheme === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = storedTheme;
+      }
+    } catch (_) {}
+  </script>
+  <title>tts-designer · Voice Studio &amp; TTS API</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23dc2626'%3E%3Crect width='24' height='24' rx='6'/%3E%3Cpath d='M12 5a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0v-5A2.5 2.5 0 0 0 12 5Z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" y1="19" x2="12" y2="22"/>
+          </svg>
+        </span>
+        <span class="brand-name">tts-designer</span>
+      </div>
+
+      <nav class="topbar-tabs" role="tablist" aria-label="Main sections">
+        <button type="button" role="tab" class="tab-btn" id="tab-btn-studio" aria-selected="true" aria-controls="panel-studio" data-i18n="nav.studio">Voice Studio</button>
+        <button type="button" role="tab" class="tab-btn" id="tab-btn-api" aria-selected="false" aria-controls="panel-api" data-i18n="nav.api">TTS API</button>
+        <button type="button" role="tab" class="tab-btn" id="tab-btn-settings" aria-selected="false" aria-controls="panel-settings" data-i18n="nav.settings">Settings</button>
+      </nav>
+
+      <div class="status-strip" aria-label="Server and memory status">
+        <span class="pill" id="health-pill">
+          <span class="dot" id="health-dot" aria-hidden="true"></span>
+          <span id="health-text" data-i18n="status.connecting">Connecting...</span>
+        </span>
+        <span class="pill pill-mono" id="tts-model-pill">TTS: Idle</span>
+        <span class="pill pill-mono" id="whisper-pill">Whisper: Idle</span>
+        <span class="pill pill-mono" id="idle-pill">Idle: -</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-danger-outline btn-icon" id="btn-unload" data-tooltip="Unload cached models from RAM" data-i18n-tooltip="nav.unload" data-tooltip-pos="bottom" aria-label="Unload cached models from RAM" data-i18n-aria-label="nav.unload">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
+            <line x1="12" y1="2" x2="12" y2="12"/>
+          </svg>
+        </button>
+        <a class="btn btn-ghost btn-icon" id="link-github" href="https://github.com/kkskcs/tts-designer" target="_blank" rel="noopener noreferrer" data-tooltip="GitHub · Usage Guide" data-i18n-tooltip="nav.github" data-tooltip-pos="bottom" data-tooltip-align="right" aria-label="GitHub · Usage Guide" data-i18n-aria-label="nav.github">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/>
+            <path d="M9 18c-4.51 2-5-2-7-2"/>
+          </svg>
+        </a>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-theme" aria-label="Toggle light / dark theme" data-i18n-aria-label="nav.theme" data-tooltip="Toggle light / dark theme" data-i18n-tooltip="nav.theme" data-tooltip-pos="bottom" data-tooltip-align="right">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div id="panel-studio" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-studio" data-drawer="closed">
+      <div id="studio-workspace" class="workspace" data-profiles="open">
+        <!-- Left/Main Column: Top TTS Playground + Bottom Collapsible Live Activity Log -->
+        <div id="studio-col-main" class="col-main" data-log="open">
+          <section id="playground-section" class="panel panel-playground" aria-labelledby="playground-heading">
+            <div class="panel-header">
+              <div>
+                <h1 id="playground-heading" class="panel-title" data-i18n="pg.title">Voice Design &amp; TTS Playground</h1>
+              </div>
+            </div>
+
+        <div class="panel-scroll-body">
+        <form id="tts-form" class="stack" aria-labelledby="playground-heading">
+          <div class="pg-mode-tabs" role="tablist" aria-label="Synthesis mode">
+            <button type="button" role="tab" class="pg-mode-tab" id="pg-tab-design" aria-selected="true" aria-controls="pg-design-row">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+              </svg>
+              <span data-i18n="pg.modeDesign">Voice Design · New Voice</span>
+            </button>
+            <button type="button" role="tab" class="pg-mode-tab" id="pg-tab-profile" aria-selected="false" aria-controls="pg-profile-row">
+              <span data-i18n="pg.modeProfile">Saved Voice Profile</span>
+            </button>
+          </div>
+
+          <!-- Ad-Hoc VoiceDesign Mode Selector -->
+          <div id="pg-design-row" class="pg-mode-box" role="tabpanel" aria-labelledby="pg-tab-design">
+            <div class="field">
+              <label for="pg-design-gender" data-i18n="pg.designGender">Virtual Voice Gender</label>
+              <select id="pg-design-gender" name="design_gender">
+                <option value="male" data-i18n="gender.male">Male</option>
+                <option value="female" data-i18n="gender.female">Female</option>
+                <option value="neutral" data-i18n="gender.neutral">Neutral</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Saved Profile Mode Selector -->
+          <div id="pg-profile-row" class="pg-mode-box" role="tabpanel" aria-labelledby="pg-tab-profile" hidden>
+            <div class="pg-profile-grid">
+              <div class="field">
+                <label for="tts-voice-mode" data-i18n="pg.voiceMode">Voice Mode</label>
+                <select id="tts-voice-mode">
+                  <option value="clone" data-i18n="mode.clone">Clone</option>
+                  <option value="custom_voice" data-i18n="mode.custom_voice">CustomVoice</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="tts-voice" data-i18n="pg.voiceProfile">Voice Profile</label>
+                <select id="tts-voice" name="voice"></select>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="field">
+              <label for="tts-language" data-i18n="pg.language">Language</label>
+              <select id="tts-language" name="language">
+                <option value="English" selected>English</option>
+                <option value="Korean">Korean (한국어)</option>
+                <option value="Japanese">Japanese (日本語)</option>
+                <option value="Chinese">Chinese (中文)</option>
+                <option value="Auto">Auto</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="tts-format" data-i18n="pg.format">Output Format</label>
+              <select id="tts-format" name="response_format">
+                <option value="mp3" selected>MP3 (audio/mpeg)</option>
+                <option value="wav">WAV (PCM 16-bit)</option>
+                <option value="opus">OPUS (audio/ogg)</option>
+                <option value="aac">AAC (audio/aac)</option>
+                <option value="flac">FLAC (Lossless)</option>
+              </select>
+            </div>
+            <div class="field">
+              <div class="label-row">
+                <label for="tts-speed" data-i18n="pg.speed">Speed</label>
+                <span class="mono-badge" id="tts-speed-value">1.00x</span>
+              </div>
+              <input id="tts-speed" name="speed" type="range" min="0.5" max="2.0" step="0.05" value="1.0">
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="tts-input"><span data-i18n="pg.inputLabel">Text to synthesize</span> <span class="req" aria-hidden="true">*</span></label>
+            <div class="quick-samples" id="script-samples-bar" aria-label="Script presets">
+              <span class="quick-label" data-i18n="common.examples">Examples:</span>
+              <div id="script-chips" class="quick-chips"></div>
+              <button type="button" class="chip chip-manage chip-icon chip-expand" id="btn-expand-scripts" aria-expanded="false" data-tooltip="Show all languages" data-i18n-tooltip="pg.expandAllExamples" aria-label="Show all languages" data-i18n-aria-label="pg.expandAllExamples">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+              <button type="button" class="chip chip-manage chip-icon" id="btn-manage-scripts" data-tooltip="Add or edit script presets" data-i18n-tooltip="pg.manageScripts" aria-label="Add or edit script presets" data-i18n-aria-label="pg.manageScripts">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"/>
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                </svg>
+              </button>
+            </div>
+            <textarea id="tts-input" name="input" rows="3" required placeholder="Enter text to speak... (Cmd/Ctrl + Enter to generate)" data-i18n-placeholder="pg.inputPlaceholder"></textarea>
+          </div>
+
+          <div class="field" id="tts-instructions-field">
+            <div class="label-row">
+              <label for="tts-instructions" id="tts-instructions-label" data-i18n="pg.instructionsLabel">Instructions</label>
+              <span id="tts-instructions-disabled-note" class="instruct-disabled-badge" hidden data-i18n="pg.cloneDisabledBadge">Not used for clone</span>
+            </div>
+            <div class="quick-samples" id="design-samples-bar" aria-label="Voice presets">
+              <span class="quick-label" data-i18n="common.examples">Examples:</span>
+              <div id="design-chips" class="quick-chips"></div>
+              <button type="button" class="chip chip-manage chip-icon chip-expand" id="btn-expand-designs" aria-expanded="false" data-tooltip="Show all languages" data-i18n-tooltip="pg.expandAllExamples" aria-label="Show all languages" data-i18n-aria-label="pg.expandAllExamples">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+              <button type="button" class="chip chip-manage chip-icon" id="btn-manage-designs" data-tooltip="Add or edit voice presets" data-i18n-tooltip="pg.manageDesigns" aria-label="Add or edit voice presets" data-i18n-aria-label="pg.manageDesigns">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"/>
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                </svg>
+              </button>
+            </div>
+            <textarea id="tts-instructions" name="instructions" class="textarea-instruct" rows="2" placeholder="e.g. Calm, authoritative 30s news anchor voice with clear articulation&#10;Press Enter for new lines and Cmd/Ctrl+Enter to generate." data-i18n-placeholder="pg.instructionsPlaceholder"></textarea>
+          </div>
+
+          <div class="form-footer">
+            <button type="submit" class="btn btn-primary btn-generate" id="btn-generate" data-tooltip="Cmd/Ctrl+Enter">
+              <span id="btn-generate-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polygon points="5 3 19 12 5 21 5 3"/>
+                </svg>
+              </span>
+              <span id="btn-generate-label" data-i18n="pg.generate">Generate Speech</span>
+            </button>
+            <label class="checkbox-row" for="tts-with-timings">
+              <input id="tts-with-timings" name="with_timings" type="checkbox" checked>
+              <span data-i18n="pg.withTimings">Extract word timestamps (mlx-whisper)</span>
+            </label>
+          </div>
+        </form>
+        </div>
+      </section>
+
+      <!-- Left-Bottom Collapsible Live Activity Log Section -->
+      <section id="activity-log-section" class="panel panel-log" data-collapsed="false" aria-labelledby="activity-log-heading">
+        <div class="panel-header panel-header-compact">
+          <h2 id="activity-log-heading" class="panel-title" data-i18n="log.title">Live Activity Log</h2>
+          <button type="button" class="btn btn-ghost btn-icon btn-log-toggle" id="btn-toggle-log" aria-controls="activity-log-list" aria-expanded="true" data-tooltip="Collapse activity log" data-i18n-tooltip="log.collapse" data-tooltip-align="right" aria-label="Collapse activity log" data-i18n-aria-label="log.collapse">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
+        </div>
+        <div id="activity-log-list" class="activity-log" aria-live="polite">
+          <div class="activity-empty" data-i18n="log.empty">No activity logged yet.</div>
+        </div>
+      </section>
+        </div>
+
+        <!-- Right Column: Voice Profiles Manager -->
+        <div id="studio-col-right-wrap" class="col-right-wrap">
+          <section id="studio-col-right" class="panel" aria-labelledby="voices-heading">
+          <div class="panel-header">
+            <div>
+              <h2 id="voices-heading" class="panel-title" data-i18n="voices.title">Voice Profiles</h2>
+            </div>
+            <div class="panel-header-actions">
+              <select id="voice-sort" class="sort-select" aria-label="Sort order" data-i18n-aria-label="voices.sortTooltip" data-tooltip="Sort order" data-i18n-tooltip="voices.sortTooltip">
+                <option value="newest" selected data-i18n="voices.sortNewest">Newest</option>
+                <option value="oldest" data-i18n="voices.sortOldest">Oldest</option>
+                <option value="name_asc" data-i18n="voices.sortNameAsc">Name (A-Z)</option>
+                <option value="name_desc" data-i18n="voices.sortNameDesc">Name (Z-A)</option>
+              </select>
+              <select id="voice-page-size" class="sort-select" aria-label="Items per page" data-i18n-aria-label="voices.pageSizeTooltip" data-tooltip="Items per page" data-i18n-tooltip="voices.pageSizeTooltip">
+                <option value="4">4</option>
+                <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
+                <option value="10" selected>10</option>
+                <option value="12">12</option>
+                <option value="15">15</option>
+                <option value="20">20</option>
+                <option value="25">25</option>
+              </select>
+              <button type="button" class="btn btn-secondary btn-icon" id="btn-reload-voices" data-tooltip="Reload voice profiles" data-i18n-tooltip="voices.reload" aria-label="Reload voice profiles" data-i18n-aria-label="voices.reload">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="23 4 23 10 17 10"/>
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                </svg>
+              </button>
+              <button type="button" class="btn btn-secondary btn-icon" id="btn-import-voice" data-tooltip="Import profile (ZIP)" data-i18n-tooltip="voices.import" aria-label="Import profile (ZIP)" data-i18n-aria-label="voices.import">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+              </button>
+              <input id="voice-import-file" type="file" accept=".zip,application/zip" class="visually-hidden">
+              <button type="button" class="btn btn-primary btn-add-voice" id="btn-add-voice" data-tooltip="Add new voice profile" data-i18n-tooltip="voices.addTooltip" data-tooltip-align="right">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19"/>
+                  <line x1="5" y1="12" x2="19" y2="12"/>
+                </svg>
+                <span data-i18n="voices.add">Add</span>
+              </button>
+            </div>
+          </div>
+
+      <search class="voice-filters" aria-label="Voice filters">
+        <div class="filter-toolbar">
+          <input type="search" id="voice-search" placeholder="Search or regex (e.g. anchor|calm|news)" data-i18n-placeholder="voices.searchPlaceholder" aria-label="Search voices">
+          <span class="mono-badge" id="voices-count">0</span>
+          <button type="button" class="btn btn-secondary btn-sm btn-icon filter-btn filter-btn-fav" id="btn-filter-favorite" aria-pressed="false" data-tooltip="Favorites only" data-i18n-tooltip="voices.filterFavTooltip" aria-label="Favorites only" data-i18n-aria-label="voices.filterFavTooltip">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon class="fav-star-poly" points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+            </svg>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm btn-icon filter-btn filter-btn-pub" id="btn-filter-published" aria-pressed="false" data-tooltip="Published only" data-i18n-tooltip="voices.filterPubTooltip" aria-label="Published only" data-i18n-aria-label="voices.filterPubTooltip">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/>
+              <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>
+              <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/>
+              <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>
+            </svg>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm btn-icon filter-btn filter-btn-icon" id="btn-filter-gender" popovertarget="pop-gender" data-tooltip="Gender" data-i18n-tooltip="voices.filterGender" aria-label="Gender" data-i18n-aria-label="voices.filterGender">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <circle cx="6.5" cy="4.5" r="2"/>
+              <path d="M4.5 7.5h4a1 1 0 0 1 1 1V14H8v6H5v-6H3.5V8.5a1 1 0 0 1 1-1Z"/>
+              <rect x="11.5" y="4" width="1" height="16" opacity="0.35"/>
+              <circle cx="17.5" cy="4.5" r="2"/>
+              <path d="M15.8 7.5h3.4a1 1 0 0 1 .95.68L21.5 14.5h-2.2V20h-3.6v-5.5h-2.2l1.35-6.32a1 1 0 0 1 .95-.68Z"/>
+            </svg>
+            <span class="filter-btn-badge" hidden></span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm btn-icon filter-btn filter-btn-icon" id="btn-filter-mode" popovertarget="pop-mode" data-tooltip="Mode" data-i18n-tooltip="voices.filterMode" aria-label="Mode" data-i18n-aria-label="voices.filterMode">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 10v3"/>
+              <path d="M6 6v11"/>
+              <path d="M10 3v18"/>
+              <path d="M14 8v7"/>
+              <path d="M18 5v13"/>
+              <path d="M22 10v3"/>
+            </svg>
+            <span class="filter-btn-badge" hidden></span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm btn-icon filter-btn filter-btn-icon" id="btn-filter-lang" popovertarget="pop-lang" data-tooltip="Language" data-i18n-tooltip="voices.filterLang" aria-label="Language" data-i18n-aria-label="voices.filterLang">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="2" y1="12" x2="22" y2="12"/>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+            </svg>
+            <span class="filter-btn-badge" hidden></span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm btn-icon filter-btn filter-btn-icon" id="btn-filter-tag" popovertarget="pop-tag" data-tooltip="Tag" data-i18n-tooltip="voices.filterTag" aria-label="Tag" data-i18n-aria-label="voices.filterTag">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/>
+              <circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>
+            </svg>
+            <span class="filter-btn-badge" hidden></span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-icon" id="btn-reset-filters" disabled data-tooltip="Reset filters" data-i18n-tooltip="voices.resetFilters" data-tooltip-align="right" aria-label="Reset filters" data-i18n-aria-label="voices.resetFilters">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M13.013 3H2l8 9.46V19l4 2v-8.54l.9-1.055"/>
+              <path d="m22 3-5 5"/>
+              <path d="m17 3 5 5"/>
+            </svg>
+          </button>
+        </div>
+
+        <div id="pop-gender" popover class="filter-popover" aria-label="Gender filter">
+          <label class="popover-item"><input type="checkbox" data-filter-group="gender" value="male"><span data-i18n="gender.male">Male</span></label>
+          <label class="popover-item"><input type="checkbox" data-filter-group="gender" value="female"><span data-i18n="gender.female">Female</span></label>
+          <label class="popover-item"><input type="checkbox" data-filter-group="gender" value="other"><span data-i18n="gender.other">Other / Unset</span></label>
+        </div>
+        <div id="pop-mode" popover class="filter-popover" aria-label="Mode filter">
+          <label class="popover-item"><input type="checkbox" data-filter-group="mode" value="clone"><span data-i18n="mode.cloneLong">Voice Cloning (Base)</span></label>
+          <label class="popover-item"><input type="checkbox" data-filter-group="mode" value="custom_voice"><span data-i18n="mode.customLong">Built-in Speaker (CustomVoice)</span></label>
+        </div>
+        <div id="pop-lang" popover class="filter-popover" aria-label="Language filter"></div>
+        <div id="pop-tag" popover class="filter-popover" aria-label="Tag filter"></div>
+
+        <div id="voice-card-menu" popover class="card-action-menu" role="menu" aria-label="Voice profile actions">
+          <button type="button" class="card-menu-item" role="menuitem" id="btn-card-menu-publish">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>
+            <span id="btn-card-menu-publish-label" data-i18n="voices.publish">Publish</span>
+          </button>
+          <hr class="card-menu-sep">
+          <button type="button" class="card-menu-item" role="menuitem" id="btn-card-menu-edit">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span data-i18n="common.edit">Edit</span>
+          </button>
+          <button type="button" class="card-menu-item" role="menuitem" id="btn-card-menu-duplicate">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span data-i18n="common.duplicate">Duplicate</span>
+          </button>
+          <button type="button" class="card-menu-item" role="menuitem" id="btn-card-menu-export">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span data-i18n="voices.exportZip">Export (ZIP)</span>
+          </button>
+          <button type="button" class="card-menu-item" role="menuitem" id="btn-card-menu-reveal">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>
+            <span data-i18n="voices.reveal">Reveal in Finder</span>
+          </button>
+          <hr class="card-menu-sep">
+          <button type="button" class="card-menu-item" role="menuitem" id="btn-card-menu-delete">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+            <span data-i18n="common.delete">Delete</span>
+          </button>
+        </div>
+
+        <div class="active-filters-bar">
+          <div id="active-filter-pills" class="filter-chips"></div>
+        </div>
+      </search>
+
+      <div id="voices-list" class="voices-list"></div>
+
+      <nav id="voices-pagination" class="pagination-bar" aria-label="Voice list pagination" hidden>
+        <button type="button" class="btn btn-secondary btn-icon" id="btn-page-prev" data-tooltip="Previous page" data-i18n-tooltip="voices.pagePrev" aria-label="Previous page" data-i18n-aria-label="voices.pagePrev">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"/>
+          </svg>
+        </button>
+        <span class="mono-badge" id="voices-page-info">1 / 1</span>
+        <button type="button" class="btn btn-secondary btn-icon" id="btn-page-next" data-tooltip="Next page" data-i18n-tooltip="voices.pageNext" aria-label="Next page" data-i18n-aria-label="voices.pageNext">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 18 15 12 9 6"/>
+          </svg>
+        </button>
+      </nav>
+          </section>
+        </div>
+
+        <!-- Right-Side Slide-Over Result & History Drawer -->
+        <aside id="result-drawer" class="result-drawer" aria-labelledby="drawer-heading" aria-hidden="true" inert>
+          <div class="drawer-body">
+            <section class="drawer-result-pane" aria-labelledby="drawer-heading">
+              <div class="drawer-section-header">
+                <h2 id="drawer-heading" class="panel-title" data-i18n="result.title">Generation Result</h2>
+              </div>
+              <div class="drawer-result-scroll">
+                <div id="progress-panel" class="progress-panel" hidden aria-live="polite">
+                <div class="progress-head">
+                  <div class="stage-steps" aria-label="Progress steps">
+                    <span class="stage-step" id="step-model" data-i18n="result.stepModel">1. Model</span>
+                    <span class="stage-step" id="step-synth" data-i18n="result.stepSynth">2. Synthesize</span>
+                    <span class="stage-step" id="step-whisper" data-i18n="result.stepWhisper">3. Timestamps</span>
+                  </div>
+                  <span class="mono-badge" id="progress-elapsed">0.0s</span>
+                </div>
+                <div class="progress-detail-row">
+                  <span id="progress-detail" class="progress-detail" data-i18n="stage.preparing">Preparing job...</span>
+                  <span class="mono-badge" id="progress-pct" hidden>0%</span>
+                </div>
+                <progress id="progress-bar" max="100"></progress>
+              </div>
+
+              <div id="result-card" class="result-card">
+                <div id="result-empty" class="result-empty">
+                  <span data-i18n="result.emptyTitle">No audio generated yet</span>
+                  <p class="muted-text" data-i18n="result.emptyDesc">Generated audio, metadata, and clickable word timestamps will appear here.</p>
+                </div>
+                <div id="result-content" class="stack" hidden>
+                  <div class="result-header">
+                    <div class="result-meta" id="result-meta"></div>
+                    <div class="result-actions">
+                      <button type="button" id="btn-save-as-clone" class="btn btn-secondary btn-icon" hidden data-tooltip="Save as clone voice (trim supported)" data-i18n-tooltip="result.saveAsClone" aria-label="Save as clone voice (trim supported)" data-i18n-aria-label="result.saveAsClone">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+                          <circle cx="9" cy="7" r="4"/>
+                          <line x1="19" y1="8" x2="19" y2="14"/>
+                          <line x1="22" y1="11" x2="16" y2="11"/>
+                        </svg>
+                      </button>
+                      <a id="btn-download-audio" class="btn btn-secondary btn-icon" download="speech.mp3" data-tooltip="Save audio file" data-i18n-tooltip="result.downloadAudio" aria-label="Save audio file" data-i18n-aria-label="result.downloadAudio">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                          <polyline points="7 10 12 15 17 10"/>
+                          <line x1="12" y1="15" x2="12" y2="3"/>
+                        </svg>
+                      </a>
+                      <button type="button" id="btn-download-timings" class="btn btn-secondary btn-icon" hidden data-tooltip="Save timestamps JSON" data-i18n-tooltip="result.downloadTimings" data-tooltip-align="right" aria-label="Save timestamps JSON" data-i18n-aria-label="result.downloadTimings">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/>
+                          <path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                  <audio id="audio-player" controls preload="metadata"></audio>
+                  <div id="timings-section" class="timings-section" hidden>
+                    <div class="timings-header">
+                      <span class="timings-title" data-i18n="result.timingsTitle">Word Timestamps (click any word to jump)</span>
+                      <span class="mono-badge" id="timings-count">0 words</span>
+                    </div>
+                    <div id="word-tokens" class="word-tokens"></div>
+                  </div>
+                </div>
+              </div>
+              </div>
+            </section>
+
+            <section class="drawer-history-pane" aria-labelledby="history-heading">
+              <div class="drawer-section-header">
+                <div class="history-title-wrap">
+                  <h2 id="history-heading" class="panel-title" data-i18n="history.title">History</h2>
+                  <span class="mono-badge" id="history-count">0</span>
+                </div>
+                <div class="panel-header-actions">
+                  <button type="button" class="btn btn-secondary btn-icon" id="btn-refresh-history" data-tooltip="Refresh history" data-i18n-tooltip="history.refresh" aria-label="Refresh history" data-i18n-aria-label="history.refresh">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="23 4 23 10 17 10"/>
+                      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                    </svg>
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-icon" id="btn-clear-history" data-tooltip="Clear all history" data-i18n-tooltip="history.clear" data-tooltip-align="right" aria-label="Clear all history" data-i18n-aria-label="history.clear">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="3 6 5 6 21 6"/>
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                      <line x1="10" y1="11" x2="10" y2="17"/>
+                      <line x1="14" y1="11" x2="14" y2="17"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div id="history-list" class="history-list">
+                <div class="activity-empty" data-i18n="history.empty">No generation history yet.</div>
+              </div>
+            </section>
+          </div>
+        </aside>
+
+        <!-- Full-Height Right Rail: Top Profile Expand + Center Result Drawer Toggle -->
+        <aside id="studio-right-rail" class="studio-right-rail" aria-label="Side panel controls">
+          <div class="rail-slot-top">
+            <button type="button" id="btn-expand-right" class="rail-btn" aria-controls="studio-col-right" aria-expanded="true" data-tooltip="Collapse voice profiles" data-i18n-tooltip="rail.collapseProfiles" data-tooltip-pos="left" aria-label="Collapse voice profiles" data-i18n-aria-label="rail.collapseProfiles">
+              <span class="collapse-rail-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 18 9 12 15 6"/>
+                </svg>
+              </span>
+              <span class="collapse-rail-label" data-i18n="rail.profilesLabel">Voice Profiles</span>
+              <span class="mono-badge collapse-rail-count" id="voices-rail-count">0</span>
+            </button>
+          </div>
+          <div class="rail-slot-center">
+            <button type="button" id="btn-toggle-drawer" class="rail-btn rail-btn-drawer" aria-controls="result-drawer" aria-expanded="false" data-tooltip="Open result &amp; history" data-i18n-tooltip="rail.openDrawer" data-tooltip-pos="left" aria-label="Open result &amp; history" data-i18n-aria-label="rail.openDrawer">
+              <span class="collapse-rail-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="11 17 6 12 11 7"/>
+                  <polyline points="18 17 13 12 18 7"/>
+                </svg>
+              </span>
+              <span class="collapse-rail-label" data-i18n="rail.drawerLabel">Result · History</span>
+              <span class="mono-badge collapse-rail-count" id="history-rail-count">0</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- API Tab -->
+    <div id="panel-api" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-api" hidden>
+      <div class="tab-container">
+        <section class="panel panel-tab-scroll" aria-labelledby="api-tts-heading">
+          <div class="panel-header">
+            <div>
+              <h2 id="api-tts-heading" class="panel-title" data-i18n="api.title">TTS Generation API (OpenAI-Compatible)</h2>
+              <p class="panel-desc" data-i18n="api.desc">Call speech synthesis and word-timestamp endpoints using any saved profile ID.</p>
+            </div>
+            <div class="panel-header-actions">
+              <a class="btn btn-secondary btn-icon" href="/docs" target="_blank" rel="noopener" data-tooltip="OpenAPI Docs (/docs)" data-i18n-tooltip="api.docsTooltip" data-tooltip-align="right" aria-label="OpenAPI Docs (/docs)" data-i18n-aria-label="api.docsTooltip">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
+                  <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+                </svg>
+              </a>
+              <a class="btn btn-secondary btn-icon" href="/llms.txt" target="_blank" rel="noopener" data-tooltip="AI API Guide (/llms.txt)" data-i18n-tooltip="api.llmsTooltip" data-tooltip-align="right" aria-label="AI API Guide (/llms.txt)" data-i18n-aria-label="api.llmsTooltip">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                  <line x1="16" y1="13" x2="8" y2="13"/>
+                  <line x1="16" y1="17" x2="8" y2="17"/>
+                </svg>
+              </a>
+              <a class="btn btn-secondary btn-icon" href="https://github.com/kkskcs/tts-designer#readme" target="_blank" rel="noopener noreferrer" data-tooltip="GitHub Usage Guide" data-i18n-tooltip="api.githubTooltip" data-tooltip-align="right" aria-label="GitHub Usage Guide" data-i18n-aria-label="api.githubTooltip">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/>
+                  <path d="M9 18c-4.51 2-5-2-7-2"/>
+                </svg>
+              </a>
+            </div>
+          </div>
+
+          <div class="panel-tab-body">
+            <div class="stack">
+              <div class="field">
+                <label for="api-voice-select" data-i18n="api.voiceSelect">Target Voice Profile</label>
+                <select id="api-voice-select"></select>
+              </div>
+              <div class="field">
+                <label for="api-base-mode" data-i18n="api.baseMode">Base URL Target</label>
+                <select id="api-base-mode">
+                  <option value="host" data-i18n="api.baseHost">Current server (localhost / LAN)</option>
+                  <option value="docker" data-i18n="api.baseDocker">Docker container (host.docker.internal)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="api-sample-text" data-i18n="api.sampleText">Sample Text</label>
+                <input id="api-sample-text" type="text" value="Hello, this is a local TTS server test.">
+              </div>
+            </div>
+
+            <div class="snippet-block">
+              <div class="snippet-head">
+                <span class="snippet-title" data-i18n="api.curlSpeech">cURL · Basic Speech (POST /v1/audio/speech)</span>
+                <button type="button" class="btn btn-secondary btn-icon" data-copy-target="api-snippet-curl" data-tooltip="Copy code" data-i18n-tooltip="common.copyCode" data-tooltip-align="right" aria-label="Copy code" data-i18n-aria-label="common.copyCode">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                </button>
+              </div>
+              <pre class="code-block"><code id="api-snippet-curl"></code></pre>
+            </div>
+
+            <div class="snippet-block">
+              <div class="snippet-head">
+                <span class="snippet-title" data-i18n="api.curlTimings">cURL · With Word Timestamps (POST /v1/audio/speech-with-timings)</span>
+                <button type="button" class="btn btn-secondary btn-icon" data-copy-target="api-snippet-timings" data-tooltip="Copy code" data-i18n-tooltip="common.copyCode" data-tooltip-align="right" aria-label="Copy code" data-i18n-aria-label="common.copyCode">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                </button>
+              </div>
+              <pre class="code-block"><code id="api-snippet-timings"></code></pre>
+            </div>
+
+            <div class="snippet-block">
+              <div class="snippet-head">
+                <span class="snippet-title" data-i18n="api.pythonHttpx">Python · HTTP Client (httpx)</span>
+                <button type="button" class="btn btn-secondary btn-icon" data-copy-target="api-snippet-python" data-tooltip="Copy code" data-i18n-tooltip="common.copyCode" data-tooltip-align="right" aria-label="Copy code" data-i18n-aria-label="common.copyCode">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                </button>
+              </div>
+              <pre class="code-block"><code id="api-snippet-python"></code></pre>
+            </div>
+
+            <div class="snippet-block">
+              <div class="snippet-head">
+                <span class="snippet-title" data-i18n="api.curlLifecycle">cURL · Status &amp; Idle Unload (GET /v1/status · POST /v1/unload)</span>
+                <button type="button" class="btn btn-secondary btn-icon" data-copy-target="api-snippet-lifecycle" data-tooltip="Copy code" data-i18n-tooltip="common.copyCode" data-tooltip-align="right" aria-label="Copy code" data-i18n-aria-label="common.copyCode">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                </button>
+              </div>
+              <pre class="code-block"><code id="api-snippet-lifecycle"></code></pre>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel panel-tab-fill" aria-labelledby="api-catalog-heading">
+          <div class="panel-header">
+            <div>
+              <h2 id="api-catalog-heading" class="panel-title" data-i18n="api.catalogTitle">Voice Catalog API</h2>
+              <p class="panel-desc" data-i18n="api.catalogDesc">Query available voices, display names, sample audio, and avatar URLs from external apps.</p>
+            </div>
+            <div class="panel-header-actions">
+              <button type="button" class="btn btn-secondary btn-icon" id="btn-refresh-catalog" data-tooltip="Refresh catalog" data-i18n-tooltip="api.catalogRefresh" aria-label="Refresh catalog" data-i18n-aria-label="api.catalogRefresh">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="23 4 23 10 17 10"/>
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                </svg>
+              </button>
+              <button type="button" class="btn btn-secondary btn-icon" data-copy-target="api-catalog-json" data-tooltip="Copy JSON" data-i18n-tooltip="api.catalogCopyJson" data-tooltip-align="right" aria-label="Copy JSON" data-i18n-aria-label="api.catalogCopyJson">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="api-catalog-controls">
+            <div class="api-cat-row">
+              <div class="field">
+                <label for="api-cat-limit">limit</label>
+                <input id="api-cat-limit" type="number" min="1" max="200" value="5">
+              </div>
+              <div class="field">
+                <label for="api-cat-offset">offset</label>
+                <input id="api-cat-offset" type="number" min="0" value="0">
+              </div>
+              <div class="field">
+                <label for="api-cat-sort">sort</label>
+                <select id="api-cat-sort">
+                  <option value="newest" selected data-i18n="api.catSortNewest">newest</option>
+                  <option value="oldest" data-i18n="api.catSortOldest">oldest</option>
+                  <option value="name_asc" data-i18n="api.catSortNameAsc">name_asc</option>
+                  <option value="name_desc" data-i18n="api.catSortNameDesc">name_desc</option>
+                </select>
+              </div>
+            </div>
+            <div class="api-cat-row api-cat-row-filters">
+              <div class="field">
+                <label for="api-cat-lang">language</label>
+                <select id="api-cat-lang">
+                  <option value="" data-i18n="common.all">All</option>
+                  <option value="English">English</option>
+                  <option value="Korean">Korean</option>
+                  <option value="Japanese">Japanese</option>
+                  <option value="Chinese">Chinese</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="api-cat-gender">gender</label>
+                <select id="api-cat-gender">
+                  <option value="" data-i18n="common.all">All</option>
+                  <option value="female">female</option>
+                  <option value="male">male</option>
+                  <option value="neutral">neutral</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="api-cat-fav">favorite</label>
+                <select id="api-cat-fav">
+                  <option value="" data-i18n="common.all">All</option>
+                  <option value="true" data-i18n="api.catFavOnly">Favorites only</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="api-cat-published">published</label>
+                <select id="api-cat-published">
+                  <option value="" data-i18n="common.all">All</option>
+                  <option value="true" data-i18n="api.catPubOnly">Published only</option>
+                  <option value="false" data-i18n="api.catUnpubOnly">Unpublished only</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="api-cat-ready">ready</label>
+                <select id="api-cat-ready">
+                  <option value="" data-i18n="common.all">All</option>
+                  <option value="true" data-i18n="api.catReadyOnly">Ready only</option>
+                </select>
+              </div>
+              <div class="field api-cat-q-field">
+                <label for="api-cat-q" data-i18n="api.catQLabel">q (search / regex)</label>
+                <input id="api-cat-q" type="text" placeholder="e.g. anchor|calm" data-i18n-placeholder="api.catQPlaceholder">
+              </div>
+            </div>
+          </div>
+
+          <div class="snippet-block">
+            <div class="snippet-head">
+              <span class="snippet-title" data-i18n="api.catalogQuery">GET /v1/voices · Query Voice Catalog</span>
+              <button type="button" class="btn btn-secondary btn-icon" data-copy-target="api-snippet-catalog" data-tooltip="Copy code" data-i18n-tooltip="common.copyCode" data-tooltip-align="right" aria-label="Copy code" data-i18n-aria-label="common.copyCode">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+              </button>
+            </div>
+            <pre class="code-block"><code id="api-snippet-catalog"></code></pre>
+          </div>
+
+          <pre class="code-block catalog-pre"><code id="api-catalog-json"></code></pre>
+        </section>
+      </div>
+    </div>
+
+    <!-- Settings Tab -->
+    <div id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-settings" hidden>
+      <div class="tab-container">
+        <section class="panel panel-tab-scroll" aria-labelledby="settings-env-heading">
+          <div class="panel-header">
+            <div>
+              <h2 id="settings-env-heading" class="panel-title" data-i18n="settings.title">Runtime &amp; Model Settings</h2>
+              <p class="panel-desc" data-i18n="settings.desc">Configure UI language, default synthesis language, acceleration backend, models, and memory limits.</p>
+            </div>
+            <div class="env-strip">
+              <span class="mono-badge" id="env-device-badge" data-i18n="settings.detecting">Detecting...</span>
+              <span class="mono-badge" id="env-backend-badge">backend: auto</span>
+            </div>
+          </div>
+
+          <div class="panel-tab-body">
+            <form id="settings-form" class="stack">
+              <div class="grid-2">
+                <div class="field">
+                  <label for="set-ui-lang" data-i18n="settings.uiLang">UI Language</label>
+                  <select id="set-ui-lang"></select>
+                </div>
+                <div class="field">
+                  <label for="set-default-language" data-i18n="settings.defaultLang">Default Synthesis Language</label>
+                  <select id="set-default-language" name="default_language">
+                    <option value="English">English</option>
+                    <option value="Korean">Korean (한국어)</option>
+                    <option value="Japanese">Japanese (日本語)</option>
+                    <option value="Chinese">Chinese (中文)</option>
+                    <option value="Auto">Auto</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid-3">
+                <div class="field">
+                  <label for="set-backend" data-i18n="settings.backend">Inference Backend</label>
+                  <select id="set-backend" name="tts_backend">
+                    <option value="auto" data-i18n="settings.backendAuto">Auto-detect (auto)</option>
+                    <option value="mlx" data-i18n="settings.backendMlx">Apple Silicon MLX</option>
+                    <option value="cuda" data-i18n="settings.backendCuda">Linux NVIDIA CUDA</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="set-idle-timeout" data-i18n="settings.idleTimeout">Idle Auto-Unload (sec)</label>
+                  <input id="set-idle-timeout" name="idle_timeout_seconds" type="number" min="0" max="86400" step="10" value="300">
+                </div>
+                <div class="field">
+                  <label for="set-history-max" data-i18n="settings.historyMax">Max History Items</label>
+                  <input id="set-history-max" name="history_max_items" type="number" min="1" max="200" step="1" value="30">
+                </div>
+              </div>
+
+              <div class="stack">
+                <div class="field">
+                  <label for="set-custom-model" data-i18n="settings.customModel">CustomVoice Model</label>
+                  <select id="set-custom-model" name="tts_custom_voice_model"></select>
+                </div>
+                <div class="field">
+                  <label for="set-base-model" data-i18n="settings.baseModel">Voice Cloning Model (Base)</label>
+                  <select id="set-base-model" name="tts_base_model"></select>
+                </div>
+                <div class="field">
+                  <label for="set-design-model" data-i18n="settings.designModel">Voice Design Model (VoiceDesign)</label>
+                  <select id="set-design-model" name="tts_voice_design_model"></select>
+                </div>
+                <div class="field">
+                  <label for="set-whisper-model" data-i18n="settings.whisperModel">Timestamps / Transcription Model (Whisper)</label>
+                  <select id="set-whisper-model" name="whisper_model"></select>
+                </div>
+              </div>
+
+              <div class="form-footer">
+                <span class="help-text" data-i18n="settings.modelNote">Changing a model unloads the active RAM model so the new one loads on the next request.</span>
+                <button type="submit" class="btn btn-primary btn-icon" id="btn-save-settings" data-tooltip="Save settings" data-i18n-tooltip="settings.save" data-tooltip-align="right" aria-label="Save settings" data-i18n-aria-label="settings.save">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12"/>
+                  </svg>
+                </button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <div class="tab-col-stack">
+          <section class="panel panel-tab-card" aria-labelledby="settings-storage-heading">
+            <div class="panel-header">
+              <div>
+                <h2 id="settings-storage-heading" class="panel-title" data-i18n="storage.title">Data Folder</h2>
+                <p class="panel-desc" data-i18n="storage.desc">Set a single root folder; voices/ and history/ are managed inside it and reload immediately.</p>
+              </div>
+              <div class="env-strip">
+                <span class="mono-badge" id="storage-root-mode-badge" data-i18n="storage.modeDefault">Default (./data)</span>
+                <span class="mono-badge" id="storage-total-badge">voices 0 B · history 0 B</span>
+              </div>
+            </div>
+            <form id="storage-switch-form" class="stack">
+              <div class="field">
+                <label for="set-data-root" data-i18n="storage.rootLabel">Data Root Folder (DATA_ROOT)</label>
+                <div class="storage-input-row">
+                  <input id="set-data-root" name="data_root" type="text" placeholder="e.g. ~/Documents/tts-designer-data (blank for ./data)" data-i18n-placeholder="storage.rootPlaceholder">
+                  <button type="submit" class="btn btn-primary btn-icon" id="btn-switch-data-root" data-tooltip="Apply path &amp; reload" data-i18n-tooltip="storage.apply" data-tooltip-align="right" aria-label="Apply path &amp; reload" data-i18n-aria-label="storage.apply">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="23 4 23 10 17 10"/>
+                      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                    </svg>
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-icon" id="btn-reset-data-root" hidden data-tooltip="Reset to default ./data" data-i18n-tooltip="storage.reset" data-tooltip-align="right" aria-label="Reset to default ./data" data-i18n-aria-label="storage.reset">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                      <polyline points="9 22 9 12 15 12 15 22"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <label class="checkbox-inline">
+                <input id="chk-copy-existing-data" type="checkbox">
+                <span data-i18n="storage.copyExisting">Copy current data (voices, history, settings) when target folder is empty</span>
+              </label>
+              <div id="recent-data-roots" class="recent-roots-row" hidden></div>
+            </form>
+            <p class="help-text" data-i18n="storage.structureHelp">Fixed layout: voices/ (profiles, samples, presets, runtime.yaml) · history/</p>
+          </section>
+
+          <section class="panel panel-tab-card" aria-labelledby="settings-logs-heading">
+            <div class="panel-header">
+              <div>
+                <h2 id="settings-logs-heading" class="panel-title" data-i18n="cache.title">Local Model Cache</h2>
+                <p class="panel-desc" data-i18n="cache.desc">Leave blank to use OS default cache, or set a custom path such as {data_root}/models.</p>
+              </div>
+              <span class="mono-badge" id="model-cache-mode-badge" data-i18n="cache.osDefault">OS Default Cache</span>
+            </div>
+            <form id="model-cache-form" class="stack">
+              <div class="field">
+                <label for="set-model-cache-dir" data-i18n="cache.label">Model Cache Directory (optional)</label>
+                <div class="storage-input-row">
+                  <input id="set-model-cache-dir" name="model_cache_dir" type="text" placeholder="Blank for ~/.cache/huggingface/hub · supports {data_root}/models" data-i18n-placeholder="cache.placeholder">
+                  <button type="submit" class="btn btn-primary btn-icon" id="btn-save-model-cache" data-tooltip="Apply model cache path" data-i18n-tooltip="cache.apply" data-tooltip-align="right" aria-label="Apply model cache path" data-i18n-aria-label="cache.apply">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12"/>
+                    </svg>
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-icon" id="btn-reset-model-cache" hidden data-tooltip="Reset to OS default cache" data-i18n-tooltip="cache.reset" data-tooltip-align="right" aria-label="Reset to OS default cache" data-i18n-aria-label="cache.reset">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="1 4 1 10 7 10"/>
+                      <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="recent-roots-row">
+                <button type="button" class="chip" id="btn-use-data-root-models" data-i18n="cache.useDataRoot">Use {data_root}/models</button>
+                <code id="model-cache-resolved-path" class="help-text"></code>
+              </div>
+            </form>
+            <div class="cache-badges" id="cache-badges">
+              <span class="mono-badge">CustomVoice: ...</span>
+              <span class="mono-badge">Base: ...</span>
+              <span class="mono-badge">VoiceDesign: ...</span>
+              <span class="mono-badge">Whisper: ...</span>
+            </div>
+          </section>
+
+          <section class="panel panel-tab-card" aria-labelledby="settings-browser-heading">
+            <div class="panel-header">
+              <div>
+                <h2 id="settings-browser-heading" class="panel-title" data-i18n="browserPrefs.title">Browser Preferences</h2>
+                <p class="panel-desc" data-i18n="browserPrefs.desc">Clear UI state saved in this browser's localStorage (playground selections, voice filters, layout, theme, and UI language).</p>
+              </div>
+              <span class="mono-badge" id="browser-storage-badge">0</span>
+            </div>
+            <div class="form-footer">
+              <button type="button" class="btn btn-secondary" id="btn-reset-local-storage">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="1 4 1 10 7 10"/>
+                  <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+                </svg>
+                <span data-i18n="browserPrefs.resetBtn">Reset Local Storage</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Create / Edit Voice Modal -->
+  <dialog id="voice-dialog" closedby="any" aria-labelledby="voice-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <h1 id="voice-dialog-title" class="dialog-title" data-i18n="voiceModal.addTitle">Add Voice Profile</h1>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-close-voice-dialog" data-tooltip="Close" data-i18n-tooltip="common.close" data-tooltip-pos="left" aria-label="Close" data-i18n-aria-label="common.close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <form id="voice-form" class="stack" aria-labelledby="voice-dialog-title">
+        <div class="avatar-picker-row">
+          <div class="avatar-picker-col">
+            <div class="avatar-preview-box" id="vf-avatar-preview">
+              <img id="vf-avatar-img" hidden alt="Avatar preview">
+              <span id="vf-avatar-fallback">?</span>
+            </div>
+            <div class="avatar-picker-actions">
+              <label class="btn btn-secondary btn-icon file-btn" for="vf-avatar-file" data-tooltip="Choose avatar image" data-i18n-tooltip="voiceModal.pickAvatar" aria-label="Choose avatar image" data-i18n-aria-label="voiceModal.pickAvatar">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+                  <circle cx="12" cy="13" r="3"/>
+                </svg>
+                <input id="vf-avatar-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="visually-hidden">
+              </label>
+              <button type="button" class="btn btn-danger-outline btn-icon" id="btn-remove-avatar" hidden data-tooltip="Remove avatar image" data-i18n-tooltip="voiceModal.removeAvatar" aria-label="Remove avatar image" data-i18n-aria-label="voiceModal.removeAvatar">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="3 6 5 6 21 6"/>
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                </svg>
+              </button>
+            </div>
+            <input id="vf-avatar-path" name="avatar" type="hidden">
+          </div>
+
+          <div class="avatar-identity-fields stack">
+            <div class="grid-2">
+              <div class="field">
+                <label for="vf-display-name" data-i18n="voiceModal.displayName">Display Name</label>
+                <input id="vf-display-name" name="display_name" type="text" maxlength="60" placeholder="e.g. Calm News Anchor" data-i18n-placeholder="voiceModal.displayNamePlaceholder" autofocus>
+              </div>
+              <div class="field">
+                <label for="vf-name"><span data-i18n="voiceModal.id">Profile ID</span> <span class="req" aria-hidden="true">*</span></label>
+                <input id="vf-name" name="name" type="text" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,47}" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="e.g. my-voice" data-i18n-placeholder="voiceModal.idPlaceholder" aria-describedby="vf-name-help">
+                <span id="vf-name-help" class="help-text" data-i18n="voiceModal.idHelp">Letters, digits, '-' and '_' only</span>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="vf-gender" data-i18n="voiceModal.gender">Gender</label>
+                <select id="vf-gender" name="gender">
+                  <option value="female" data-i18n="gender.female">Female</option>
+                  <option value="male" data-i18n="gender.male">Male</option>
+                  <option value="neutral" data-i18n="gender.neutral">Neutral</option>
+                  <option value="" data-i18n="gender.unspecified">Unspecified</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="vf-language" data-i18n="voiceModal.language">Primary Language</label>
+                <select id="vf-language" name="language">
+                  <option value="English">English</option>
+                  <option value="Korean">Korean</option>
+                  <option value="Japanese">Japanese</option>
+                  <option value="Chinese">Chinese</option>
+                  <option value="Auto">Auto</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <p id="vf-immutable-note" class="help-text" hidden data-i18n="voiceModal.immutableNote">ID, language, mode, reference audio, and script cannot be edited. Use Duplicate to trim audio or create a variant.</p>
+
+        <fieldset class="mode-fieldset">
+          <legend data-i18n="voiceModal.modeLegend">Synthesis Mode</legend>
+          <div class="radio-row">
+            <label class="radio-card" for="vf-mode-clone">
+              <input id="vf-mode-clone" type="radio" name="mode" value="clone" checked>
+              <span data-i18n="mode.cloneLong">Voice Cloning (Base)</span>
+            </label>
+            <label class="radio-card" for="vf-mode-custom">
+              <input id="vf-mode-custom" type="radio" name="mode" value="custom_voice">
+              <span data-i18n="mode.customLong">Built-in Speaker (CustomVoice)</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="vf-description" data-i18n="voiceModal.description">Description</label>
+            <input id="vf-description" name="description" type="text" placeholder="e.g. Calm, clear narration tone" data-i18n-placeholder="voiceModal.descPlaceholder">
+          </div>
+          <div class="field">
+            <label for="vf-tags" data-i18n="voiceModal.tags">Tags (comma-separated)</label>
+            <input id="vf-tags" name="tags" type="text" placeholder="e.g. news, deep, steady" data-i18n-placeholder="voiceModal.tagsPlaceholder">
+          </div>
+        </div>
+
+        <!-- CustomVoice Section -->
+        <div id="vf-custom-section" class="mode-section stack" hidden>
+          <div class="field">
+            <label for="vf-speaker"><span data-i18n="voiceModal.speaker">Built-in Speaker</span> <span class="req" aria-hidden="true">*</span></label>
+            <select id="vf-speaker" name="speaker">
+              <option value="Sohee">Sohee (Korean Female)</option>
+              <option value="Vivian">Vivian (English Female)</option>
+              <option value="Serena">Serena (English Female)</option>
+              <option value="Ryan">Ryan (English Male)</option>
+              <option value="Aiden">Aiden (English Male)</option>
+              <option value="Ono_Anna">Ono_Anna (Japanese Female)</option>
+              <option value="Dylan">Dylan (Chinese Male)</option>
+              <option value="Eric">Eric (Chinese Male)</option>
+              <option value="Uncle_Fu">Uncle_Fu (Chinese Male)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="vf-instruct" data-i18n="voiceModal.instruct">Default Style Instruction</label>
+            <textarea id="vf-instruct" name="instruct" class="textarea-instruct" rows="2" placeholder="e.g. Speak clearly with a steady, composed tone." data-i18n-placeholder="voiceModal.instructPlaceholder"></textarea>
+          </div>
+        </div>
+
+        <!-- Clone Section -->
+        <div id="vf-clone-section" class="mode-section stack">
+          <div class="ref-audio-box">
+            <div class="ref-audio-head">
+              <span class="ref-title" data-i18n="voiceModal.refTitle">Reference Audio (5–15s recommended)</span>
+              <span class="mono-badge" id="vf-ref-status" data-i18n="voiceModal.refNone">Not set</span>
+            </div>
+            <div class="ref-controls">
+              <label id="btn-ref-file-label" class="btn btn-secondary btn-icon file-btn" for="vf-ref-file" data-tooltip="Select audio file" data-i18n-tooltip="voiceModal.chooseAudio" aria-label="Select audio file" data-i18n-aria-label="voiceModal.chooseAudio">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                <input id="vf-ref-file" type="file" accept="audio/*" class="visually-hidden">
+              </label>
+              <button type="button" class="btn btn-danger-outline btn-icon-auto" id="btn-record-toggle" data-tooltip="Record microphone" data-i18n-tooltip="voiceModal.recordMic" aria-label="Record microphone" data-i18n-aria-label="voiceModal.recordMic">
+                <span class="rec-dot" id="rec-dot" aria-hidden="true"></span>
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                  <line x1="12" y1="19" x2="12" y2="22"/>
+                </svg>
+                <span id="rec-label" hidden></span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-icon" id="btn-auto-transcribe" disabled data-tooltip="Auto-transcribe with Whisper" data-i18n-tooltip="voiceModal.transcribe" aria-label="Auto-transcribe with Whisper" data-i18n-aria-label="voiceModal.transcribe">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+                </svg>
+              </button>
+              <button type="button" class="btn btn-secondary btn-icon" id="btn-toggle-trim" disabled aria-pressed="false" data-tooltip="Trim audio segment" data-i18n-tooltip="voiceModal.toggleTrim" aria-label="Trim audio segment" data-i18n-aria-label="voiceModal.toggleTrim">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="6" cy="6" r="3"/>
+                  <circle cx="6" cy="18" r="3"/>
+                  <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+                  <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+                  <line x1="8.12" y1="8.12" x2="12" y2="12"/>
+                </svg>
+              </button>
+            </div>
+            <audio id="vf-ref-preview" controls hidden></audio>
+            <div id="vf-trim-section" class="trim-section stack" hidden>
+              <div class="clip-waveform-wrap">
+                <canvas id="vf-trim-waveform" class="trim-waveform" width="520" height="76" aria-label="Audio waveform and trim selection"></canvas>
+              </div>
+              <div class="trim-controls-row">
+                <button type="button" class="btn btn-secondary btn-icon" id="btn-trim-preview" data-tooltip="Preview selected segment" data-i18n-tooltip="trim.preview" aria-label="Preview selected segment" data-i18n-aria-label="trim.preview">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <polygon points="5 3 19 12 5 21 5 3"/>
+                  </svg>
+                </button>
+                <button type="button" class="btn btn-secondary btn-icon" id="btn-trim-mark-start" data-tooltip="Set current time as start" data-i18n-tooltip="trim.markStart" aria-label="Set current time as start" data-i18n-aria-label="trim.markStart">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="19 20 9 12 19 4 19 20"/>
+                    <line x1="5" y1="19" x2="5" y2="5"/>
+                  </svg>
+                </button>
+                <button type="button" class="btn btn-secondary btn-icon" id="btn-trim-mark-end" data-tooltip="Set current time as end" data-i18n-tooltip="trim.markEnd" aria-label="Set current time as end" data-i18n-aria-label="trim.markEnd">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="5 4 15 12 5 20 5 4"/>
+                    <line x1="19" y1="5" x2="19" y2="19"/>
+                  </svg>
+                </button>
+                <label class="trim-num-label" for="vf-trim-start" data-i18n="trim.start">Start</label>
+                <input id="vf-trim-start" type="number" step="0.1" min="0" value="0.0">
+                <label class="trim-num-label" for="vf-trim-end" data-i18n="trim.end">End</label>
+                <input id="vf-trim-end" type="number" step="0.1" min="0.5" value="10.0">
+                <span class="mono-badge" id="vf-trim-duration">0.0s</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="vf-ref-text"><span data-i18n="voiceModal.refText">Reference Transcript (ref_text)</span> <span class="req" aria-hidden="true">*</span></label>
+            <textarea id="vf-ref-text" name="ref_text" rows="3" placeholder="Enter the exact transcript spoken in the reference audio." data-i18n-placeholder="voiceModal.refTextPlaceholder"></textarea>
+          </div>
+          <input id="vf-ref-audio-path" name="ref_audio" type="hidden">
+        </div>
+
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-secondary btn-icon" id="btn-cancel-voice-dialog" data-tooltip="Cancel" data-i18n-tooltip="common.cancel" aria-label="Cancel" data-i18n-aria-label="common.cancel">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+          <button type="submit" class="btn btn-primary btn-icon" id="btn-save-voice" data-tooltip="Save voice profile" data-i18n-tooltip="voiceModal.save" aria-label="Save voice profile" data-i18n-aria-label="voiceModal.save">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Duplicate Voice Modal (Fork-only minimal inputs) -->
+  <dialog id="duplicate-dialog" closedby="any" aria-labelledby="dup-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <h1 id="dup-dialog-title" class="dialog-title" data-i18n="dup.title">Duplicate Voice</h1>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-close-dup-dialog" data-tooltip="Close" data-i18n-tooltip="common.close" aria-label="Close" data-i18n-aria-label="common.close">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <form id="duplicate-form" class="stack">
+        <div class="dup-source-summary">
+          <div id="dup-source-badges" class="dup-source-badges"></div>
+          <p class="help-text" data-i18n="dup.summaryNote">Display name, gender, language, description, tags, and avatar are copied from the source.</p>
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="dup-new-name"><span data-i18n="dup.newId">New Profile ID</span> <span class="req" aria-hidden="true">*</span></label>
+            <span id="dup-id-status" class="mono-badge" aria-live="polite"></span>
+          </div>
+          <input id="dup-new-name" name="new_name" type="text" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,47}" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="e.g. my-voice_clone" autofocus>
+          <span class="help-text" data-i18n="dup.idHelp">Letters, digits, '-' and '_' only (required)</span>
+        </div>
+
+        <div id="dup-clone-section" class="mode-section stack" hidden>
+          <div class="ref-audio-box">
+            <div class="ref-audio-head">
+              <span class="ref-title" data-i18n="dup.origRefTitle">Source Reference Audio</span>
+              <span class="mono-badge" id="dup-ref-status" data-i18n="dup.keepOriginal">Keep original</span>
+            </div>
+            <audio id="dup-ref-preview" controls></audio>
+            <label class="dup-check-row" for="dup-enable-trim">
+              <input id="dup-enable-trim" type="checkbox">
+              <span data-i18n="dup.enableTrim">Trim source audio segment (only available when duplicating)</span>
+            </label>
+            <div id="dup-trim-box" class="trim-section stack" hidden>
+              <div class="clip-waveform-wrap">
+                <canvas id="dup-trim-waveform" class="trim-waveform" width="520" height="76" aria-label="Source audio waveform and trim selection"></canvas>
+              </div>
+              <div class="trim-controls-row">
+                <button type="button" class="btn btn-secondary btn-icon" id="btn-dup-trim-preview" data-tooltip="Preview selected segment" data-i18n-tooltip="trim.preview" aria-label="Preview selected segment" data-i18n-aria-label="trim.preview">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <polygon points="5 3 19 12 5 21 5 3"/>
+                  </svg>
+                </button>
+                <button type="button" class="btn btn-secondary btn-icon" id="btn-dup-trim-mark-start" data-tooltip="Set current time as start" data-i18n-tooltip="trim.markStart" aria-label="Set current time as start" data-i18n-aria-label="trim.markStart">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="19 20 9 12 19 4 19 20"/>
+                    <line x1="5" y1="19" x2="5" y2="5"/>
+                  </svg>
+                </button>
+                <button type="button" class="btn btn-secondary btn-icon" id="btn-dup-trim-mark-end" data-tooltip="Set current time as end" data-i18n-tooltip="trim.markEnd" aria-label="Set current time as end" data-i18n-aria-label="trim.markEnd">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="5 4 15 12 5 20 5 4"/>
+                    <line x1="19" y1="5" x2="19" y2="19"/>
+                  </svg>
+                </button>
+                <label class="trim-num-label" for="dup-trim-start" data-i18n="trim.start">Start</label>
+                <input id="dup-trim-start" type="number" step="0.1" min="0" value="0.0">
+                <label class="trim-num-label" for="dup-trim-end" data-i18n="trim.end">End</label>
+                <input id="dup-trim-end" type="number" step="0.1" min="0.5" value="10.0">
+                <span class="mono-badge" id="dup-trim-duration">0.0s</span>
+              </div>
+              <label class="dup-check-row" for="dup-auto-transcribe">
+                <input id="dup-auto-transcribe" type="checkbox" checked>
+                <span data-i18n="dup.autoTranscribe">Auto-transcribe trimmed segment with Whisper</span>
+              </label>
+              <div id="dup-ref-text-wrap" class="field" hidden>
+                <div class="label-row">
+                  <label for="dup-ref-text" data-i18n="dup.manualRefText">Trimmed Segment Transcript (manual)</label>
+                  <button type="button" class="btn btn-secondary btn-icon" id="btn-dup-transcribe-now" data-tooltip="Preview Whisper transcript for segment" data-i18n-tooltip="dup.transcribeNow" aria-label="Preview Whisper transcript for segment" data-i18n-aria-label="dup.transcribeNow">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+                    </svg>
+                  </button>
+                </div>
+                <textarea id="dup-ref-text" rows="2" placeholder="Enter the exact transcript spoken in the trimmed segment." data-i18n-placeholder="dup.manualRefTextPlaceholder"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="dup-custom-section" class="mode-section stack" hidden>
+          <div class="field">
+            <label for="dup-instruct" data-i18n="voiceModal.instruct">Default Style Instruction</label>
+            <textarea id="dup-instruct" class="textarea-instruct" rows="3" placeholder="Customize the default instruction for this variant." data-i18n-placeholder="dup.instructPlaceholder"></textarea>
+          </div>
+        </div>
+
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-secondary btn-icon" id="btn-cancel-dup-dialog" data-tooltip="Cancel" data-i18n-tooltip="common.cancel" aria-label="Cancel" data-i18n-aria-label="common.cancel">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+          <button type="submit" class="btn btn-primary btn-icon" id="btn-submit-dup" data-tooltip="Create duplicate" data-i18n-tooltip="dup.submit" aria-label="Create duplicate" data-i18n-aria-label="dup.submit">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Save Generated Audio as Clone Profile Modal -->
+  <dialog id="save-clone-dialog" closedby="any" aria-labelledby="sc-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <h1 id="sc-dialog-title" class="dialog-title" data-i18n="sc.title">Save as Clone Voice</h1>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-close-sc-dialog" data-tooltip="Close" data-i18n-tooltip="common.close" aria-label="Close" data-i18n-aria-label="common.close">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <form id="save-clone-form" class="stack">
+        <div class="dup-source-summary">
+          <div id="sc-source-badges" class="dup-source-badges"></div>
+          <p class="help-text" data-i18n="sc.summaryNote">Mode (Clone), gender, language, and original script are locked from the generated result.</p>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <div class="label-row">
+              <label for="sc-name"><span data-i18n="dup.newId">New Profile ID</span> <span class="req" aria-hidden="true">*</span></label>
+              <span id="sc-id-status" class="mono-badge" aria-live="polite"></span>
+            </div>
+            <input id="sc-name" name="name" type="text" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,47}" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="e.g. my-voice" data-i18n-placeholder="voiceModal.idPlaceholder" autofocus>
+            <span class="help-text" data-i18n="dup.idHelp">Letters, digits, '-' and '_' only (required)</span>
+          </div>
+          <div class="field">
+            <label for="sc-display-name" data-i18n="voiceModal.displayName">Display Name</label>
+            <input id="sc-display-name" name="display_name" type="text" maxlength="60" placeholder="e.g. Calm News Anchor" data-i18n-placeholder="voiceModal.displayNamePlaceholder">
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="sc-description" data-i18n="voiceModal.description">Description</label>
+            <input id="sc-description" name="description" type="text" placeholder="e.g. Calm, clear narration tone" data-i18n-placeholder="voiceModal.descPlaceholder">
+          </div>
+          <div class="field">
+            <label for="sc-tags" data-i18n="voiceModal.tags">Tags (comma-separated)</label>
+            <input id="sc-tags" name="tags" type="text" placeholder="e.g. news, deep, steady" data-i18n-placeholder="voiceModal.tagsPlaceholder">
+          </div>
+        </div>
+
+        <div class="ref-audio-box">
+          <div class="ref-audio-head">
+            <span class="ref-title" data-i18n="sc.audioTitle">Generated Audio</span>
+            <span class="mono-badge" id="sc-ref-status" data-i18n="dup.keepOriginal">Keep original</span>
+          </div>
+          <audio id="sc-ref-preview" controls></audio>
+          <div id="sc-script-preview-wrap" class="field">
+            <label for="sc-script-preview" data-i18n="sc.scriptLocked">Reference Transcript (locked)</label>
+            <textarea id="sc-script-preview" rows="2" disabled></textarea>
+          </div>
+          <label class="dup-check-row" for="sc-enable-trim">
+            <input id="sc-enable-trim" type="checkbox">
+            <span data-i18n="sc.enableTrim">Trim generated audio segment (optional)</span>
+          </label>
+          <div id="sc-trim-box" class="trim-section stack" hidden>
+            <div class="clip-waveform-wrap">
+              <canvas id="sc-trim-waveform" class="trim-waveform" width="520" height="76" aria-label="Generated audio waveform and trim selection"></canvas>
+            </div>
+            <div class="trim-controls-row">
+              <button type="button" class="btn btn-secondary btn-icon" id="btn-sc-trim-preview" data-tooltip="Preview selected segment" data-i18n-tooltip="trim.preview" aria-label="Preview selected segment" data-i18n-aria-label="trim.preview">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polygon points="5 3 19 12 5 21 5 3"/>
+                </svg>
+              </button>
+              <button type="button" class="btn btn-secondary btn-icon" id="btn-sc-trim-mark-start" data-tooltip="Set current time as start" data-i18n-tooltip="trim.markStart" aria-label="Set current time as start" data-i18n-aria-label="trim.markStart">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="19 20 9 12 19 4 19 20"/>
+                  <line x1="5" y1="19" x2="5" y2="5"/>
+                </svg>
+              </button>
+              <button type="button" class="btn btn-secondary btn-icon" id="btn-sc-trim-mark-end" data-tooltip="Set current time as end" data-i18n-tooltip="trim.markEnd" aria-label="Set current time as end" data-i18n-aria-label="trim.markEnd">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="5 4 15 12 5 20 5 4"/>
+                  <line x1="19" y1="5" x2="19" y2="19"/>
+                </svg>
+              </button>
+              <label class="trim-num-label" for="sc-trim-start" data-i18n="trim.start">Start</label>
+              <input id="sc-trim-start" type="number" step="0.1" min="0" value="0.0">
+              <label class="trim-num-label" for="sc-trim-end" data-i18n="trim.end">End</label>
+              <input id="sc-trim-end" type="number" step="0.1" min="0.5" value="10.0">
+              <span class="mono-badge" id="sc-trim-duration">0.0s</span>
+            </div>
+            <label class="dup-check-row" for="sc-auto-transcribe">
+              <input id="sc-auto-transcribe" type="checkbox" checked>
+              <span data-i18n="sc.autoTranscribe">Auto-transcribe trimmed segment with Whisper</span>
+            </label>
+            <div id="sc-ref-text-wrap" class="field" hidden>
+              <div class="label-row">
+                <label for="sc-ref-text" data-i18n="sc.trimmedText">Trimmed Segment Transcript</label>
+                <button type="button" class="btn btn-secondary btn-icon" id="btn-sc-transcribe-now" data-tooltip="Preview Whisper transcript for segment" data-i18n-tooltip="dup.transcribeNow" aria-label="Preview Whisper transcript for segment" data-i18n-aria-label="dup.transcribeNow">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+                  </svg>
+                </button>
+              </div>
+              <textarea id="sc-ref-text" rows="2" placeholder="Enter or transcribe the words spoken in the trimmed segment." data-i18n-placeholder="sc.trimmedTextPlaceholder"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-secondary btn-icon" id="btn-cancel-sc-dialog" data-tooltip="Cancel" data-i18n-tooltip="common.cancel" aria-label="Cancel" data-i18n-aria-label="common.cancel">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+          <button type="submit" class="btn btn-primary btn-icon" id="btn-submit-sc" data-tooltip="Save clone voice" data-i18n-tooltip="sc.submit" aria-label="Save clone voice" data-i18n-aria-label="sc.submit">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Delete Confirmation Modal -->
+  <dialog id="delete-dialog" closedby="any" aria-labelledby="delete-dialog-title">
+    <div class="dialog-shell dialog-sm">
+      <div class="dialog-header">
+        <h1 id="delete-dialog-title" class="dialog-title" data-i18n="delete.title">Delete Voice Profile</h1>
+      </div>
+      <form id="delete-form" method="dialog" class="stack">
+        <p id="delete-dialog-desc" class="muted-text"></p>
+        <div class="dialog-footer">
+          <button type="submit" value="cancel" class="btn btn-secondary btn-icon" autofocus data-tooltip="Cancel" data-i18n-tooltip="common.cancel" aria-label="Cancel" data-i18n-aria-label="common.cancel">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+          <button type="submit" value="confirm" class="btn btn-secondary btn-delete-confirm">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="3 6 5 6 21 6"/>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+              <line x1="10" y1="11" x2="10" y2="17"/>
+              <line x1="14" y1="11" x2="14" y2="17"/>
+            </svg>
+            <span data-i18n="common.delete">Delete</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Presets Manager Modal -->
+  <dialog id="presets-dialog" closedby="any" aria-labelledby="presets-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <h1 id="presets-dialog-title" class="dialog-title" data-i18n="presets.title">Manage Presets</h1>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-close-presets-dialog" data-tooltip="Close" data-i18n-tooltip="common.close" data-tooltip-pos="left" aria-label="Close" data-i18n-aria-label="common.close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="stack">
+        <div class="presets-list" id="presets-list" role="list"></div>
+
+        <form id="preset-form" class="presets-editor stack" aria-labelledby="presets-form-heading">
+          <div class="section-head">
+            <h2 id="presets-form-heading" class="section-title" data-i18n="presets.formTitle">Add / Edit Preset</h2>
+            <button type="button" class="btn btn-ghost btn-icon" id="btn-preset-from-current" data-tooltip="Fill from current input" data-i18n-tooltip="presets.fromCurrent" data-tooltip-pos="left" aria-label="Fill from current input" data-i18n-aria-label="presets.fromCurrent">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"/>
+                <polyline points="8 11 12 15 16 11"/>
+                <path d="M5 19h14"/>
+              </svg>
+            </button>
+          </div>
+
+          <input id="pf-kind" type="hidden" value="scripts">
+          <div class="grid-2">
+            <div class="field">
+              <label for="pf-id"><span data-i18n="presets.id">ID</span> <span class="req" aria-hidden="true">*</span></label>
+              <input id="pf-id" type="text" required pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}" placeholder="e.g. youtube-outro" data-i18n-placeholder="presets.idPlaceholder">
+            </div>
+            <div class="field">
+              <label for="pf-label"><span data-i18n="presets.label">Chip Label</span> <span class="req" aria-hidden="true">*</span></label>
+              <input id="pf-label" type="text" required maxlength="60" placeholder="e.g. YouTube Outro" data-i18n-placeholder="presets.labelPlaceholder">
+            </div>
+          </div>
+
+          <div id="pf-script-fields" class="stack">
+            <div class="field">
+              <label for="pf-language" data-i18n="pg.language">Language</label>
+              <select id="pf-language">
+                <option value="English">English</option>
+                <option value="Korean">Korean</option>
+                <option value="Japanese">Japanese</option>
+                <option value="Chinese">Chinese</option>
+                <option value="Auto">Auto</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="pf-text"><span data-i18n="presets.text">Preset Script</span> <span class="req" aria-hidden="true">*</span></label>
+              <textarea id="pf-text" rows="3" placeholder="Enter sample text to insert when clicked." data-i18n-placeholder="presets.textPlaceholder"></textarea>
+            </div>
+          </div>
+
+          <div id="pf-design-fields" class="stack" hidden>
+            <div class="grid-2">
+              <div class="field">
+                <label for="pf-design-language" data-i18n="pg.language">Language</label>
+                <select id="pf-design-language">
+                  <option value="English">English</option>
+                  <option value="Korean">Korean</option>
+                  <option value="Japanese">Japanese</option>
+                  <option value="Chinese">Chinese</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="pf-gender" data-i18n="voiceModal.gender">Gender</label>
+                <select id="pf-gender">
+                  <option value="male" data-i18n="gender.male">Male</option>
+                  <option value="female" data-i18n="gender.female">Female</option>
+                  <option value="neutral" data-i18n="gender.neutral">Neutral</option>
+                  <option value="" data-i18n="gender.unspecified">Unspecified</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="pf-instruct"><span data-i18n="presets.instruct">Voice Instruction (Instruct)</span> <span class="req" aria-hidden="true">*</span></label>
+              <textarea id="pf-instruct" class="textarea-instruct" rows="3" placeholder="Describe tone, age, pacing, and mood." data-i18n-placeholder="presets.instructPlaceholder"></textarea>
+            </div>
+          </div>
+
+          <div class="dialog-footer">
+            <button type="button" class="btn btn-secondary btn-icon" id="btn-preset-reset" data-tooltip="New preset" data-i18n-tooltip="presets.reset" aria-label="New preset" data-i18n-aria-label="presets.reset">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="1 4 1 10 7 10"/>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+              </svg>
+            </button>
+            <button type="submit" class="btn btn-primary btn-icon" id="btn-preset-save" data-tooltip="Save preset" data-i18n-tooltip="presets.save" aria-label="Save preset" data-i18n-aria-label="presets.save">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+  <div id="app-tooltip" popover="manual" class="app-tooltip" role="tooltip"></div>
+
+  <script src="/static/i18n.js"></script>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,229 @@
+# tts-designer
+
+`tts-designer` is a local Voice Studio and OpenAI-compatible TTS server for Apple Silicon (MLX). It synthesizes speech with Qwen3-TTS (`mlx-audio`) using Voice Design, built-in `CustomVoice` speakers, or zero-shot voice cloning (`Base`), and extracts word-level timestamps with `mlx-whisper`.
+
+![Platform: macOS Apple Silicon](https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1E293B?style=flat)
+![Engine: Qwen3-TTS + mlx-whisper](https://img.shields.io/badge/Engine-Qwen3--TTS%20%2B%20mlx--whisper-0F766E?style=flat)
+![API: OpenAI-Compatible](https://img.shields.io/badge/API-OpenAI--Compatible-4F46E5?style=flat)
+[![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat)](./LICENSE)
+
+[한국어 문서 (Korean)](./README.ko.md)
+
+## Why tts-designer
+
+`tts-designer` focuses on serving external apps, video automation, and AI agents from a local Mac without desktop-app bloat:
+- Single-call speech plus word timestamps (`POST /v1/audio/speech-with-timings`) for subtitle sync and automated video pipelines.
+- Publish-locked voice catalog (`GET /v1/voices?published=true&ready=true`) so voices are auditioned in Voice Studio, locked against accidental edits, and consumed cleanly by external apps.
+- Practical 16GB Apple Silicon RAM control: one active TTS model slot, `IDLE_TIMEOUT_SECONDS` auto-unload, and `POST /v1/unload` (`mode="if_idle"`) deferred unloading that cancels if a new request arrives.
+- Lightweight, transparent setup: pure Python plus a no-build static web UI, file-based `DATA_ROOT` with `.zip` export/import, and a public-only `/openapi.json` plus `/llms.txt` for AI agents.
+
+## Features
+
+The built-in Voice Studio web UI (`/`) covers voice creation and testing:
+- Design new voices from natural-language instructions (`instructions`) or generate speech and clickable word timestamps from any saved profile.
+- Create, edit, duplicate, delete, favorite, and publish-lock (`published`) profiles, upload avatars, preview reference audio, and search, filter, sort, or paginate the list.
+- Record from a microphone or upload audio, trim segments with dual waveform handles, and auto-transcribe with `mlx-whisper`.
+- Export and import profiles as portable `.zip` archives, inspect generation history, and save generated audio directly as a clone voice.
+- Switch UI languages at runtime (English by default, Korean included, and custom JSON packs supported).
+
+The HTTP API serves external applications:
+- `POST /v1/audio/speech` provides OpenAI-compatible audio synthesis.
+- `POST /v1/audio/speech-with-timings` returns `audio_base64` alongside Whisper word timestamps (`words`).
+- `GET /v1/voices` and `GET /v1/voices/{name}` expose a paginated, filterable voice catalog (`published=true&ready=true`).
+- `GET /v1/status` and `POST /v1/unload` report queue state and schedule deferred idle unloads (`mode="if_idle"`).
+
+For 16GB Apple Silicon machines, the server uses 8-bit and 4-bit quantized MLX models by default (`Qwen3-TTS-12Hz-1.7B-*-8bit` and `whisper-large-v3-turbo-q4`), keeps one active TTS model slot on a dedicated MLX worker thread to avoid Metal GPU contention, and unloads idle models from RAM after `IDLE_TIMEOUT_SECONDS` (default `300`s).
+
+## Requirements
+
+- macOS (Apple Silicon), 16GB+ RAM recommended
+- Python 3.12 (`>=3.12,<3.13`)
+- [uv](https://docs.astral.sh/uv/) and ffmpeg (`brew install uv ffmpeg`)
+
+## Quick start
+
+### 1. Install and configure
+
+```bash
+git clone https://github.com/kkskcs/tts-designer.git
+cd tts-designer
+./scripts/setup.sh            # interactive setup (syncs deps + writes .env)
+# or non-interactive defaults:
+# ./scripts/setup.sh --defaults
+```
+
+### 2. Start and healthcheck
+
+```bash
+./scripts/start.sh
+./scripts/healthcheck.sh && echo "OK"
+```
+
+Open [http://127.0.0.1:8880/](http://127.0.0.1:8880/) in your browser to use Voice Studio, TTS API, and Settings.
+
+You can also run directly via CLI without creating `.env`:
+
+```bash
+uv sync
+uv run tts-designer serve --host 127.0.0.1 --port 8880
+# Allow Docker / LAN access:
+# uv run tts-designer serve --host 0.0.0.0 --port 8880
+```
+
+To stop the server:
+
+```bash
+./scripts/stop.sh
+```
+
+> Model weights download automatically from Hugging Face on the first synthesis request.
+
+### 3. Try Voice Studio in the browser
+
+1. Open Voice Studio (`/`). Pick a starter voice (`English Standard`, `Calm Narrator`, `Korean Standard`) under Saved Voice Profile, or stay in `Voice Design · New Voice`, choose a language and example chips, and click Generate Speech. The required model downloads automatically on the first run.
+2. To keep a generated voice with a fixed tone, open Result · History on the right rail and click Save as clone voice (with optional waveform trimming). You can also click Add in Voice Profiles to record from your microphone or upload a 5-15s reference audio clip.
+3. When a profile is ready for external apps, open its card menu and click Publish to lock editing and deletion and expose it at `GET /v1/voices?published=true&ready=true`. Ready-to-use `curl` and Python snippets appear in the TTS API tab.
+
+### 4. Test via CLI
+
+```bash
+# List configured voices
+uv run tts-designer voices
+
+# Generate an MP3 using a starter voice
+uv run tts-designer speak "Hello, this is a local TTS test." --voice vivian --output outputs/sample.mp3
+
+# Generate audio + word-level timestamps JSON
+uv run tts-designer speak "Hello, this is a local TTS test." --voice vivian --timings --output outputs/sample.mp3
+```
+
+## Models
+
+By default, `tts-designer` uses the recommended 1.7B 8-bit Qwen3-TTS models and `whisper-large-v3-turbo-q4`. Each model is downloaded only when you first run a feature that needs it, and only one TTS model stays loaded in RAM at a time.
+
+| Model | Role | Recommended default | Faster / lighter option |
+|---|---|---|---|
+| `CustomVoice` | Built-in speakers (`Vivian`, `Sohee`, `Ryan`, etc.) whose tone and emotion can be steered per request via `instructions` | `Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` | `Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit` |
+| `Base` (Clone) | Zero-shot voice cloning that reproduces a 5-15s reference audio clip with a consistent tone (`instructions` not used) | `Qwen3-TTS-12Hz-1.7B-Base-8bit` | `Qwen3-TTS-12Hz-0.6B-Base-8bit` |
+| `VoiceDesign` | Generates a new synthetic voice from natural-language `instructions` so you can audition and save it as a clone profile | `Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit` | None (1.7B only) |
+| `Whisper` | Extracts word-level timestamps (`words`) and auto-transcribes reference audio clips | `whisper-large-v3-turbo-q4` | `whisper-small-mlx` |
+
+## Configuration and localization
+
+### Key settings
+
+Server binding and storage paths can be configured in `.env` (created by `./scripts/setup.sh`), and runtime synthesis settings can be updated live in the Settings tab.
+
+| Setting | Default | Where to set | Description |
+|---|---|---|---|
+| `TTS_HOST` | `127.0.0.1` | `.env`, CLI | Binds to localhost only by default. Set `0.0.0.0` for Docker (`host.docker.internal`) or LAN access. |
+| `TTS_PORT` | `8880` | `.env`, CLI | HTTP server port. |
+| `DEFAULT_LANGUAGE` | `English` | `.env`, Settings | Default synthesis language when requests omit `language` (`English`, `Korean`, `Japanese`, `Chinese`, `Auto`). |
+| `TTS_CUSTOM_VOICE_MODEL`, `TTS_BASE_MODEL`, `TTS_VOICE_DESIGN_MODEL`, `WHISPER_MODEL` | 8-bit / 4-bit MLX | `.env`, Settings | Hugging Face model IDs for CustomVoice, Voice Cloning, VoiceDesign, and Whisper. Changing a model in Settings unloads the active RAM model so the new one downloads on the next request. |
+| `IDLE_TIMEOUT_SECONDS` | `300` | `.env`, Settings | Seconds of inactivity before cached models unload from RAM (`0` disables auto-unload). |
+| `HISTORY_MAX_ITEMS` | `30` | Settings | Maximum number of saved generation history entries. |
+| `DATA_ROOT` | `./data` | `.env`, Settings | Root folder for `voices/` and `history/`. Switching folders in Settings reloads data immediately without restarting. |
+| `MODEL_CACHE_DIR` | OS default (`~/.cache/huggingface/hub`) | `.env`, Settings | Custom Hugging Face download and cache directory. Supports `{data_root}/models`. |
+
+UI language, theme, playground selections, voice filters, and panel layout are saved in browser `localStorage` and can be cleared anytime in Settings under Browser Preferences.
+
+### Adding a new UI language pack
+
+UI translations live in `src/tts_designer/static/locales/<code>.json` (discovered via `GET /admin/locales`).
+
+1. Copy `src/tts_designer/static/locales/en.json` to `src/tts_designer/static/locales/<code>.json` (for example `ja.json`).
+2. Set `"_meta": { "name": "日本語" }` and translate the remaining keys.
+3. Reload the page, and the new language will appear in Settings under UI Language.
+
+## API docs and AI agent integration
+
+- Swagger UI is at [http://127.0.0.1:8880/docs](http://127.0.0.1:8880/docs) (`TTS API` public endpoints only).
+- OpenAPI JSON is at [http://127.0.0.1:8880/openapi.json](http://127.0.0.1:8880/openapi.json).
+- The agent summary guide is in [docs/api.md](docs/api.md) and served at `GET /llms.txt`.
+
+When calling from a Docker container on macOS, set `TTS_HOST=0.0.0.0` in `.env` and connect to `http://host.docker.internal:8880`.
+
+### Using with AI coding agents
+
+When integrating `tts-designer` into another project, point your AI coding agent to `GET /llms.txt` for the workflow and `GET /openapi.json` for the schemas:
+
+```text
+Read http://127.0.0.1:8880/llms.txt (and http://127.0.0.1:8880/openapi.json if needed)
+and integrate tts-designer into this project. Use GET /v1/voices?published=true&ready=true
+for voice selection and POST /v1/unload {"mode":"if_idle","grace_seconds":5} after batches.
+```
+
+### OpenAI Python SDK (`POST /v1/audio/speech`)
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://127.0.0.1:8880/v1",
+    api_key="local-unused",
+)
+
+with client.audio.speech.with_streaming_response.create(
+    model="qwen3-tts",
+    voice="vivian",
+    input="Hello, this is a local TTS test.",
+    response_format="mp3",
+) as response:
+    response.stream_to_file("narration.mp3")
+```
+
+### Word timestamps and deferred unload (`httpx`)
+
+```python
+import base64
+import httpx
+
+base = "http://127.0.0.1:8880"
+resp = httpx.post(
+    f"{base}/v1/audio/speech-with-timings",
+    json={
+        "model": "qwen3-tts",
+        "voice": "vivian",
+        "input": "Markets closed higher today led by semiconductor stocks.",
+        "response_format": "mp3",
+        "speed": 1.0,
+    },
+    timeout=120.0,
+)
+resp.raise_for_status()
+data = resp.json()
+
+with open("narration.mp3", "wb") as f:
+    f.write(base64.b64decode(data["audio_base64"]))
+words = data["words"]  # [{"word": "Markets", "start": 0.12, "end": 0.45}, ...]
+
+# Schedule model unload 5s after all queued requests finish (cancels if a new request arrives)
+httpx.post(f"{base}/v1/unload", json={"mode": "if_idle", "grace_seconds": 5.0})
+```
+
+## Data and model storage
+
+By default, voice profiles and generation history are stored under `./data/` inside the project directory (`voices/profiles.yaml`, `voices/<id>/`, `voices/presets.yaml`, `voices/runtime.yaml`, and `history/`, all gitignored). To keep data in another location, set `DATA_ROOT=/path/to/data` in `.env` or switch folders live in Settings under Data Folder.
+
+Model weights are not pre-downloaded during setup. On the first synthesis or transcription request that uses a model, it is downloaded automatically from Hugging Face into `MODEL_CACHE_DIR` (or `~/.cache/huggingface/hub` when `MODEL_CACHE_DIR` is blank). Setting `MODEL_CACHE_DIR={data_root}/models` keeps downloaded weights together with your voice data, and the Local Model Cache card in Settings shows which models are cached or not yet downloaded.
+
+## 16GB RAM tips
+
+- `IDLE_TIMEOUT_SECONDS=300` automatically unloads models after 5 minutes of inactivity.
+- To free RAM immediately after a batch, run `uv run tts-designer unload` or call `POST /v1/unload` (`mode: "now"` or `"if_idle"`).
+- If memory is tight or you want faster generation, switch to `Qwen3-TTS 0.6B CustomVoice`, `Qwen3-TTS 0.6B Base`, and `Whisper small` in Settings or `.env`.
+
+## Roadmap
+
+- Automatic sentence chunking and crossfade for long-form scripts
+- Lightweight MCP server wrapper (`tts-designer mcp`) for direct agent tool calls
+- Optional `ffmpeg` post-processing (leading/trailing silence trim and loudness normalization)
+- Optional SQLite database index for fast filtering, sorting, and pagination across large voice libraries and history
+
+## License and third-party notices
+
+The `tts-designer` source code is licensed under the [MIT License](LICENSE). Model weights and external binaries are not bundled in this repository and keep their respective licenses:
+- Qwen3-TTS (`CustomVoice`, `Base`, `VoiceDesign`, and MLX quantized checkpoints): Apache-2.0
+- Whisper (`whisper-large-v3-turbo-q4`, `whisper-small-mlx`): MIT
+- MLX, `mlx-audio`, and `mlx-whisper`: MIT
+- `ffmpeg`: LGPL / GPL (installed separately by the user and invoked as a subprocess)

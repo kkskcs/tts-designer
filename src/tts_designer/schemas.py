@@ -1,0 +1,308 @@
+"""Pydantic schemas for OpenAI-compatible and extended TTS endpoints."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from tts_designer.audio import AudioFormat
+from tts_designer.history import HistoryItem
+from tts_designer.voices import VoiceGender, VoiceMode
+
+
+class SpeechRequest(BaseModel):
+    """OpenAI-compatible POST /v1/audio/speech payload."""
+
+    model: str = "qwen3-tts"
+    input: str = Field(..., min_length=1, description="Text to synthesize.")
+    voice: str = Field(..., min_length=1, description="Voice profile ID or 'voice-design'.")
+    response_format: AudioFormat = "mp3"
+    speed: float = Field(1.0, ge=0.25, le=4.0)
+    instructions: str | None = None
+    language: str | None = None
+    gender: VoiceGender | None = None
+    save_history: bool = False
+
+
+class WordTiming(BaseModel):
+    """Single word timestamp extracted via Whisper."""
+
+    word: str
+    start: float
+    end: float
+
+
+class SpeechWithTimingsRequest(SpeechRequest):
+    """Extended speech request with optional Whisper language override."""
+
+    whisper_language: str | None = None
+
+
+class SpeechWithTimingsResponse(BaseModel):
+    """JSON response containing base64 audio and word-level timestamps."""
+
+    audio_base64: str
+    format: AudioFormat
+    sample_rate: int
+    duration_sec: float
+    text: str
+    language: str
+    voice: str
+    words: list[WordTiming]
+    history_id: str | None = None
+
+
+class HealthResponse(BaseModel):
+    """Server health and memory status."""
+
+    status: str
+    loaded_tts_model: str | None
+    whisper_loaded: bool
+    busy: bool
+    idle_seconds: float | None
+    idle_timeout_seconds: float
+    stage: str = "idle"
+    detail: str = ""
+    active_model_id: str | None = None
+    progress: float | None = None
+    elapsed_seconds: float | None = None
+    queued_requests: int = 0
+    unload_pending: bool = False
+    unload_in_seconds: float | None = None
+
+
+class ActivityLogItem(BaseModel):
+    """Single activity log entry."""
+
+    time: str
+    stage: str
+    message: str
+
+
+class ActivityResponse(BaseModel):
+    """Detailed live activity, logs, and local model cache status."""
+
+    status: str
+    busy: bool
+    stage: str
+    detail: str
+    active_model_id: str | None
+    progress: float | None
+    elapsed_seconds: float | None
+    loaded_tts_model: str | None
+    whisper_loaded: bool
+    idle_seconds: float | None
+    idle_timeout_seconds: float
+    logs: list[ActivityLogItem]
+    cached_models: dict[str, bool]
+    queued_requests: int = 0
+    unload_pending: bool = False
+    unload_in_seconds: float | None = None
+
+
+class VoiceInfo(BaseModel):
+    """Public description of a configured voice profile."""
+
+    name: str
+    display_name: str = ""
+    mode: VoiceMode
+    gender: VoiceGender | None = None
+    language: str
+    speaker: str | None = None
+    description: str = ""
+    ready: bool = True
+    error: str | None = None
+    has_ref_audio: bool = False
+    sample_audio_url: str | None = None
+    avatar_url: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    favorite: bool = False
+    published: bool = False
+    created_at: str | None = None
+
+
+class VoiceDetail(VoiceInfo):
+    """Full editable voice profile details for the admin UI."""
+
+    instruct: str | None = None
+    ref_audio: str | None = None
+    ref_text: str | None = None
+    avatar: str | None = None
+    model: str | None = None
+
+
+class VoiceUpsertRequest(BaseModel):
+    """Payload to create or update a voice profile."""
+
+    name: str = Field(..., min_length=1, max_length=48)
+    display_name: str = ""
+    mode: VoiceMode
+    gender: VoiceGender | None = None
+    language: str = "Korean"
+    speaker: str | None = None
+    instruct: str | None = None
+    ref_audio: str | None = None
+    ref_text: str | None = None
+    avatar: str | None = None
+    model: str | None = None
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    favorite: bool | None = None
+    published: bool | None = None
+
+
+class AvatarUploadResponse(BaseModel):
+    """Response after uploading a voice profile avatar image."""
+
+    voice: str
+    avatar: str
+    avatar_url: str
+
+
+class VoiceDuplicateRequest(BaseModel):
+    """Optional payload for POST /admin/voices/{name}/duplicate."""
+
+    new_name: str | None = None
+    start_sec: float | None = Field(default=None, ge=0.0)
+    end_sec: float | None = Field(default=None, gt=0.0)
+    ref_text: str | None = None
+    auto_transcribe: bool = False
+    instruct: str | None = None
+
+
+class VoiceFavoriteRequest(BaseModel):
+    """Optional payload for PATCH /admin/voices/{name}/favorite."""
+
+    favorite: bool | None = None
+
+
+class VoicePublishRequest(BaseModel):
+    """Optional payload for PATCH /admin/voices/{name}/publish."""
+
+    published: bool | None = None
+
+
+class RefAudioUploadResponse(BaseModel):
+    """Response after uploading/recording reference audio for a clone voice."""
+
+    voice: str
+    ref_audio: str
+    duration_sec: float
+    transcript: str | None = None
+
+
+class TranscribeResponse(BaseModel):
+    """Response for POST /admin/transcribe."""
+
+    text: str
+    duration_sec: float
+    language: str | None = None
+
+
+class VoicesResponse(BaseModel):
+    """Response for GET /v1/voices."""
+
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+    voices: list[VoiceInfo]
+
+
+class ModelCard(BaseModel):
+    """OpenAI-compatible model descriptor."""
+
+    id: str
+    object: str = "model"
+    owned_by: str = "local-mlx"
+
+
+class ModelsResponse(BaseModel):
+    """Response for GET /v1/models."""
+
+    object: str = "list"
+    data: list[ModelCard]
+
+
+class UnloadRequest(BaseModel):
+    """Optional payload for POST /v1/unload."""
+
+    mode: Literal["if_idle", "now"] = "if_idle"
+    grace_seconds: float = Field(default=5.0, ge=0.0, le=300.0)
+
+
+class UnloadResponse(BaseModel):
+    """Response for POST /v1/unload and POST /admin/unload."""
+
+    status: Literal["unloaded", "scheduled", "already_unloaded"] = "unloaded"
+    unloaded: bool
+    scheduled: bool = False
+    previous_tts_model: str | None
+    whisper_was_loaded: bool
+    grace_seconds: float | None = None
+    queued_requests: int = 0
+
+
+class HistoryListResponse(BaseModel):
+    """Response for GET /admin/history."""
+
+    items: list[HistoryItem]
+    max_items: int
+
+
+class RuntimeSettingsUpdateRequest(BaseModel):
+    """Payload for PUT /admin/settings."""
+
+    tts_backend: str | None = None
+    tts_custom_voice_model: str | None = None
+    tts_base_model: str | None = None
+    tts_voice_design_model: str | None = None
+    whisper_model: str | None = None
+    idle_timeout_seconds: float | None = Field(default=None, ge=0.0, le=86400.0)
+    history_max_items: int | None = Field(default=None, ge=1, le=200)
+    default_language: str | None = None
+    model_cache_dir: str | None = None
+
+
+class StorageInfo(BaseModel):
+    """Resolved storage paths and disk usage summary."""
+
+    data_root: str
+    is_custom_data_root: bool
+    voices_dir: str
+    voices_config_path: str
+    presets_config_path: str
+    runtime_settings_path: str
+    history_dir: str
+    hf_cache_dir: str
+    model_cache_dir: str = ""
+    is_custom_model_cache: bool = False
+    voices_bytes: int
+    history_bytes: int
+    total_data_bytes: int
+    recent_data_roots: list[str] = Field(default_factory=list)
+
+
+class StorageSwitchRequest(BaseModel):
+    """Payload for POST /admin/storage/switch."""
+
+    data_root: str | None = None
+    copy_existing: bool = False
+
+
+class RuntimeSettingsResponse(BaseModel):
+    """Response for GET/PUT /admin/settings."""
+
+    tts_backend: str
+    tts_custom_voice_model: str
+    tts_base_model: str
+    tts_voice_design_model: str
+    whisper_model: str
+    idle_timeout_seconds: float
+    history_max_items: int
+    default_language: str = "English"
+    model_cache_dir: str | None = None
+    environment: dict[str, str]
+    model_presets: dict[str, list[dict[str, str]]]
+    storage: StorageInfo

@@ -1,0 +1,30 @@
+# Virtual environments & caches
+.DS_Store
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+build/
+dist/
+*.egg-info/
+
+# Local environment & runtime state
+.env
+.run/
+data/
+outputs/
+history/
+voices/runtime.yaml
+*.log
+
+# User voice recordings (keep examples & docs)
+voices/**/*.wav
+voices/**/*.mp3
+voices/**/*.m4a
+voices/**/*.flac
+voices/**/*.ogg
+voices/**/avatar.*
+!voices/examples/**

@@ -1,0 +1,262 @@
+"""Audio normalization, speed adjustment, and format encoding."""
+
+from __future__ import annotations
+
+import io
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+import soundfile as sf
+
+AudioFormat = Literal["wav", "mp3", "opus", "aac", "flac", "pcm"]
+
+MEDIA_TYPES: dict[AudioFormat, str] = {
+    "wav": "audio/wav",
+    "mp3": "audio/mpeg",
+    "opus": "audio/ogg",
+    "aac": "audio/aac",
+    "flac": "audio/flac",
+    "pcm": "audio/pcm",
+}
+
+
+class AudioProcessingError(RuntimeError):
+    """Raised when audio encoding or speed adjustment fails."""
+
+
+def normalize_audio(audio: np.ndarray) -> np.ndarray:
+    """Convert audio array to contiguous 1D float32 clipped to [-1.0, 1.0]."""
+    arr = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if arr.size == 0:
+        raise AudioProcessingError("Generated audio is empty.")
+    if not np.all(np.isfinite(arr)):
+        arr = np.nan_to_num(arr, nan=0.0, posinf=1.0, neginf=-1.0)
+    return np.clip(arr, -1.0, 1.0)
+
+
+def duration_seconds(audio: np.ndarray, sample_rate: int) -> float:
+    """Return duration in seconds rounded to 3 decimal places."""
+    if sample_rate <= 0:
+        raise AudioProcessingError(f"Invalid sample_rate: {sample_rate}")
+    return round(float(len(audio)) / float(sample_rate), 3)
+
+
+def _build_atempo_filter(speed: float) -> str:
+    """Build an ffmpeg atempo filter chain supporting 0.25..4.0."""
+    factors: list[float] = []
+    remaining = float(speed)
+    while remaining > 2.0:
+        factors.append(2.0)
+        remaining /= 2.0
+    while remaining < 0.5:
+        factors.append(0.5)
+        remaining /= 0.5
+    factors.append(remaining)
+    return ",".join(f"atempo={f:.6f}" for f in factors)
+
+
+def _run_ffmpeg(wav_bytes: bytes, output_args: list[str]) -> bytes:
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise AudioProcessingError("ffmpeg is required for speed adjustment and compressed formats.")
+
+    cmd = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "wav",
+        "-i",
+        "pipe:0",
+        *output_args,
+        "pipe:1",
+    ]
+    proc = subprocess.run(cmd, input=wav_bytes, capture_output=True, check=False)
+    if proc.returncode != 0:
+        stderr = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise AudioProcessingError(f"ffmpeg failed ({proc.returncode}): {stderr}")
+    return proc.stdout
+
+
+def _to_wav_bytes(audio: np.ndarray, sample_rate: int) -> bytes:
+    buf = io.BytesIO()
+    sf.write(buf, audio, sample_rate, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
+
+
+def apply_speed(audio: np.ndarray, sample_rate: int, speed: float) -> np.ndarray:
+    """Adjust speech speed without altering pitch using ffmpeg atempo."""
+    if abs(speed - 1.0) <= 1e-3:
+        return audio
+
+    wav_in = _to_wav_bytes(audio, sample_rate)
+    filter_expr = _build_atempo_filter(speed)
+    wav_out = _run_ffmpeg(wav_in, ["-filter:a", filter_expr, "-f", "wav"])
+    adjusted, _ = sf.read(io.BytesIO(wav_out), dtype="float32")
+    return normalize_audio(adjusted)
+
+
+def encode_audio(audio: np.ndarray, sample_rate: int, fmt: AudioFormat) -> bytes:
+    """Encode normalized 1D float32 audio into the requested format."""
+    norm = normalize_audio(audio)
+
+    if fmt == "wav":
+        return _to_wav_bytes(norm, sample_rate)
+
+    if fmt == "flac":
+        buf = io.BytesIO()
+        sf.write(buf, norm, sample_rate, format="FLAC")
+        return buf.getvalue()
+
+    if fmt == "pcm":
+        pcm_int16 = (norm * 32767.0).astype("<i2")
+        return pcm_int16.tobytes()
+
+    wav_bytes = _to_wav_bytes(norm, sample_rate)
+    if fmt == "mp3":
+        return _run_ffmpeg(wav_bytes, ["-c:a", "libmp3lame", "-q:a", "2", "-f", "mp3"])
+    if fmt == "opus":
+        return _run_ffmpeg(wav_bytes, ["-c:a", "libopus", "-b:a", "48k", "-f", "ogg"])
+    if fmt == "aac":
+        return _run_ffmpeg(wav_bytes, ["-c:a", "aac", "-b:a", "128k", "-f", "adts"])
+
+    raise AudioProcessingError(f"Unsupported audio format: {fmt}")
+
+
+def convert_to_reference_wav(
+    raw_bytes: bytes, filename: str = "upload.webm", max_duration_sec: float = 60.0
+) -> tuple[bytes, float]:
+    """Convert uploaded/recorded audio into mono 24kHz 16-bit PCM WAV for voice cloning."""
+    if not raw_bytes:
+        raise AudioProcessingError("Uploaded audio file is empty.")
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise AudioProcessingError("ffmpeg is required to process reference audio.")
+
+    suffix = Path(filename).suffix.lower()
+    if not suffix or len(suffix) > 10 or not suffix[1:].isalnum():
+        suffix = ".bin"
+
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(raw_bytes)
+        tmp_path = Path(tmp.name)
+
+    try:
+        cmd = [
+            ffmpeg_bin,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            str(tmp_path),
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            "pipe:1",
+        ]
+        proc = subprocess.run(cmd, capture_output=True, check=False)
+        if proc.returncode != 0:
+            stderr = proc.stderr.decode("utf-8", errors="replace").strip()
+            raise AudioProcessingError(f"Failed to decode reference audio ({proc.returncode}): {stderr}")
+        wav_bytes = proc.stdout
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    try:
+        audio, sr = sf.read(io.BytesIO(wav_bytes), dtype="float32")
+    except Exception as exc:
+        raise AudioProcessingError(f"Converted WAV could not be read: {exc}") from exc
+
+    norm = normalize_audio(audio)
+    dur = duration_seconds(norm, sr)
+    if dur < 0.5 or dur > max_duration_sec:
+        raise AudioProcessingError(
+            f"Reference audio duration must be between 0.5s and {max_duration_sec:.0f}s (got {dur:.2f}s)."
+        )
+    return wav_bytes, dur
+
+
+def trim_audio_to_reference_wav(
+    raw_bytes: bytes,
+    filename: str,
+    start_sec: float,
+    end_sec: float,
+) -> tuple[bytes, float]:
+    """Trim a segment [start_sec, end_sec] into a 24kHz mono 16-bit PCM WAV."""
+    if not raw_bytes:
+        raise AudioProcessingError("Source audio is empty.")
+    if start_sec < 0.0 or end_sec <= start_sec:
+        raise AudioProcessingError(f"Invalid clip range: start={start_sec:.2f}s, end={end_sec:.2f}s.")
+    span = end_sec - start_sec
+    if span < 0.5 or span > 60.0:
+        raise AudioProcessingError(f"Clip length must be between 0.5s and 60.0s (got {span:.2f}s).")
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise AudioProcessingError("ffmpeg is required to trim reference audio.")
+
+    suffix = Path(filename).suffix.lower()
+    if not suffix or len(suffix) > 10 or not suffix[1:].isalnum():
+        suffix = ".bin"
+
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(raw_bytes)
+        tmp_path = Path(tmp.name)
+
+    try:
+        cmd = [
+            ffmpeg_bin,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            f"{start_sec:.3f}",
+            "-to",
+            f"{end_sec:.3f}",
+            "-i",
+            str(tmp_path),
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-c:a",
+            "pcm_s16le",
+            "-af",
+            "afade=t=in:st=0:d=0.01",
+            "-f",
+            "wav",
+            "pipe:1",
+        ]
+        proc = subprocess.run(cmd, capture_output=True, check=False)
+        if proc.returncode != 0:
+            stderr = proc.stderr.decode("utf-8", errors="replace").strip()
+            raise AudioProcessingError(f"Failed to trim audio ({proc.returncode}): {stderr}")
+        wav_bytes = proc.stdout
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    try:
+        audio, sr = sf.read(io.BytesIO(wav_bytes), dtype="float32")
+    except Exception as exc:
+        raise AudioProcessingError(f"Trimmed WAV could not be read: {exc}") from exc
+
+    norm = normalize_audio(audio)
+    dur = duration_seconds(norm, sr)
+    if dur < 0.5 or dur > 60.0:
+        raise AudioProcessingError(
+            f"Trimmed audio duration must be between 0.5s and 60.0s (got {dur:.2f}s)."
+        )
+    return wav_bytes, dur

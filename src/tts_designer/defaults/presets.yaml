@@ -1,0 +1,157 @@
+scripts:
+  # English (5)
+  - id: en-news
+    label: News Briefing
+    language: English
+    text: Good morning. Global markets opened higher today as technology and semiconductor shares led early gains across major indices. Investors are closely watching upcoming central bank remarks and inflation figures scheduled for release later this week. Analysts advise keeping an eye on volatility ahead of Friday's policy briefing.
+  - id: en-youtube
+    label: YouTube Intro
+    language: English
+    text: Hey everyone, welcome back! In today's video, I'm breaking down the three most requested tips from your recent comments. Whether you're brand new or already experimenting, we'll walk through every step together with live examples on screen.
+  - id: en-narration
+    label: Docu Narration
+    language: English
+    text: As morning mist slowly lifted over the quiet harbor, only the steady hum of fishing boats remained along the pier. Golden light spilled across the horizon, calling dockworkers back to their familiar routines. Along the weathered timber, another unhurried day began.
+  - id: en-dialogue
+    label: Upbeat Dialogue
+    language: English
+    text: Wow, that actually sounds way more natural than I expected! The pacing feels effortless, and the pronunciation is super crisp right out of the box. Should we try one more take with a slightly brighter, more upbeat tone?
+  - id: en-audiobook
+    label: Audiobook
+    language: English
+    text: Listening to the steady rain against the windowpane, Claire opened the first page of the worn leather notebook. Between the faded ink lines, the warm air of that distant summer seemed to return at once. She took a quiet breath and began reading the next passage aloud.
+
+  # Korean (5)
+  - id: ko-news
+    label: 뉴스 브리핑
+    language: Korean
+    text: 오늘 코스피가 장 초반 상승세를 보이며 2,650선을 회복했습니다. 간밤 뉴욕 증시에서 반도체와 인공지능 관련주가 강세를 보인 영향으로 외국인 매수세가 유입되고 있습니다. 전문가들은 이번 주 후반 예정된 주요 경제 지표 발표를 앞두고 변동성에 유의해야 한다고 조언했습니다.
+  - id: ko-youtube
+    label: 유튜브 인트로
+    language: Korean
+    text: 안녕하세요, 반갑습니다! 오늘 영상에서는 요즘 댓글로 가장 많이 물어보시는 핵심 포인트를 딱 세 가지로 정리해 드릴게요. 처음 접하시는 분들도 바로 따라 하실 수 있도록 실제 화면과 예시를 곁들여 차근차근 설명해 드리겠습니다.
+  - id: ko-narration
+    label: 다큐 내레이션
+    language: Korean
+    text: 새벽 안개가 천천히 걷히기 시작한 항구에는, 밤사이 정박한 어선들의 잔잔한 엔진 소리만 남아 있었습니다. 수평선 너머로 붉은 빛이 번지기 시작하자 사람들은 하나둘씩 하루의 준비를 시작합니다. 오래된 나무 부두 위에는 오늘도 묵묵한 시간이 흘러갑니다.
+  - id: ko-dialogue
+    label: 밝은 대화체
+    language: Korean
+    text: 와, 이거 생각보다 훨씬 자연스럽게 들리네요! 방금 들은 톤은 발음도 또렷하고 억양도 어색하지 않아서 바로 영상에 적용해 봐도 되겠어요. 다음 문장은 조금 더 밝고 경쾌한 느낌으로 한 번 더 테스트해 볼까요?
+  - id: ko-audiobook
+    label: 오디오북 낭독
+    language: Korean
+    text: 창밖으로 떨어지는 빗소리를 들으며 서윤은 오래된 노트의 첫 페이지를 펼쳤습니다. 잉크가 살짝 번진 글씨 사이로 잊고 지냈던 그해 여름의 공기가 고스란히 전해졌습니다. 그녀는 잠시 숨을 고른 뒤, 조용히 다음 문장을 읽어 내려가기 시작했습니다.
+
+  # Japanese (5)
+  - id: ja-news
+    label: ニュース速報
+    language: Japanese
+    text: おはようございます。本日の東京株式市場は、ハイテク関連や半導体銘柄を中心に買いが先行し、主要指数が堅調に推移しています。市場関係者は今週後半に予定されている経済指標と金融政策の発表を注視しています。専門家は週末に向けた相場の変動に注意を呼びかけています。
+  - id: ja-youtube
+    label: YouTube冒頭
+    language: Japanese
+    text: 皆さんこんにちは、ようこそ！今日の動画では、コメント欄で特に質問が多かった三つのポイントを分かりやすく整理してご紹介します。初めての方でもすぐに実践できるよう、実際の画面を見せながら順番に解説していきますね。
+  - id: ja-narration
+    label: ナレーション
+    language: Japanese
+    text: 朝の霧がゆっくりと晴れていく静かな港には、夜明け前に戻った漁船の穏やかなエンジン音だけが残っていました。水平線の向こうから柔らかな光が差し込み、人々はそれぞれの仕事へと向かいます。古い木製の桟橋の上で、今日も静かな時間が流れていきます。
+  - id: ja-dialogue
+    label: 明るい会話
+    language: Japanese
+    text: わあ、これ思っていた以上にずっと自然に聞こえますね！今のトーンは発音もはっきりしていて、イントネーションにも全く違和感がありません。次はもう少し明るく軽やかな雰囲気で、もう一回テストしてみませんか？
+  - id: ja-audiobook
+    label: 朗読
+    language: Japanese
+    text: 窓の外に降る雨音を聞きながら、美咲は古いノートの最初のページを開きました。少し滲んだインクの文字の間から、忘れかけていたあの夏の空気がそのまま蘇ってきます。彼女は小さく息を整えると、静かに次の行を読み始めました。
+
+  # Chinese (5)
+  - id: zh-news
+    label: 新闻简报
+    language: Chinese
+    text: 各位观众朋友大家好，欢迎收看今天的财经简报。今日早盘科技与半导体板块表现活跃，带动主要指数稳步上扬。市场正密切关注本周后期即将公布的重要经济数据与央行表态，分析人士提醒投资者留意短期波动。
+  - id: zh-youtube
+    label: 视频开场
+    language: Chinese
+    text: 大家好，欢迎回到我的频道！今天这期视频，我把大家在评论区问得最多的三个核心技巧整理出来分享给你们。哪怕是刚上手的新手，也能跟着屏幕上的实际演示一步步轻松搞定。
+  - id: zh-narration
+    label: 纪录片旁白
+    language: Chinese
+    text: 清晨的薄雾缓缓散去，宁静的港口只剩下渔船平稳的引擎声。当第一缕金色的阳光洒在海面上，忙碌而有序的一天也随之悄然开启。在古老的木质码头旁，时间依然不紧不慢地向前流淌。
+  - id: zh-dialogue
+    label: 轻快对话
+    language: Chinese
+    text: 哇，这听起来比我想象的自然太多了！刚才那段的咬字非常清晰，语调也很流畅，完全可以直接放进视频里。接下来我们换一种更轻快、更有活力的语气再试一遍吧？
+  - id: zh-audiobook
+    label: 有声书朗读
+    language: Chinese
+    text: 听着窗外淅淅沥沥的雨声，林溪轻轻翻开了那本旧笔记本的第一页。在略微晕开的墨迹之间，那个遥远夏天的微风仿佛又重新吹拂而来。她微微调整了一下呼吸，安静地读起了下一段文字。
+
+voice_designs:
+  # English (3)
+  - id: en-male-anchor
+    label: Male Anchor
+    language: English
+    gender: male
+    instruct: Calm, authoritative 30s American male news anchor voice with crisp articulation and a steady baritone tone
+  - id: en-female-narrator
+    label: Calm Narrator
+    language: English
+    gender: female
+    instruct: Warm, clear 30s female studio narrator voice with smooth pacing and natural broadcast clarity
+  - id: en-female-creator
+    label: Upbeat Creator
+    language: English
+    gender: female
+    instruct: Bright, energetic late-20s female host voice with a friendly, lively conversational cadence
+
+  # Korean (3)
+  - id: ko-male-anchor
+    label: 30대 남성 앵커
+    language: Korean
+    gender: male
+    instruct: 차분하고 신뢰감 있는 30대 한국인 남성 뉴스 앵커 목소리, 또렷한 발음과 안정적인 중저음 톤
+  - id: ko-female-anchor
+    label: 차분한 여성 아나운서
+    language: Korean
+    gender: female
+    instruct: 차분하고 또렷한 30대 한국인 여성 아나운서 목소리, 깔끔하고 전문적인 스튜디오 톤
+  - id: ko-female-youtube
+    label: 밝은 여성 유튜버
+    language: Korean
+    gender: female
+    instruct: 밝고 에너지 넘치는 20대 후반 한국인 여성 진행자 목소리, 친근하고 경쾌한 말투
+
+  # Japanese (3)
+  - id: ja-male-anchor
+    label: 30代男性キャスター
+    language: Japanese
+    gender: male
+    instruct: 落ち着きと信頼感のある30代の日本人男性ニュースキャスターの声、明瞭な発音と安定した低めのトーン
+  - id: ja-female-narrator
+    label: 落ち着いた女性アナ
+    language: Japanese
+    gender: female
+    instruct: 穏やかで聞き取りやすい30代の日本人女性アナウンサーの声、清潔感のあるプロフェッショナルなスタジオトーン
+  - id: ja-female-creator
+    label: 明るい女性配信者
+    language: Japanese
+    gender: female
+    instruct: 明るく元気な20代後半の日本人女性パーソナリティの声、親しみやすく軽快な話し方
+
+  # Chinese (3)
+  - id: zh-male-anchor
+    label: 沉稳男主播
+    language: Chinese
+    gender: male
+    instruct: 沉稳干练的30岁中国男性新闻主播声音，吐字清晰，中低音色富有信赖感
+  - id: zh-female-narrator
+    label: 知性女播音
+    language: Chinese
+    gender: female
+    instruct: 温和清晰的30岁中国女性播音员声音，节奏平稳，专业干净的演播室质感
+  - id: zh-female-creator
+    label: 活力女博主
+    language: Chinese
+    gender: female
+    instruct: 明亮有活力的20多岁中国女性视频博主声音，亲切自然、语调轻快

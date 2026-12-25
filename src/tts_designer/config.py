@@ -1,0 +1,84 @@
+"""Application configuration via environment variables."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime configuration loaded from environment and `.env`."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    tts_host: str = "127.0.0.1"
+    tts_port: int = 8880
+
+    tts_custom_voice_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
+    tts_base_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
+    tts_voice_design_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit"
+    whisper_model: str = "mlx-community/whisper-large-v3-turbo-q4"
+
+    idle_timeout_seconds: float = 300.0
+    idle_check_interval_seconds: float = 30.0
+    tts_backend: str = "auto"
+
+    default_language: str = "English"
+    data_root: Path | None = None
+    model_cache_dir: str | None = None
+    voices_config_path: Path = Path("voices/profiles.yaml")
+    presets_config_path: Path = Path("voices/presets.yaml")
+    history_dir: Path = Path("history")
+    history_max_items: int = 30
+    runtime_settings_path: Path = Path("voices/runtime.yaml")
+    storage_state_path: Path = Path(".run/storage.yaml")
+    project_root: Path = Path(__file__).resolve().parents[2]
+
+    @field_validator("data_root", "model_cache_dir", mode="before")
+    @classmethod
+    def _empty_path_str_to_none(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    def effective_data_root(self) -> Path:
+        """Return resolved data root directory (defaults to project_root/data)."""
+        if self.data_root is not None:
+            return self.data_root.expanduser().resolve()
+        return (self.project_root / "data").resolve()
+
+    def resolve_data_path(self, path: Path) -> Path:
+        """Resolve a config/data path against effective_data_root unless absolute."""
+        expanded = path.expanduser()
+        if expanded.is_absolute():
+            return expanded.resolve()
+        return (self.effective_data_root() / expanded).resolve()
+
+    def resolve_model_cache_dir(self) -> Path | None:
+        """Resolve custom model cache dir (supports {data_root} template), or None for OS default."""
+        raw = (self.model_cache_dir or "").strip()
+        if not raw:
+            return None
+        data_root_str = str(self.effective_data_root())
+        rendered = (
+            raw.replace("{data_root}", data_root_str)
+            .replace("${data_root}", data_root_str)
+            .replace("${DATA_ROOT}", data_root_str)
+        )
+        p = Path(rendered).expanduser()
+        if not p.is_absolute():
+            p = self.effective_data_root() / p
+        return p.resolve()
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached Settings instance."""
+    return Settings()
