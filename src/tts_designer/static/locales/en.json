@@ -147,8 +147,6 @@
   "voices.deleteLocked": "Unpublish before deleting",
   "voices.exportZip": "Export (ZIP)",
   "voices.exportFailed": "Export failed: {msg}",
-  "voices.reveal": "Reveal in Finder",
-  "voices.revealFailed": "Failed to reveal folder: {msg}",
   "voices.pagePrev": "Previous page",
   "voices.pageNext": "Next page",
 
@@ -248,7 +246,7 @@
   "storage.reset": "Reset to default ./data",
   "storage.copyExisting": "Copy current data (voices, history, settings) when target folder is empty",
   "storage.recent": "Recent:",
-  "storage.structureHelp": "Fixed layout: voices/ (profiles, samples, presets, runtime.yaml) · history/",
+  "storage.structureHelp": "Fixed layout: tts_designer.db · voices/ (samples, avatars) · history/ (audio)",
   "storage.switched": "Switched data folder and reloaded data.",
   "storage.switchFailed": "Failed to switch folder: {msg}",
 

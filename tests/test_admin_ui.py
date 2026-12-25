@@ -14,7 +14,7 @@ from tts_designer.config import Settings
 from tts_designer.engine import TTSEngine
 from tts_designer.manager import ModelManager
 from tts_designer.server import create_app
-from tts_designer.voices import VoiceRegistry
+from tts_designer.voices import VoiceProfile, VoiceRegistry
 
 
 def _make_sample_wav_bytes(duration_sec: float = 1.0, sample_rate: int = 16000) -> bytes:
@@ -32,31 +32,22 @@ def _make_sample_mp3_bytes(duration_sec: float = 1.0, sample_rate: int = 24000) 
 
 
 def _build_admin_client(tmp_path: Path) -> TestClient:
-    profiles = tmp_path / "profiles.yaml"
-    profiles.write_text(
-        """
-default_voice: sohee
-voices:
-  sohee:
-    mode: custom_voice
-    speaker: Sohee
-    language: Korean
-    description: "Korean preset"
-""".strip()
-        + "\n",
-        encoding="utf-8",
-    )
-
     settings = Settings(
         _env_file=None,
-        voices_config_path=profiles,
-        presets_config_path=tmp_path / "presets.yaml",
         history_dir=tmp_path / "history",
-        runtime_settings_path=tmp_path / "runtime.yaml",
         project_root=tmp_path,
         idle_timeout_seconds=0.0,
     )
-    registry = VoiceRegistry(profiles, tmp_path)
+    registry = VoiceRegistry(tmp_path)
+    registry.upsert_profile(
+        VoiceProfile(
+            name="sohee",
+            mode="custom_voice",
+            speaker="Sohee",
+            language="Korean",
+            description="Korean preset",
+        )
+    )
     manager = ModelManager(
         idle_timeout_seconds=0.0,
         model_loader=lambda mid: {"id": mid},
@@ -113,7 +104,6 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "btn-import-voice" in r.text
         assert "voice-import-file" in r.text
         assert "btn-card-menu-export" in r.text
-        assert "btn-card-menu-reveal" in r.text
         assert "voice-search" in r.text
         assert "pg-design-row" in r.text
         assert "pg-tab-design" in r.text
@@ -364,7 +354,8 @@ def test_ref_audio_upload_transcribe_and_delete_files(tmp_path: Path) -> None:
         assert saved.json()["ready"] is True
         assert saved.json()["has_ref_audio"] is True
         assert not (tmp_path / "voices" / "my-clone" / "profile.yaml").exists()
-        assert "my-clone" in (tmp_path / "profiles.yaml").read_text(encoding="utf-8")
+        assert (tmp_path / "tts_designer.db").is_file()
+        assert client.get("/admin/voices/my-clone").status_code == 200
 
         stream = client.get("/admin/voices/my-clone/ref-audio")
         assert stream.status_code == 200
@@ -544,10 +535,9 @@ def test_clip_sample_creates_new_profile(tmp_path: Path) -> None:
 
 
 def test_presets_crud(tmp_path: Path) -> None:
-    (tmp_path / "presets.yaml").write_text("scripts: []\nvoice_designs: []\n", encoding="utf-8")
     client = _build_admin_client(tmp_path)
     with client:
-        # Initially empty when presets.yaml does not exist yet
+        # Initially empty when no presets have been added
         r0 = client.get("/admin/presets")
         assert r0.status_code == 200
         assert r0.json() == {"scripts": [], "voice_designs": []}
@@ -706,30 +696,22 @@ def test_history_and_clip_from_history(tmp_path: Path) -> None:
             t = np.linspace(0.0, 1.0, 24000, endpoint=False)
             yield _FakeGenResult((0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32))
 
-    profiles = tmp_path / "profiles.yaml"
-    profiles.write_text(
-        """
-default_voice: sohee
-voices:
-  sohee:
-    mode: custom_voice
-    speaker: Sohee
-    language: Korean
-    display_name: "소희"
-""".strip()
-        + "\n",
-        encoding="utf-8",
-    )
     settings = Settings(
         _env_file=None,
-        voices_config_path=profiles,
-        presets_config_path=tmp_path / "presets.yaml",
         history_dir=tmp_path / "history",
-        runtime_settings_path=tmp_path / "runtime.yaml",
         project_root=tmp_path,
         idle_timeout_seconds=0.0,
     )
-    registry = VoiceRegistry(profiles, tmp_path)
+    registry = VoiceRegistry(tmp_path)
+    registry.upsert_profile(
+        VoiceProfile(
+            name="sohee",
+            mode="custom_voice",
+            speaker="Sohee",
+            language="Korean",
+            display_name="소희",
+        )
+    )
     manager = ModelManager(
         idle_timeout_seconds=0.0,
         model_loader=lambda _mid: _FakeModel(),
@@ -835,7 +817,8 @@ def test_runtime_settings_get_and_update(tmp_path: Path) -> None:
         assert r1.json()["idle_timeout_seconds"] == 120.0
         assert r1.json()["history_max_items"] == 15
         assert r1.json()["default_language"] == "Japanese"
-        assert (tmp_path / "runtime.yaml").is_file()
+        assert not (tmp_path / "runtime.yaml").exists()
+        assert (tmp_path / "tts_designer.db").is_file()
 
         h = client.get("/health").json()
         assert h["idle_timeout_seconds"] == 120.0
@@ -1124,9 +1107,10 @@ def test_data_root_unifies_storage_and_bootstraps_fresh_dir(tmp_path: Path) -> N
     )
     app = create_app(settings=cfg, manager=manager)
 
-    assert (custom_root / "voices" / "profiles.yaml").is_file()
+    assert (custom_root / "tts_designer.db").is_file()
+    assert not (custom_root / "voices" / "profiles.yaml").exists()
+    assert not (custom_root / "voices" / "presets.yaml").exists()
     assert not (custom_root / "voices" / "sohee" / "profile.yaml").exists()
-    assert (custom_root / "voices" / "presets.yaml").is_file()
 
     with TestClient(app) as client:
         voices_resp = client.get("/v1/voices")
@@ -1153,7 +1137,7 @@ def test_data_root_unifies_storage_and_bootstraps_fresh_dir(tmp_path: Path) -> N
 
         r_set = client.put("/admin/settings", json={"history_max_items": 10})
         assert r_set.status_code == 200
-        assert (custom_root / "voices" / "runtime.yaml").is_file()
+        assert not (custom_root / "voices" / "runtime.yaml").exists()
 
         # Synthesize with save_history=True
         r_tts = client.post(
@@ -1167,7 +1151,9 @@ def test_data_root_unifies_storage_and_bootstraps_fresh_dir(tmp_path: Path) -> N
             },
         )
         assert r_tts.status_code == 200
-        assert (custom_root / "history" / "index.json").is_file()
+        assert (custom_root / "tts_designer.db").is_file()
+        assert not (custom_root / "history" / "index.json").exists()
+        assert len(client.get("/admin/history").json()["items"]) == 1
 
         # Verify GET /admin/settings storage summary
         d_set = client.get("/admin/settings").json()
@@ -1176,15 +1162,14 @@ def test_data_root_unifies_storage_and_bootstraps_fresh_dir(tmp_path: Path) -> N
         assert storage["data_root"] == str(custom_root.resolve())
         assert storage["voices_dir"] == str((custom_root / "voices").resolve())
         assert storage["history_dir"] == str((custom_root / "history").resolve())
-        assert storage["presets_config_path"] == str(
-            (custom_root / "voices" / "presets.yaml").resolve()
-        )
-        assert storage["runtime_settings_path"] == str(
-            (custom_root / "voices" / "runtime.yaml").resolve()
-        )
-        assert storage["voices_bytes"] > 0
+        assert storage["database_path"] == str((custom_root / "tts_designer.db").resolve())
+        assert storage["database_bytes"] > 0
+        assert storage["voices_bytes"] >= 0
         assert storage["history_bytes"] > 0
-        assert storage["total_data_bytes"] == storage["voices_bytes"] + storage["history_bytes"]
+        assert (
+            storage["total_data_bytes"]
+            == storage["voices_bytes"] + storage["history_bytes"] + storage["database_bytes"]
+        )
 
 
 def test_live_switch_data_root_reloads_stores_and_persists(tmp_path: Path) -> None:
@@ -1225,9 +1210,9 @@ def test_live_switch_data_root_reloads_stores_and_persists(tmp_path: Path) -> No
         init_set = client.get("/admin/settings").json()
         assert init_set["storage"]["data_root"] == str((tmp_path / "data").resolve())
         assert init_set["storage"]["is_custom_data_root"] is False
-        assert (tmp_path / "data" / "voices" / "profiles.yaml").is_file()
+        assert (tmp_path / "data" / "tts_designer.db").is_file()
+        assert not (tmp_path / "data" / "voices" / "presets.yaml").exists()
         assert not (tmp_path / "data" / "voices" / "sohee" / "profile.yaml").exists()
-        assert (tmp_path / "data" / "voices" / "presets.yaml").is_file()
 
         # 0. Switch into vault-a
         assert (
@@ -1418,7 +1403,7 @@ def test_model_cache_dir_template_and_settings_update(tmp_path: Path) -> None:
         assert d1["storage"]["model_cache_dir"] == "{data_root}/models"
         assert d1["storage"]["hf_cache_dir"] == str((vault_a / "models").resolve())
         assert (vault_a / "models").is_dir()
-        assert (vault_a / "voices" / "runtime.yaml").is_file()
+        assert not (vault_a / "voices" / "runtime.yaml").exists()
 
         # Copy vault-a to vault-b -> {data_root}/models dynamically resolves to vault-b/models
         sw = client.post(
@@ -1499,44 +1484,34 @@ def test_voice_publish_lifecycle_and_lock_protection(tmp_path: Path) -> None:
         assert upd_ok.json()["description"] == "Allowed edit"
 
 
-def test_voice_reveal_export_and_import_roundtrip(tmp_path: Path) -> None:
+def test_voice_export_and_import_roundtrip(tmp_path: Path) -> None:
     import zipfile
 
-    profiles = tmp_path / "profiles.yaml"
-    profiles.write_text(
-        """
-default_voice: sohee
-voices:
-  sohee:
-    mode: custom_voice
-    speaker: Sohee
-    language: Korean
-    description: "Korean preset"
-""".strip()
-        + "\n",
-        encoding="utf-8",
-    )
     settings = Settings(
         _env_file=None,
-        voices_config_path=profiles,
-        presets_config_path=tmp_path / "presets.yaml",
         history_dir=tmp_path / "history",
-        runtime_settings_path=tmp_path / "runtime.yaml",
         project_root=tmp_path,
         idle_timeout_seconds=0.0,
     )
-    registry = VoiceRegistry(profiles, tmp_path)
+    registry = VoiceRegistry(tmp_path)
+    registry.upsert_profile(
+        VoiceProfile(
+            name="sohee",
+            mode="custom_voice",
+            speaker="Sohee",
+            language="Korean",
+            description="Korean preset",
+        )
+    )
     manager = ModelManager(
         idle_timeout_seconds=0.0,
         model_loader=lambda mid: {"id": mid},
         cache_clearer=lambda: None,
     )
-    revealed_calls: list[tuple[Path, bool]] = []
     app = create_app(
         settings=settings,
         manager=manager,
         registry=registry,
-        path_revealer=lambda p, sel: revealed_calls.append((p, sel)),
     )
 
     # Minimal valid 1x1 PNG
@@ -1576,20 +1551,7 @@ voices:
         )
         assert c.status_code == 200
 
-        # 1. Reveal in Finder: custom_voice without folder reveals profiles.yaml (select_file=True)
-        assert not (tmp_path / "voices" / "sohee" / "profile.yaml").exists()
-        rev1 = client.post("/admin/voices/sohee/reveal")
-        assert rev1.status_code == 200
-        assert rev1.json()["is_dir"] is False
-        assert revealed_calls[-1] == (profiles.resolve(), True)
-
-        # Reveal clone voice folder -> voices/my-clone (select_file=False)
-        rev2 = client.post("/admin/voices/my-clone/reveal")
-        assert rev2.status_code == 200
-        assert rev2.json()["is_dir"] is True
-        assert revealed_calls[-1] == ((tmp_path / "voices" / "my-clone").resolve(), False)
-
-        # 2. Export ZIP (self-contained profile.yaml + ref.wav + avatar.png)
+        # 1. Export ZIP (self-contained profile.yaml + ref.wav + avatar.png)
         exp = client.get("/admin/voices/my-clone/export")
         assert exp.status_code == 200
         assert exp.headers["content-type"] == "application/zip"
@@ -1610,7 +1572,7 @@ voices:
         d1 = imp1.json()
         assert d1["name"] == "my-clone_import"
         assert not (tmp_path / "voices" / "my-clone_import" / "profile.yaml").exists()
-        assert "my-clone_import" in profiles.read_text(encoding="utf-8")
+        assert client.get("/admin/voices/my-clone_import").status_code == 200
         assert d1["display_name"] == "내 클론"
         assert d1["ref_text"] == "반갑습니다"
         assert d1["description"] == "내보내기 테스트"
@@ -1739,6 +1701,11 @@ def test_reverse_proxy_subpath_and_root_path_support(tmp_path: Path) -> None:
         sohee_item = [v for v in v_list.json()["voices"] if v["name"] == "sohee"][0]
         assert sohee_item["avatar_url"].startswith("/tts/voices/sohee/avatar")
 
+        # Static assets must resolve 200 behind stripped subpath proxy (X-Forwarded-Prefix)
+        for asset in ("/static/app.css", "/static/app.js", "/static/i18n.js", "/static/locales/ko.json"):
+            st_resp = client.get(asset, headers={"X-Forwarded-Prefix": "/tts"})
+            assert st_resp.status_code == 200, f"Expected 200 for {asset} with X-Forwarded-Prefix"
+
         # 4. Unsafe X-Forwarded-Prefix headers are sanitized to empty
         for bad_prefix in (
             "//evil.com",
@@ -1754,18 +1721,10 @@ def test_reverse_proxy_subpath_and_root_path_support(tmp_path: Path) -> None:
     # 5. Explicit Settings(tts_root_path="/tts") supports both stripped and unstripped paths
     rt_dir = tmp_path / "rt_app"
     rt_dir.mkdir()
-    profiles = rt_dir / "profiles.yaml"
-    profiles.write_text(
-        "voices:\n  sohee:\n    mode: custom_voice\n    speaker: Sohee\n    language: Korean\n",
-        encoding="utf-8",
-    )
     settings_rt = Settings(
         _env_file=None,
         tts_root_path="/tts/",
-        voices_config_path=profiles,
-        presets_config_path=rt_dir / "presets.yaml",
         history_dir=rt_dir / "history",
-        runtime_settings_path=rt_dir / "runtime.yaml",
         project_root=rt_dir,
         idle_timeout_seconds=0.0,
     )
@@ -1775,13 +1734,34 @@ def test_reverse_proxy_subpath_and_root_path_support(tmp_path: Path) -> None:
         model_loader=lambda mid: {"id": mid},
         cache_clearer=lambda: None,
     )
+    reg_rt = VoiceRegistry(rt_dir)
+    reg_rt.upsert_profile(
+        VoiceProfile(
+            name="sohee",
+            mode="custom_voice",
+            speaker="Sohee",
+            language="Korean",
+        )
+    )
     app_rt = create_app(
         settings=settings_rt,
         manager=mgr_rt,
-        registry=VoiceRegistry(profiles, rt_dir),
+        registry=reg_rt,
     )
     with TestClient(app_rt) as client_rt:
-        for path in ("/", "/health", "/v1/voices", "/tts/", "/tts/health", "/tts/v1/voices", "/tts/api/"):
+        for path in (
+            "/",
+            "/health",
+            "/v1/voices",
+            "/static/app.css",
+            "/static/i18n.js",
+            "/tts/",
+            "/tts/health",
+            "/tts/v1/voices",
+            "/tts/api/",
+            "/tts/static/app.css",
+            "/tts/static/i18n.js",
+        ):
             resp = client_rt.get(path, follow_redirects=False)
             assert resp.status_code == 200, f"Unexpected status for {path}: {resp.status_code}"
         assert '<base href="/tts/">' in client_rt.get("/").text

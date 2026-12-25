@@ -1,15 +1,16 @@
-"""Persistent preset store for sample scripts and voice design prompts."""
+"""Persistent SQLite preset store for sample scripts and voice design prompts."""
 
 from __future__ import annotations
 
-import os
-import tempfile
+import sqlite3
 import threading
 from pathlib import Path
 from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
+
+from tts_designer.db import AppDatabase
 
 
 class ScriptPreset(BaseModel):
@@ -36,118 +37,207 @@ class DesignPreset(BaseModel):
 
 
 class PresetsFile(BaseModel):
-    """Root YAML schema for voices/presets.yaml."""
+    """Collection schema for script and voice design presets."""
 
     scripts: list[ScriptPreset] = Field(default_factory=list)
     voice_designs: list[DesignPreset] = Field(default_factory=list)
 
 
 class PresetStore:
-    """Thread-safe YAML-backed store for scripts and voice design presets."""
+    """Thread-safe SQLite-backed store for scripts and voice design presets."""
 
-    def __init__(self, config_path: Path, project_root: Path | None = None) -> None:
-        self._project_root = project_root or Path.cwd()
-        self._config_path = (
-            config_path if config_path.is_absolute() else (self._project_root / config_path)
-        )
+    def __init__(
+        self,
+        project_root: Path | None = None,
+        *,
+        db: AppDatabase | None = None,
+    ) -> None:
+        self._project_root = (project_root or Path.cwd()).resolve()
+        self._db = db if db is not None else AppDatabase((self._project_root / "tts_designer.db").resolve())
+        self._owns_db = db is None
         self._lock = threading.RLock()
-        self._data = PresetsFile()
-        self._last_mtime: float | None = None
-        self._reload_if_needed(force=True)
 
-    def _reload_if_needed(self, force: bool = False) -> None:
-        if not self._config_path.exists():
-            if force:
-                self._data = PresetsFile()
-                self._last_mtime = None
-            return
-        mtime = self._config_path.stat().st_mtime
-        if not force and self._last_mtime is not None and mtime == self._last_mtime:
-            return
-        raw = yaml.safe_load(self._config_path.read_text(encoding="utf-8")) or {}
-        self._data = PresetsFile.model_validate(raw)
-        self._last_mtime = mtime
+    @property
+    def db(self) -> AppDatabase:
+        """Return the underlying AppDatabase instance."""
+        return self._db
 
-    def _save(self) -> None:
-        self._config_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = self._data.model_dump(mode="json")
-        dumped = yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
-        fd, tmp_path = tempfile.mkstemp(
-            dir=str(self._config_path.parent),
-            prefix=".presets-",
-            suffix=".yaml.tmp",
+    def _upsert_script_locked(
+        self,
+        conn: sqlite3.Connection,
+        preset: ScriptPreset,
+        *,
+        sort_order: int | None = None,
+    ) -> None:
+        if sort_order is None:
+            existing = conn.execute(
+                "SELECT sort_order FROM script_presets WHERE id = ?", (preset.id,)
+            ).fetchone()
+            if existing is not None:
+                eff_order = int(existing["sort_order"])
+            else:
+                max_row = conn.execute(
+                    "SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM script_presets"
+                ).fetchone()
+                eff_order = int(max_row["next_order"]) if max_row is not None else 0
+        else:
+            eff_order = sort_order
+
+        conn.execute(
+            """
+            INSERT INTO script_presets (id, label, language, text, sort_order)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                label = excluded.label,
+                language = excluded.language,
+                text = excluded.text,
+                sort_order = excluded.sort_order
+            """,
+            (preset.id, preset.label, preset.language, preset.text, eff_order),
         )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(dumped)
-            os.replace(tmp_path, self._config_path)
-        except Exception:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-            raise
-        self._last_mtime = self._config_path.stat().st_mtime
+
+    def _upsert_design_locked(
+        self,
+        conn: sqlite3.Connection,
+        preset: DesignPreset,
+        *,
+        sort_order: int | None = None,
+    ) -> None:
+        if sort_order is None:
+            existing = conn.execute(
+                "SELECT sort_order FROM design_presets WHERE id = ?", (preset.id,)
+            ).fetchone()
+            if existing is not None:
+                eff_order = int(existing["sort_order"])
+            else:
+                max_row = conn.execute(
+                    "SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM design_presets"
+                ).fetchone()
+                eff_order = int(max_row["next_order"]) if max_row is not None else 0
+        else:
+            eff_order = sort_order
+
+        conn.execute(
+            """
+            INSERT INTO design_presets (id, label, language, gender, instruct, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                label = excluded.label,
+                language = excluded.language,
+                gender = excluded.gender,
+                instruct = excluded.instruct,
+                sort_order = excluded.sort_order
+            """,
+            (
+                preset.id,
+                preset.label,
+                preset.language,
+                preset.gender,
+                preset.instruct,
+                eff_order,
+            ),
+        )
+
+    def seed_default_presets(self, defaults_yaml_path: Path) -> bool:
+        """Seed bundled default presets once into an unbootstrapped empty database."""
+        with self._lock, self._db.transaction() as conn:
+            boot_row = conn.execute(
+                "SELECT value FROM schema_meta WHERE key = 'presets_bootstrapped'"
+            ).fetchone()
+            if boot_row is not None and boot_row["value"] == "1":
+                return False
+
+            s_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM script_presets").fetchone()
+            d_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM design_presets").fetchone()
+            if (s_cnt is not None and int(s_cnt["cnt"]) > 0) or (
+                d_cnt is not None and int(d_cnt["cnt"]) > 0
+            ):
+                conn.execute(
+                    "INSERT INTO schema_meta (key, value) VALUES ('presets_bootstrapped', '1') "
+                    "ON CONFLICT(key) DO UPDATE SET value = '1'"
+                )
+                return False
+
+            if defaults_yaml_path.is_file():
+                raw = yaml.safe_load(defaults_yaml_path.read_text(encoding="utf-8")) or {}
+                parsed = PresetsFile.model_validate(raw)
+                for idx, item in enumerate(parsed.scripts):
+                    self._upsert_script_locked(conn, item, sort_order=idx)
+                for idx, item in enumerate(parsed.voice_designs):
+                    self._upsert_design_locked(conn, item, sort_order=idx)
+
+            conn.execute(
+                "INSERT INTO schema_meta (key, value) VALUES ('presets_bootstrapped', '1') "
+                "ON CONFLICT(key) DO UPDATE SET value = '1'"
+            )
+            return True
 
     def get_all(self) -> PresetsFile:
         with self._lock:
-            self._reload_if_needed()
-            return self._data.model_copy(deep=True)
+            s_rows = self._db.query_all(
+                "SELECT id, label, language, text FROM script_presets ORDER BY sort_order ASC, id ASC"
+            )
+            d_rows = self._db.query_all(
+                "SELECT id, label, language, gender, instruct FROM design_presets ORDER BY sort_order ASC, id ASC"
+            )
+            return PresetsFile(
+                scripts=[
+                    ScriptPreset(
+                        id=r["id"],
+                        label=r["label"],
+                        language=r["language"],
+                        text=r["text"],
+                    )
+                    for r in s_rows
+                ],
+                voice_designs=[
+                    DesignPreset(
+                        id=r["id"],
+                        label=r["label"],
+                        language=r["language"],
+                        gender=r["gender"],
+                        instruct=r["instruct"],
+                    )
+                    for r in d_rows
+                ],
+            )
 
-    def rebind(self, config_path: Path, project_root: Path) -> None:
-        """Switch preset store to a new data root and reload immediately."""
+    def rebind(
+        self,
+        project_root: Path,
+        *,
+        db: AppDatabase | None = None,
+    ) -> None:
+        """Switch preset store to a new data root."""
         with self._lock:
             self._project_root = project_root.resolve()
-            self._config_path = (
-                config_path if config_path.is_absolute() else (self._project_root / config_path)
-            )
-            self._last_mtime = None
-            self._reload_if_needed(force=True)
+            if db is not None:
+                self._db = db
+                self._owns_db = False
+            elif self._owns_db:
+                self._db.rebind((self._project_root / "tts_designer.db").resolve())
 
     def upsert_script(self, preset: ScriptPreset) -> ScriptPreset:
-        with self._lock:
-            self._reload_if_needed()
-            scripts = list(self._data.scripts)
-            for idx, item in enumerate(scripts):
-                if item.id == preset.id:
-                    scripts[idx] = preset
-                    break
-            else:
-                scripts.append(preset)
-            self._data.scripts = scripts
-            self._save()
+        with self._lock, self._db.transaction() as conn:
+            self._upsert_script_locked(conn, preset)
             return preset
 
     def delete_script(self, preset_id: str) -> bool:
-        with self._lock:
-            self._reload_if_needed()
-            before = len(self._data.scripts)
-            self._data.scripts = [item for item in self._data.scripts if item.id != preset_id]
-            if len(self._data.scripts) == before:
-                return False
-            self._save()
-            return True
+        with self._lock, self._db.transaction() as conn:
+            cur = conn.execute("DELETE FROM script_presets WHERE id = ?", (preset_id,))
+            return cur.rowcount > 0
 
     def upsert_design(self, preset: DesignPreset) -> DesignPreset:
-        with self._lock:
-            self._reload_if_needed()
-            designs = list(self._data.voice_designs)
-            for idx, item in enumerate(designs):
-                if item.id == preset.id:
-                    designs[idx] = preset
-                    break
-            else:
-                designs.append(preset)
-            self._data.voice_designs = designs
-            self._save()
+        with self._lock, self._db.transaction() as conn:
+            self._upsert_design_locked(conn, preset)
             return preset
 
     def delete_design(self, preset_id: str) -> bool:
-        with self._lock:
-            self._reload_if_needed()
-            before = len(self._data.voice_designs)
-            self._data.voice_designs = [
-                item for item in self._data.voice_designs if item.id != preset_id
-            ]
-            if len(self._data.voice_designs) == before:
-                return False
-            self._save()
-            return True
+        with self._lock, self._db.transaction() as conn:
+            cur = conn.execute("DELETE FROM design_presets WHERE id = ?", (preset_id,))
+            return cur.rowcount > 0
+
+    def close(self) -> None:
+        """Close owned database connection if created internally."""
+        if self._owns_db:
+            self._db.close()

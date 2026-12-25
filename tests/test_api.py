@@ -13,7 +13,7 @@ from tts_designer.config import Settings
 from tts_designer.engine import TTSEngine
 from tts_designer.manager import ModelManager
 from tts_designer.server import create_app
-from tts_designer.voices import VoiceRegistry
+from tts_designer.voices import VoiceProfile, VoiceRegistry
 
 
 @dataclass
@@ -49,41 +49,42 @@ def _build_test_client(tmp_path: Path) -> tuple[TestClient, ModelManager]:
     ref_wav = tmp_path / "my_ref.wav"
     ref_wav.write_bytes(b"RIFF....")
 
-    profiles = tmp_path / "profiles.yaml"
-    profiles.write_text(
-        """
-default_voice: sohee
-voices:
-  sohee:
-    mode: custom_voice
-    gender: female
-    speaker: Sohee
-    language: Korean
-    description: "Korean preset"
-  anchor-male:
-    mode: voice_design
-    gender: male
-    instruct: "차분한 한국어 남성 아나운서"
-    language: Korean
-    description: "Virtual Korean male"
-  my-voice:
-    mode: clone
-    gender: male
-    ref_audio: my_ref.wav
-    ref_text: "테스트 문장"
-    language: Korean
-    description: "Clone voice"
-""".strip()
-        + "\n",
-        encoding="utf-8",
-    )
-
     settings = Settings(
-        voices_config_path=profiles,
         project_root=tmp_path,
         idle_timeout_seconds=0.0,
     )
-    registry = VoiceRegistry(profiles, tmp_path)
+    registry = VoiceRegistry(tmp_path)
+    registry.upsert_profile(
+        VoiceProfile(
+            name="sohee",
+            mode="custom_voice",
+            gender="female",
+            speaker="Sohee",
+            language="Korean",
+            description="Korean preset",
+        )
+    )
+    registry.upsert_profile(
+        VoiceProfile(
+            name="anchor-male",
+            mode="voice_design",
+            gender="male",
+            instruct="차분한 한국어 남성 아나운서",
+            language="Korean",
+            description="Virtual Korean male",
+        )
+    )
+    registry.upsert_profile(
+        VoiceProfile(
+            name="my-voice",
+            mode="clone",
+            gender="male",
+            ref_audio="my_ref.wav",
+            ref_text="테스트 문장",
+            language="Korean",
+            description="Clone voice",
+        )
+    )
     manager = ModelManager(
         idle_timeout_seconds=0.0,
         model_loader=lambda mid: _FakeTTSModel(mid),

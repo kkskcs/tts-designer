@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import platform
 import tempfile
@@ -14,6 +15,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from tts_designer.config import Settings
+from tts_designer.db import AppDatabase, database_size_bytes
 
 
 def detect_runtime_environment() -> dict[str, str]:
@@ -168,32 +170,32 @@ def build_storage_info(
     recent_data_roots: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build resolved storage paths and disk usage summary for Settings."""
-    voices_cfg = cfg.resolve_data_path(cfg.voices_config_path)
-    voices_dir = voices_cfg.parent
+    voices_dir = cfg.resolve_data_path(cfg.voices_dir)
     history_dir = cfg.resolve_data_path(cfg.history_dir)
+    db_path = cfg.resolve_data_path(cfg.database_path)
     voices_bytes = dir_size_bytes(voices_dir)
     history_bytes = dir_size_bytes(history_dir)
+    db_bytes = database_size_bytes(db_path)
     custom_cache = cfg.resolve_model_cache_dir()
     return {
         "data_root": str(cfg.effective_data_root()),
         "is_custom_data_root": cfg.data_root is not None,
         "voices_dir": str(voices_dir),
-        "voices_config_path": str(voices_cfg),
-        "presets_config_path": str(cfg.resolve_data_path(cfg.presets_config_path)),
-        "runtime_settings_path": str(cfg.resolve_data_path(cfg.runtime_settings_path)),
         "history_dir": str(history_dir),
+        "database_path": str(db_path),
+        "database_bytes": db_bytes,
         "hf_cache_dir": str(resolve_hf_cache_dir(cfg)),
         "model_cache_dir": cfg.model_cache_dir or "",
         "is_custom_model_cache": custom_cache is not None,
         "voices_bytes": voices_bytes,
         "history_bytes": history_bytes,
-        "total_data_bytes": voices_bytes + history_bytes,
+        "total_data_bytes": voices_bytes + history_bytes + db_bytes,
         "recent_data_roots": list(recent_data_roots or []),
     }
 
 
 class RuntimeSettingsPayload(BaseModel):
-    """Persisted runtime overrides stored in voices/runtime.yaml."""
+    """Persisted runtime overrides stored in SQLite runtime_settings table."""
 
     tts_backend: str | None = None
     tts_custom_voice_model: str | None = None
@@ -201,47 +203,49 @@ class RuntimeSettingsPayload(BaseModel):
     tts_voice_design_model: str | None = None
     whisper_model: str | None = None
     idle_timeout_seconds: float | None = Field(default=None, ge=0.0, le=86400.0)
-    history_max_items: int | None = Field(default=None, ge=1, le=200)
+    history_max_items: int | None = Field(default=None, ge=1, le=10000)
     default_language: str | None = None
     model_cache_dir: str | None = None
 
 
 class RuntimeSettingsStore:
-    """Thread-safe YAML store for runtime server/model overrides."""
+    """Thread-safe SQLite store for runtime server/model overrides."""
 
-    def __init__(self, config_path: Path, project_root: Path | None = None) -> None:
+    def __init__(
+        self,
+        project_root: Path | None = None,
+        *,
+        db: AppDatabase | None = None,
+    ) -> None:
         self._project_root = (project_root or Path.cwd()).resolve()
-        self._config_path = (
-            config_path if config_path.is_absolute() else (self._project_root / config_path)
-        ).resolve()
+        self._db = db if db is not None else AppDatabase((self._project_root / "tts_designer.db").resolve())
+        self._owns_db = db is None
         self._lock = threading.RLock()
 
+    @property
+    def db(self) -> AppDatabase:
+        """Return the underlying AppDatabase instance."""
+        return self._db
+
     def _read_locked(self) -> RuntimeSettingsPayload:
-        if not self._config_path.is_file():
-            return RuntimeSettingsPayload()
-        raw = yaml.safe_load(self._config_path.read_text(encoding="utf-8")) or {}
+        rows = self._db.query_all("SELECT key, value_json FROM runtime_settings")
+        raw: dict[str, Any] = {}
+        for row in rows:
+            try:
+                raw[str(row["key"])] = json.loads(str(row["value_json"]))
+            except Exception:
+                continue
         return RuntimeSettingsPayload.model_validate(raw)
 
     def _write_locked(self, payload: RuntimeSettingsPayload) -> None:
-        self._config_path.parent.mkdir(parents=True, exist_ok=True)
-        dumped = yaml.safe_dump(
-            payload.model_dump(exclude_none=True),
-            allow_unicode=True,
-            sort_keys=False,
-        )
-        fd, tmp_path = tempfile.mkstemp(
-            dir=str(self._config_path.parent),
-            prefix=".runtime-",
-            suffix=".yaml.tmp",
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(dumped)
-            os.replace(tmp_path, self._config_path)
-        except Exception:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-            raise
+        data = payload.model_dump(exclude_none=True)
+        with self._db.transaction() as conn:
+            conn.execute("DELETE FROM runtime_settings")
+            for k, v in data.items():
+                conn.execute(
+                    "INSERT INTO runtime_settings (key, value_json) VALUES (?, ?)",
+                    (k, json.dumps(v, ensure_ascii=False)),
+                )
 
     def apply_to(self, cfg: Settings) -> None:
         with self._lock:
@@ -282,13 +286,25 @@ class RuntimeSettingsStore:
             self._write_locked(validated)
         return changed_models
 
-    def rebind(self, config_path: Path, project_root: Path) -> None:
+    def rebind(
+        self,
+        project_root: Path,
+        *,
+        db: AppDatabase | None = None,
+    ) -> None:
         """Switch runtime settings store to a new data root."""
         with self._lock:
             self._project_root = project_root.resolve()
-            self._config_path = (
-                config_path if config_path.is_absolute() else (self._project_root / config_path)
-            ).resolve()
+            if db is not None:
+                self._db = db
+                self._owns_db = False
+            elif self._owns_db:
+                self._db.rebind((self._project_root / "tts_designer.db").resolve())
+
+    def close(self) -> None:
+        """Close owned database connection if created internally."""
+        if self._owns_db:
+            self._db.close()
 
 
 class StorageStatePayload(BaseModel):

@@ -147,8 +147,6 @@
   "voices.deleteLocked": "배포 해제 후 삭제 가능",
   "voices.exportZip": "내보내기 (ZIP)",
   "voices.exportFailed": "내보내기 실패: {msg}",
-  "voices.reveal": "파인더에서 보기",
-  "voices.revealFailed": "파인더 열기 실패: {msg}",
   "voices.pagePrev": "이전 페이지",
   "voices.pageNext": "다음 페이지",
 
@@ -248,7 +246,7 @@
   "storage.reset": "기본 ./data 폴더로 복원",
   "storage.copyExisting": "빈 폴더일 때 현재 데이터(보이스 프로필·생성 기록·설정) 복사",
   "storage.recent": "최근 폴더:",
-  "storage.structureHelp": "하위 구조 고정: voices/ (보이스·샘플·예시·설정) · history/ (생성 기록)",
+  "storage.structureHelp": "하위 구조 고정: tts_designer.db · voices/ (샘플·아바타) · history/ (생성 오디오)",
   "storage.switched": "데이터 폴더를 전환하고 모든 데이터를 다시 불러왔습니다.",
   "storage.switchFailed": "폴더 전환 실패: {msg}",
 

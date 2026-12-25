@@ -235,7 +235,6 @@ const el = {
   btnCardMenuEdit: document.getElementById("btn-card-menu-edit"),
   btnCardMenuDuplicate: document.getElementById("btn-card-menu-duplicate"),
   btnCardMenuExport: document.getElementById("btn-card-menu-export"),
-  btnCardMenuReveal: document.getElementById("btn-card-menu-reveal"),
   btnCardMenuDelete: document.getElementById("btn-card-menu-delete"),
   btnImportVoice: document.getElementById("btn-import-voice"),
   voiceImportFile: document.getElementById("voice-import-file"),
@@ -1363,14 +1362,6 @@ async function togglePublishVoice(name) {
     );
   } catch (err) {
     showToast(tr("voices.publishFailed", { msg: err.message }), true);
-  }
-}
-
-async function revealVoiceInFinder(name) {
-  try {
-    await apiFetch(`admin/voices/${encodeURIComponent(name)}/reveal`, { method: "POST" });
-  } catch (err) {
-    showToast(tr("voices.revealFailed", { msg: err.message }), true);
   }
 }
 
@@ -4352,11 +4343,6 @@ async function init() {
     const target = state.cardMenuVoice;
     el.voiceCardMenu.hidePopover();
     if (target) exportVoiceProfile(target);
-  });
-  el.btnCardMenuReveal?.addEventListener("click", () => {
-    const target = state.cardMenuVoice;
-    el.voiceCardMenu.hidePopover();
-    if (target) revealVoiceInFinder(target);
   });
   el.btnCardMenuDelete.addEventListener("click", () => {
     const target = state.cardMenuVoice;

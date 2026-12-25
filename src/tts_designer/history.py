@@ -1,20 +1,20 @@
-"""Persistent disk-backed generation history store."""
+"""Persistent SQLite + disk audio store for generated speech history."""
 
 from __future__ import annotations
 
 import json
-import os
 import secrets
 import shutil
-import tempfile
+import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from tts_designer.audio import AudioFormat
+from tts_designer.db import AppDatabase, build_search_clause
 
 
 class HistoryItem(BaseModel):
@@ -37,89 +37,181 @@ class HistoryItem(BaseModel):
     audio_url: str
 
 
+def _history_search_text(item: HistoryItem) -> str:
+    return " ".join(
+        [
+            item.text,
+            item.voice,
+            item.voice_label,
+            item.instructions or "",
+        ]
+    )
+
+
+def _row_to_history_item(row: sqlite3.Row) -> HistoryItem:
+    return HistoryItem(
+        id=row["id"],
+        created_at=row["created_at"],
+        voice=row["voice"],
+        voice_label=row["voice_label"],
+        is_voice_design=bool(row["is_voice_design"]),
+        voice_design_engine=row["voice_design_engine"],
+        gender=row["gender"],
+        language=row["language"] or "Korean",
+        instructions=row["instructions"],
+        text=row["text"],
+        response_format=row["response_format"],
+        duration_sec=float(row["duration_sec"]),
+        sample_rate=int(row["sample_rate"]),
+        has_timings=bool(row["has_timings"]),
+        audio_url=row["audio_url"],
+    )
+
+
 class HistoryStore:
-    """Thread-safe JSON + file store for generated speech samples."""
+    """Thread-safe SQLite + audio file store for generated speech samples."""
 
     def __init__(
         self,
         history_dir: Path,
         project_root: Path | None = None,
         max_items: int = 30,
+        *,
+        db: AppDatabase | None = None,
     ) -> None:
         self._project_root = (project_root or Path.cwd()).resolve()
         self._history_dir = (
             history_dir if history_dir.is_absolute() else (self._project_root / history_dir)
         ).resolve()
-        self._index_path = self._history_dir / "index.json"
         self._max_items = max(1, int(max_items))
+        self._db = db if db is not None else AppDatabase((self._project_root / "tts_designer.db").resolve())
+        self._owns_db = db is None
         self._lock = threading.RLock()
-        self._items: list[HistoryItem] = []
-        self._load_locked()
 
-    def _load_locked(self) -> None:
-        if not self._index_path.is_file():
-            self._items = []
-            return
-        try:
-            raw = json.loads(self._index_path.read_text(encoding="utf-8"))
-            if isinstance(raw, list):
-                self._items = [HistoryItem.model_validate(entry) for entry in raw]
-            else:
-                self._items = []
-        except Exception:
-            self._items = []
+    @property
+    def db(self) -> AppDatabase:
+        """Return the underlying AppDatabase instance."""
+        return self._db
 
-    def _save_locked(self) -> None:
-        self._history_dir.mkdir(parents=True, exist_ok=True)
-        payload = [item.model_dump(mode="json") for item in self._items]
-        dumped = json.dumps(payload, ensure_ascii=False, indent=2)
-        fd, tmp_path = tempfile.mkstemp(
-            dir=str(self._history_dir),
-            prefix=".index-",
-            suffix=".json.tmp",
+    def _insert_row_locked(
+        self,
+        conn: sqlite3.Connection,
+        item: HistoryItem,
+        *,
+        seq: int,
+        timings_json: str | None = None,
+    ) -> None:
+        search_text = _history_search_text(item)
+        conn.execute(
+            """
+            INSERT INTO history (
+                id, created_at, seq, voice, voice_label, is_voice_design,
+                voice_design_engine, gender, language, instructions, text,
+                response_format, duration_sec, sample_rate, has_timings,
+                timings_json, audio_url, search_text
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                created_at = excluded.created_at,
+                seq = excluded.seq,
+                voice = excluded.voice,
+                voice_label = excluded.voice_label,
+                is_voice_design = excluded.is_voice_design,
+                voice_design_engine = excluded.voice_design_engine,
+                gender = excluded.gender,
+                language = excluded.language,
+                instructions = excluded.instructions,
+                text = excluded.text,
+                response_format = excluded.response_format,
+                duration_sec = excluded.duration_sec,
+                sample_rate = excluded.sample_rate,
+                has_timings = excluded.has_timings,
+                timings_json = excluded.timings_json,
+                audio_url = excluded.audio_url,
+                search_text = excluded.search_text
+            """,
+            (
+                item.id,
+                item.created_at,
+                seq,
+                item.voice,
+                item.voice_label,
+                1 if item.is_voice_design else 0,
+                item.voice_design_engine,
+                item.gender,
+                item.language,
+                item.instructions,
+                item.text,
+                item.response_format,
+                float(item.duration_sec),
+                int(item.sample_rate),
+                1 if item.has_timings else 0,
+                timings_json,
+                item.audio_url,
+                search_text,
+            ),
         )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(dumped)
-            os.replace(tmp_path, self._index_path)
-        except Exception:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-            raise
+        conn.execute("DELETE FROM history_fts WHERE history_id = ?", (item.id,))
+        conn.execute(
+            "INSERT INTO history_fts (history_id, search_text) VALUES (?, ?)",
+            (item.id, search_text),
+        )
 
-    def _prune_locked(self) -> None:
-        if len(self._items) <= self._max_items:
-            return
-        removed = self._items[self._max_items :]
-        self._items = self._items[: self._max_items]
-        for item in removed:
-            item_dir = (self._history_dir / item.id).resolve()
+    def _prune_locked(self, conn: sqlite3.Connection) -> None:
+        rows = conn.execute(
+            "SELECT id FROM history ORDER BY created_at DESC, seq DESC LIMIT -1 OFFSET ?",
+            (self._max_items,),
+        ).fetchall()
+        for row in rows:
+            item_id = str(row["id"])
+            conn.execute("DELETE FROM history WHERE id = ?", (item_id,))
+            conn.execute("DELETE FROM history_fts WHERE history_id = ?", (item_id,))
+            item_dir = (self._history_dir / item_id).resolve()
             if item_dir.parent == self._history_dir and item_dir.is_dir():
                 shutil.rmtree(item_dir, ignore_errors=True)
 
     def set_max_items(self, max_items: int) -> None:
-        with self._lock:
+        with self._lock, self._db.transaction() as conn:
             self._max_items = max(1, int(max_items))
-            self._prune_locked()
-            self._save_locked()
+            self._prune_locked(conn)
 
     def rebind(
         self,
         history_dir: Path,
         project_root: Path,
         max_items: int | None = None,
+        *,
+        db: AppDatabase | None = None,
     ) -> None:
-        """Switch history store to a new data root and reload immediately."""
+        """Switch history store to a new data root."""
         with self._lock:
             self._project_root = project_root.resolve()
             self._history_dir = (
                 history_dir if history_dir.is_absolute() else (self._project_root / history_dir)
             ).resolve()
-            self._index_path = self._history_dir / "index.json"
             if max_items is not None:
                 self._max_items = max(1, int(max_items))
-            self._items = []
-            self._load_locked()
+            if db is not None:
+                self._db = db
+                self._owns_db = False
+            elif self._owns_db:
+                self._db.rebind((self._project_root / "tts_designer.db").resolve())
+
+    def insert_existing_item(
+        self,
+        item: HistoryItem,
+        timings_payload: dict[str, Any] | None = None,
+        *,
+        seq: int,
+    ) -> None:
+        """Insert a pre-existing HistoryItem (used by data migration)."""
+        timings_json = (
+            json.dumps(timings_payload, ensure_ascii=False)
+            if timings_payload is not None
+            else None
+        )
+        normalized = item.model_copy(update={"has_timings": timings_payload is not None})
+        with self._lock, self._db.transaction() as conn:
+            self._insert_row_locked(conn, normalized, seq=seq, timings_json=timings_json)
 
     def add_entry(
         self,
@@ -149,12 +241,11 @@ class HistoryStore:
             audio_file.write_bytes(audio_bytes)
 
             has_timings = timings_payload is not None
-            if timings_payload is not None:
-                timings_file = item_dir / "timings.json"
-                timings_file.write_text(
-                    json.dumps(timings_payload, ensure_ascii=False, indent=2),
-                    encoding="utf-8",
-                )
+            timings_json = (
+                json.dumps(timings_payload, ensure_ascii=False)
+                if timings_payload is not None
+                else None
+            )
 
             item = HistoryItem(
                 id=item_id,
@@ -173,59 +264,111 @@ class HistoryStore:
                 has_timings=has_timings,
                 audio_url=f"/history/{item_id}/audio",
             )
-            self._items.insert(0, item)
-            self._prune_locked()
-            self._save_locked()
+            with self._db.transaction() as conn:
+                seq_row = conn.execute(
+                    "SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM history"
+                ).fetchone()
+                next_seq = int(seq_row["next_seq"]) if seq_row is not None else 1
+                self._insert_row_locked(
+                    conn, item, seq=next_seq, timings_json=timings_json
+                )
+                self._prune_locked(conn)
             return item
 
+    def query_items(
+        self,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        q: str | None = None,
+        voice: str | None = None,
+    ) -> tuple[list[HistoryItem], int]:
+        """Query history items with optional voice filter, FTS5/REGEXP search, and pagination."""
+        clauses: list[str] = []
+        params: list[Any] = []
+
+        if voice is not None and voice.strip():
+            clauses.append("LOWER(h.voice) = ?")
+            params.append(voice.strip().lower())
+        if q is not None and q.strip():
+            search_sql, search_params = build_search_clause(
+                q.strip(),
+                fts_table="history_fts",
+                fts_id_col="history_id",
+                row_id_col="h.id",
+                search_col="h.search_text",
+            )
+            clauses.append(search_sql)
+            params.extend(search_params)
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        count_row = self._db.query_one(
+            f"SELECT COUNT(*) AS cnt FROM history h {where_sql}",
+            params,
+        )
+        total = int(count_row["cnt"]) if count_row is not None else 0
+
+        if limit is None:
+            rows = self._db.query_all(
+                f"SELECT h.* FROM history h {where_sql} ORDER BY h.created_at DESC, h.seq DESC",
+                params,
+            )
+        else:
+            rows = self._db.query_all(
+                f"SELECT h.* FROM history h {where_sql} ORDER BY h.created_at DESC, h.seq DESC LIMIT ? OFFSET ?",
+                [*params, int(limit), int(offset)],
+            )
+        return [_row_to_history_item(row) for row in rows], total
+
     def list_items(self) -> list[HistoryItem]:
-        with self._lock:
-            return [item.model_copy() for item in self._items]
+        """Return all history entries ordered newest first."""
+        items, _ = self.query_items()
+        return items
 
     def get_item(self, item_id: str) -> HistoryItem | None:
-        with self._lock:
-            for item in self._items:
-                if item.id == item_id:
-                    return item.model_copy()
-            return None
+        row = self._db.query_one("SELECT * FROM history WHERE id = ?", (item_id,))
+        return _row_to_history_item(row) if row is not None else None
 
     def get_audio_path(self, item_id: str) -> Path | None:
-        with self._lock:
-            item = self.get_item(item_id)
-            if item is None:
-                return None
-            p = (self._history_dir / item.id / f"audio.{item.response_format}").resolve()
-            return p if p.is_file() else None
+        item = self.get_item(item_id)
+        if item is None:
+            return None
+        p = (self._history_dir / item.id / f"audio.{item.response_format}").resolve()
+        return p if p.is_file() else None
 
     def get_timings(self, item_id: str) -> dict[str, Any] | None:
-        with self._lock:
-            item = self.get_item(item_id)
-            if item is None or not item.has_timings:
-                return None
-            p = (self._history_dir / item.id / "timings.json").resolve()
-            if not p.is_file():
-                return None
-            return json.loads(p.read_text(encoding="utf-8"))
+        row = self._db.query_one(
+            "SELECT has_timings, timings_json FROM history WHERE id = ?", (item_id,)
+        )
+        if row is None or not bool(row["has_timings"]) or not row["timings_json"]:
+            return None
+        return json.loads(str(row["timings_json"]))
 
     def delete_item(self, item_id: str) -> bool:
-        with self._lock:
-            before = len(self._items)
-            self._items = [item for item in self._items if item.id != item_id]
-            if len(self._items) == before:
+        with self._lock, self._db.transaction() as conn:
+            row = conn.execute("SELECT 1 FROM history WHERE id = ?", (item_id,)).fetchone()
+            if row is None:
                 return False
+            conn.execute("DELETE FROM history WHERE id = ?", (item_id,))
+            conn.execute("DELETE FROM history_fts WHERE history_id = ?", (item_id,))
             item_dir = (self._history_dir / item_id).resolve()
             if item_dir.parent == self._history_dir and item_dir.is_dir():
                 shutil.rmtree(item_dir, ignore_errors=True)
-            self._save_locked()
             return True
 
     def clear_all(self) -> int:
-        with self._lock:
-            count = len(self._items)
-            for item in self._items:
-                item_dir = (self._history_dir / item.id).resolve()
+        with self._lock, self._db.transaction() as conn:
+            rows = conn.execute("SELECT id FROM history").fetchall()
+            count = len(rows)
+            for row in rows:
+                item_dir = (self._history_dir / str(row["id"])).resolve()
                 if item_dir.parent == self._history_dir and item_dir.is_dir():
                     shutil.rmtree(item_dir, ignore_errors=True)
-            self._items = []
-            self._save_locked()
+            conn.execute("DELETE FROM history")
+            conn.execute("DELETE FROM history_fts")
             return count
+
+    def close(self) -> None:
+        """Close owned database connection if created internally."""
+        if self._owns_db:
+            self._db.close()

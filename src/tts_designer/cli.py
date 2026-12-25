@@ -72,7 +72,7 @@ def speak(
     if local:
         async def _run_local() -> None:
             mgr = ModelManager(idle_timeout_seconds=0.0)
-            reg = VoiceRegistry(settings.voices_config_path, settings.effective_data_root())
+            reg = VoiceRegistry(settings.effective_data_root())
             eng = TTSEngine(settings, mgr, reg)
             try:
                 if timings:
@@ -109,6 +109,7 @@ def speak(
                     output.write_bytes(res.encoded_bytes)
                     typer.echo(f"Saved {output} ({res.duration_sec:.2f}s, voice={res.voice})")
             finally:
+                reg.close()
                 await mgr.shutdown()
 
         asyncio.run(_run_local())
@@ -148,16 +149,19 @@ def speak(
 @app.command()
 def voices(
     url: Optional[str] = typer.Option(None, "--url", help="Server base URL."),
-    local: bool = typer.Option(False, "--local", help="Read voices/profiles.yaml directly without HTTP."),
+    local: bool = typer.Option(False, "--local", help="Read voice profiles directly from local data folder without HTTP."),
 ) -> None:
     """List configured voice profiles."""
     settings = get_settings()
     if local:
-        reg = VoiceRegistry(settings.voices_config_path, settings.effective_data_root())
-        for p in reg.list_profiles():
-            ready, err = reg.is_ready(p)
-            status_str = "ready" if ready else f"not ready ({err})"
-            typer.echo(f"  - {p.name} [{p.mode}, {p.language}] {status_str} :: {p.description}")
+        reg = VoiceRegistry(settings.effective_data_root())
+        try:
+            for p in reg.list_profiles():
+                ready, err = reg.is_ready(p)
+                status_str = "ready" if ready else f"not ready ({err})"
+                typer.echo(f"  - {p.name} [{p.mode}, {p.language}] {status_str} :: {p.description}")
+        finally:
+            reg.close()
         return
 
     base_url = (url or f"http://127.0.0.1:{settings.tts_port}").rstrip("/")

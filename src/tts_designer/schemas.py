@@ -249,6 +249,7 @@ class HistoryListResponse(BaseModel):
 
     items: list[HistoryItem]
     max_items: int
+    total: int = 0
 
 
 class RuntimeSettingsUpdateRequest(BaseModel):
@@ -260,7 +261,7 @@ class RuntimeSettingsUpdateRequest(BaseModel):
     tts_voice_design_model: str | None = None
     whisper_model: str | None = None
     idle_timeout_seconds: float | None = Field(default=None, ge=0.0, le=86400.0)
-    history_max_items: int | None = Field(default=None, ge=1, le=200)
+    history_max_items: int | None = Field(default=None, ge=1, le=10000)
     default_language: str | None = None
     model_cache_dir: str | None = None
 
@@ -271,10 +272,9 @@ class StorageInfo(BaseModel):
     data_root: str
     is_custom_data_root: bool
     voices_dir: str
-    voices_config_path: str
-    presets_config_path: str
-    runtime_settings_path: str
     history_dir: str
+    database_path: str = ""
+    database_bytes: int = 0
     hf_cache_dir: str
     model_cache_dir: str = ""
     is_custom_model_cache: bool = False

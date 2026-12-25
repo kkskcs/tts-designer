@@ -6,13 +6,9 @@ import base64
 import html
 import io
 import json
-import os
 import re
 import shutil
-import subprocess
-import sys
 import zipfile
-from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +27,7 @@ from tts_designer.audio import (
     trim_audio_to_reference_wav,
 )
 from tts_designer.config import Settings, get_settings, normalize_root_path
+from tts_designer.db import AppDatabase
 from tts_designer.engine import TTSEngine
 from tts_designer.history import HistoryStore
 from tts_designer.manager import ModelManager
@@ -114,47 +111,22 @@ _STARTER_VOICES: list[dict[str, object]] = [
 ]
 
 
-def _bootstrap_data_root(cfg: Settings) -> None:
-    """Seed minimal starter profiles.yaml when DATA_ROOT (or ./data) has no voices yet."""
-    import yaml
-
+def _bootstrap_data_root(
+    cfg: Settings,
+    registry: VoiceRegistry | None = None,
+    presets: PresetStore | None = None,
+) -> None:
+    """Seed minimal starter profiles and default presets when DATA_ROOT (or ./data) is empty."""
     data_root = cfg.effective_data_root()
     data_root.mkdir(parents=True, exist_ok=True)
+    cfg.resolve_data_path(cfg.voices_dir).mkdir(parents=True, exist_ok=True)
 
-    voices_cfg = cfg.resolve_data_path(cfg.voices_config_path)
-    voices_dir = voices_cfg.parent
-    voices_dir.mkdir(parents=True, exist_ok=True)
-    has_existing_profiles = voices_cfg.exists() or any(voices_dir.glob("*/profile.yaml"))
-    if not has_existing_profiles:
-        starter_voices = {
-            entry["name"]: {k: v for k, v in entry.items() if k != "name"}
-            for entry in _STARTER_VOICES
-        }
-        voices_cfg.write_text(
-            yaml.safe_dump({"voices": starter_voices}, allow_unicode=True, sort_keys=False),
-            encoding="utf-8",
-        )
+    if registry is not None:
+        registry.seed_starter_profiles([VoiceProfile(**entry) for entry in _STARTER_VOICES])
 
-    presets_cfg = cfg.resolve_data_path(cfg.presets_config_path)
-    default_presets = Path(__file__).resolve().parent / "defaults" / "presets.yaml"
-    if not presets_cfg.exists() and default_presets.is_file():
-        presets_cfg.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(default_presets, presets_cfg)
-
-
-def _default_reveal_path(path: Path, select_file: bool) -> None:
-    """Open path in OS file manager (Finder on macOS, Explorer on Windows, xdg-open on Linux)."""
-    if sys.platform == "darwin":
-        cmd = ["open", "-R", str(path)] if select_file else ["open", str(path)]
-        subprocess.Popen(cmd)
-    elif sys.platform.startswith("win"):
-        if select_file:
-            subprocess.Popen(["explorer", f"/select,{path}"])
-        else:
-            os.startfile(str(path))  # type: ignore[attr-defined]
-    else:
-        target = path.parent if select_file else path
-        subprocess.Popen(["xdg-open", str(target)])
+    if presets is not None:
+        default_presets = Path(__file__).resolve().parent / "defaults" / "presets.yaml"
+        presets.seed_default_presets(default_presets)
 
 
 class _ForwardedPrefixMiddleware:
@@ -178,9 +150,16 @@ class _ForwardedPrefixMiddleware:
             header_prefix = normalize_root_path(header_val or script_name_val)
             scope_root = normalize_root_path(scope.get("root_path", ""))
             effective = header_prefix or scope_root or self.default_root_path
-            if effective != scope.get("root_path", ""):
-                scope = dict(scope)
-                scope["root_path"] = effective
+            if effective:
+                path = scope.get("path", "")
+                need_path_prefix = path != effective and not path.startswith(effective + "/")
+                if effective != scope.get("root_path", "") or need_path_prefix:
+                    scope = dict(scope)
+                    scope["root_path"] = effective
+                    if need_path_prefix:
+                        scope["path"] = (
+                            f"{effective}{path}" if path.startswith("/") else f"{effective}/{path}"
+                        )
 
         await self.app(scope, receive, send)
 
@@ -193,7 +172,6 @@ def create_app(
     preset_store: PresetStore | None = None,
     history_store: HistoryStore | None = None,
     runtime_settings_store: RuntimeSettingsStore | None = None,
-    path_revealer: Callable[[Path, bool], None] | None = None,
 ) -> FastAPI:
     """Build and configure the FastAPI application."""
     cfg = settings or get_settings()
@@ -212,16 +190,15 @@ def create_app(
     initial_env_data_root = storage_state.apply_to(cfg)
 
     data_root = cfg.effective_data_root()
-    if registry is None or preset_store is None:
-        _bootstrap_data_root(cfg)
-    rt_store = runtime_settings_store or RuntimeSettingsStore(
-        cfg.runtime_settings_path, data_root
-    )
+    db = registry.db if registry is not None else AppDatabase(cfg.resolve_data_path(cfg.database_path))
+    rt_store = runtime_settings_store or RuntimeSettingsStore(data_root, db=db)
     rt_store.apply_to(cfg)
-    reg = registry or VoiceRegistry(cfg.voices_config_path, data_root)
-    presets = preset_store or PresetStore(cfg.presets_config_path, data_root)
+    reg = registry or VoiceRegistry(data_root, db=db)
+    presets = preset_store or PresetStore(data_root, db=db)
+    if registry is None:
+        _bootstrap_data_root(cfg, reg, presets if preset_store is None else None)
     hist_store = history_store or HistoryStore(
-        cfg.history_dir, data_root, max_items=cfg.history_max_items
+        cfg.history_dir, data_root, max_items=cfg.history_max_items, db=db
     )
     mgr = manager or ModelManager(
         idle_timeout_seconds=cfg.idle_timeout_seconds,
@@ -238,6 +215,8 @@ def create_app(
             yield
         finally:
             await mgr.shutdown()
+            if registry is None:
+                db.close()
 
     application = FastAPI(
         title="tts-designer",
@@ -569,95 +548,31 @@ def create_app(
         if force_reload:
             reg.reload()
         root_path = _request_root_path(request)
-        indexed: list[tuple[int, VoiceInfo]] = [
-            (idx, _to_voice_info(profile, root_path=root_path))
-            for idx, profile in enumerate(reg.list_profiles())
-        ]
-
-        # Filtering
-        if gender is not None:
-            indexed = [(idx, info) for idx, info in indexed if info.gender == gender]
-        if language is not None and language.strip():
-            lang_key = language.strip().lower()
-            indexed = [(idx, info) for idx, info in indexed if info.language.lower() == lang_key]
-        if mode is not None:
-            indexed = [(idx, info) for idx, info in indexed if info.mode == mode]
-        if favorite is not None:
-            indexed = [(idx, info) for idx, info in indexed if info.favorite is favorite]
-        if published is not None:
-            indexed = [(idx, info) for idx, info in indexed if info.published is published]
-        if ready is not None:
-            indexed = [(idx, info) for idx, info in indexed if info.ready is ready]
-        if tag:
-            wanted_tags = {
-                part.strip().lstrip("#").lower()
-                for raw in tag
-                for part in raw.split(",")
-                if part.strip().lstrip("#")
-            }
-            if wanted_tags:
-                indexed = [
-                    (idx, info)
-                    for idx, info in indexed
-                    if wanted_tags.issubset({t.lower() for t in info.tags})
-                ]
-        if q is not None and q.strip():
-            q_str = q.strip()
-            try:
-                pattern = re.compile(q_str, re.IGNORECASE)
-                matcher = lambda text: bool(pattern.search(text))
-            except re.error:
-                q_low = q_str.lower()
-                matcher = lambda text: q_low in text.lower()
-            indexed = [
-                (idx, info)
-                for idx, info in indexed
-                if matcher(
-                    " ".join(
-                        [
-                            info.name,
-                            info.display_name,
-                            info.description,
-                            info.language,
-                            info.speaker or "",
-                            *info.tags,
-                        ]
-                    )
-                )
-            ]
-
-        # Sorting
-        if sort in ("name_asc", "name_desc"):
-            indexed.sort(
-                key=lambda pair: (pair[1].display_name or pair[1].name).lower(),
-                reverse=(sort == "name_desc"),
-            )
-        else:
-            indexed.sort(
-                key=lambda pair: (pair[1].created_at or "", pair[0]),
-                reverse=(sort != "oldest"),
-            )
-
-        sorted_items = [info for _, info in indexed]
-        total = len(sorted_items)
-
-        if all:
-            sliced = sorted_items
-            res_limit = total
-            res_offset = 0
-            has_more = False
-        else:
-            sliced = sorted_items[offset : offset + limit]
-            res_limit = limit
-            res_offset = offset
-            has_more = (offset + len(sliced)) < total
+        matched_profiles, total = reg.query_profiles(
+            limit=limit,
+            offset=offset,
+            sort=sort,
+            q=q,
+            gender=gender,
+            language=language,
+            mode=mode,
+            tags=tag,
+            favorite=favorite,
+            published=published,
+            ready=ready,
+            fetch_all=all,
+        )
+        voices = [_to_voice_info(profile, root_path=root_path) for profile in matched_profiles]
+        res_limit = total if all else limit
+        res_offset = 0 if all else offset
+        has_more = False if all else (offset + len(voices)) < total
 
         return VoicesResponse(
             total=total,
             limit=res_limit,
             offset=res_offset,
             has_more=has_more,
-            voices=sliced,
+            voices=voices,
         )
 
     @application.get(
@@ -1039,31 +954,6 @@ def create_app(
         except VoiceConfigurationError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return _to_voice_detail(updated, root_path=_request_root_path(request))
-
-    @application.post("/admin/voices/{name}/reveal", include_in_schema=False)
-    async def admin_reveal_voice(name: str) -> dict[str, object]:
-        try:
-            profile = reg.get_profile(name)
-        except VoiceNotFoundError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-
-        voice_dir = reg.get_voice_dir(profile.name)
-        if voice_dir.is_dir():
-            target = voice_dir
-            select_file = False
-        else:
-            target = reg.config_path
-            select_file = True
-
-        revealer = path_revealer or _default_reveal_path
-        try:
-            revealer(target, select_file)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to reveal path in file manager: {exc}",
-            ) from exc
-        return {"revealed": True, "path": str(target), "is_dir": not select_file}
 
     @application.get("/admin/voices/{name}/export", include_in_schema=False)
     async def admin_export_voice(name: str) -> Response:
@@ -1840,15 +1730,21 @@ def create_app(
         response_model=HistoryListResponse,
         include_in_schema=False,
     )
-    async def admin_list_history(request: Request) -> HistoryListResponse:
+    async def admin_list_history(
+        request: Request,
+        limit: int | None = Query(default=None, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+        q: str | None = Query(default=None),
+        voice: str | None = Query(default=None),
+    ) -> HistoryListResponse:
         root_path = _request_root_path(request)
-        items = hist_store.list_items()
+        items, total = hist_store.query_items(limit=limit, offset=offset, q=q, voice=voice)
         if root_path:
             items = [
                 item.model_copy(update={"audio_url": f"{root_path}{item.audio_url}"})
                 for item in items
             ]
-        return HistoryListResponse(items=items, max_items=cfg.history_max_items)
+        return HistoryListResponse(items=items, max_items=cfg.history_max_items, total=total)
 
     @application.get("/history/{item_id}/audio", include_in_schema=False)
     async def get_history_audio(item_id: str) -> FileResponse:
@@ -1980,7 +1876,7 @@ def create_app(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Cannot copy into a parent or child directory of the current data folder.",
                 )
-            if any((new_root / "voices").glob("*/profile.yaml")) or (new_root / "voices" / "profiles.yaml").exists():
+            if (new_root / cfg.database_path).exists():
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Target folder already contains voice profiles. Uncheck 'Copy current data' to open it as-is.",
@@ -1994,6 +1890,7 @@ def create_app(
             old_history = old_root / "history"
             if old_history.is_dir():
                 shutil.copytree(old_history, new_root / "history", dirs_exist_ok=True)
+            db.backup_to(new_root / cfg.database_path)
 
         prev_models = (
             cfg.tts_custom_voice_model,
@@ -2004,18 +1901,19 @@ def create_app(
         )
 
         cfg.data_root = new_data_root
-        _bootstrap_data_root(cfg)
+        db.rebind(cfg.resolve_data_path(cfg.database_path))
 
         for field, val in base_runtime_defaults.items():
             setattr(cfg, field, val)
-        rt_store.rebind(cfg.runtime_settings_path, new_root)
+        rt_store.rebind(new_root, db=db)
         rt_store.apply_to(cfg)
         mgr.set_idle_timeout(cfg.idle_timeout_seconds)
         mgr.set_model_cache_dir(cfg.resolve_model_cache_dir())
 
-        reg.rebind(cfg.voices_config_path, new_root)
-        presets.rebind(cfg.presets_config_path, new_root)
-        hist_store.rebind(cfg.history_dir, new_root, max_items=cfg.history_max_items)
+        reg.rebind(new_root, db=db)
+        presets.rebind(new_root, db=db)
+        hist_store.rebind(cfg.history_dir, new_root, max_items=cfg.history_max_items, db=db)
+        _bootstrap_data_root(cfg, reg, presets)
 
         new_models = (
             cfg.tts_custom_voice_model,

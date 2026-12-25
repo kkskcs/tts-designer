@@ -1,18 +1,19 @@
-"""Voice profile registry with hot-reload support."""
+"""Voice profile registry backed by SQLite (WAL + FTS5)."""
 
 from __future__ import annotations
 
-import os
+import json
 import re
 import shutil
-import tempfile
+import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-import yaml
 from pydantic import BaseModel, Field
+
+from tts_designer.db import AppDatabase, build_search_clause
 
 VoiceMode = Literal["custom_voice", "clone", "voice_design"]
 VoiceGender = Literal["male", "female", "neutral"]
@@ -45,7 +46,7 @@ def detect_avatar_image(raw_bytes: bytes) -> tuple[str, str]:
 
 
 def validate_voice_name(name: str) -> str:
-    """Validate a voice profile ID so it is safe for YAML keys and subdirectories."""
+    """Validate a voice profile ID so it is safe for DB keys and subdirectories."""
     cleaned = name.strip()
     if not VOICE_NAME_RE.match(cleaned):
         raise VoiceConfigurationError(
@@ -83,137 +84,327 @@ class VoiceProfile(BaseModel):
     created_at: str | None = None
 
 
-class VoicesConfigFile(BaseModel):
-    """Schema for voices/profiles.yaml."""
+def _profile_search_text(profile: VoiceProfile) -> str:
+    return " ".join(
+        [
+            profile.name,
+            profile.display_name,
+            profile.description,
+            profile.language,
+            profile.speaker or "",
+            *profile.tags,
+        ]
+    )
 
-    voices: dict[str, dict] = Field(default_factory=dict)
+
+def _row_to_profile(row: sqlite3.Row) -> VoiceProfile:
+    raw_tags = row["tags_json"] or "[]"
+    try:
+        parsed_tags = json.loads(raw_tags)
+        tags = [str(t) for t in parsed_tags] if isinstance(parsed_tags, list) else []
+    except Exception:
+        tags = []
+    return VoiceProfile(
+        name=row["name"],
+        display_name=row["display_name"] or "",
+        mode=row["mode"],
+        gender=row["gender"],
+        language=row["language"] or "Korean",
+        speaker=row["speaker"],
+        instruct=row["instruct"],
+        ref_audio=row["ref_audio"],
+        ref_text=row["ref_text"],
+        avatar=row["avatar"],
+        model=row["model"],
+        description=row["description"] or "",
+        tags=tags,
+        favorite=bool(row["favorite"]),
+        published=bool(row["published"]),
+        created_at=row["created_at"],
+    )
 
 
 class VoiceRegistry:
-    """Loads and resolves voice profiles from voices/profiles.yaml, auto-reloading on mtime change."""
+    """Stores and queries voice profiles in SQLite."""
 
-    def __init__(self, config_path: Path, project_root: Path | None = None) -> None:
+    def __init__(
+        self,
+        project_root: Path | None = None,
+        *,
+        db: AppDatabase | None = None,
+    ) -> None:
         self._project_root = (project_root or Path.cwd()).resolve()
-        self._config_path = (
-            config_path if config_path.is_absolute() else (self._project_root / config_path)
-        )
+        self._db = db if db is not None else AppDatabase((self._project_root / "tts_designer.db").resolve())
+        self._owns_db = db is None
         self._lock = threading.RLock()
-        self._mtime: float | None = None
-        self._profiles: dict[str, VoiceProfile] = {}
-        self._reload_if_needed(force=True)
 
     @property
-    def config_path(self) -> Path:
-        """Return resolved path to voices/profiles.yaml."""
-        return self._config_path
+    def db(self) -> AppDatabase:
+        """Return the underlying AppDatabase instance."""
+        return self._db
+
+    @property
+    def db_path(self) -> Path:
+        """Return resolved path to the SQLite database file."""
+        return self._db.db_path
 
     @property
     def _voices_dir(self) -> Path:
         return (self._project_root / "voices").resolve()
-
-    def _save_locked(self) -> None:
-        voices_dict: dict[str, dict] = {}
-        for profile in self._profiles.values():
-            entry = profile.model_dump(exclude={"name"}, exclude_none=True)
-            for opt_k in ("display_name", "description", "tags", "favorite", "published"):
-                if not entry.get(opt_k):
-                    entry.pop(opt_k, None)
-            voices_dict[profile.name] = entry
-
-        self._config_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=self._config_path.parent,
-            prefix=".profiles-",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            yaml.safe_dump({"voices": voices_dict}, tmp, allow_unicode=True, sort_keys=False)
-            tmp_path = Path(tmp.name)
-
-        os.replace(tmp_path, self._config_path)
-        self._mtime = self._config_path.stat().st_mtime
-
-    def _reload_if_needed(self, force: bool = False) -> None:
-        with self._lock:
-            if not force and self._config_path.exists():
-                mtime = self._config_path.stat().st_mtime
-                if self._mtime == mtime:
-                    return
-
-            profiles: dict[str, VoiceProfile] = {}
-            if self._config_path.exists():
-                raw = yaml.safe_load(self._config_path.read_text(encoding="utf-8")) or {}
-                parsed = VoicesConfigFile.model_validate(raw)
-                for name, data in (parsed.voices or {}).items():
-                    cleaned_name = name.strip()
-                    key = cleaned_name.lower()
-                    profiles[key] = VoiceProfile(name=cleaned_name, **data)
-
-            if force or not self._config_path.exists():
-                migrated_pfiles: list[tuple[Path, Path]] = []
-                vdir = self._voices_dir
-                if vdir.is_dir():
-                    for child in sorted(vdir.iterdir(), key=lambda p: p.name.lower()):
-                        if not child.is_dir():
-                            continue
-                        pfile = child / "profile.yaml"
-                        if not pfile.is_file():
-                            continue
-                        data = yaml.safe_load(pfile.read_text(encoding="utf-8")) or {}
-                        if not isinstance(data, dict):
-                            continue
-                        migrated_pfiles.append((pfile, child))
-                        raw_name = str(data.get("name") or child.name).strip()
-                        key = raw_name.lower()
-                        data_clean = {k: v for k, v in data.items() if k != "name"}
-                        for asset_field in ("ref_audio", "avatar"):
-                            val = data_clean.get(asset_field)
-                            if (
-                                isinstance(val, str)
-                                and val.strip()
-                                and "/" not in val
-                                and "\\" not in val
-                                and (child / val.strip()).is_file()
-                            ):
-                                data_clean[asset_field] = (
-                                    f"voices/{child.name.lower()}/{val.strip()}"
-                                )
-                        if key not in profiles:
-                            profiles[key] = VoiceProfile(name=raw_name, **data_clean)
-
-                if migrated_pfiles:
-                    self._profiles = profiles
-                    self._save_locked()
-                    for pfile, child in migrated_pfiles:
-                        pfile.unlink(missing_ok=True)
-                        if child.is_dir() and not any(child.iterdir()):
-                            child.rmdir()
-                    return
-
-            self._profiles = profiles
-            self._mtime = (
-                self._config_path.stat().st_mtime if self._config_path.exists() else None
-            )
 
     @property
     def voices_dir(self) -> Path:
         """Return resolved voices/ directory."""
         return self._voices_dir
 
+    def _upsert_row_locked(
+        self,
+        conn: sqlite3.Connection,
+        profile: VoiceProfile,
+        *,
+        sort_order: int | None = None,
+    ) -> None:
+        vid = profile.name.strip().lower()
+        if sort_order is None:
+            existing_row = conn.execute(
+                "SELECT sort_order FROM voices WHERE id = ?", (vid,)
+            ).fetchone()
+            if existing_row is not None:
+                eff_order = int(existing_row["sort_order"])
+            else:
+                max_row = conn.execute(
+                    "SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM voices"
+                ).fetchone()
+                eff_order = int(max_row["next_order"]) if max_row is not None else 0
+        else:
+            eff_order = sort_order
+
+        search_text = _profile_search_text(profile)
+        tags_json = json.dumps(profile.tags, ensure_ascii=False)
+        tags_text = " ".join(profile.tags)
+
+        conn.execute(
+            """
+            INSERT INTO voices (
+                id, name, display_name, mode, gender, language, speaker, instruct,
+                ref_audio, ref_text, avatar, model, description, tags_json, tags_text,
+                search_text, favorite, published, created_at, sort_order
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                display_name = excluded.display_name,
+                mode = excluded.mode,
+                gender = excluded.gender,
+                language = excluded.language,
+                speaker = excluded.speaker,
+                instruct = excluded.instruct,
+                ref_audio = excluded.ref_audio,
+                ref_text = excluded.ref_text,
+                avatar = excluded.avatar,
+                model = excluded.model,
+                description = excluded.description,
+                tags_json = excluded.tags_json,
+                tags_text = excluded.tags_text,
+                search_text = excluded.search_text,
+                favorite = excluded.favorite,
+                published = excluded.published,
+                created_at = excluded.created_at,
+                sort_order = excluded.sort_order
+            """,
+            (
+                vid,
+                profile.name,
+                profile.display_name,
+                profile.mode,
+                profile.gender,
+                profile.language,
+                profile.speaker,
+                profile.instruct,
+                profile.ref_audio,
+                profile.ref_text,
+                profile.avatar,
+                profile.model,
+                profile.description,
+                tags_json,
+                tags_text,
+                search_text,
+                1 if profile.favorite else 0,
+                1 if profile.published else 0,
+                profile.created_at,
+                eff_order,
+            ),
+        )
+
+        conn.execute("DELETE FROM voice_tags WHERE voice_id = ?", (vid,))
+        seen_tags: set[str] = set()
+        for raw_tag in profile.tags:
+            norm_tag = raw_tag.strip().lstrip("#").lower()
+            if norm_tag and norm_tag not in seen_tags:
+                seen_tags.add(norm_tag)
+                conn.execute(
+                    "INSERT INTO voice_tags (voice_id, tag) VALUES (?, ?)",
+                    (vid, norm_tag),
+                )
+
+        conn.execute("DELETE FROM voices_fts WHERE voice_id = ?", (vid,))
+        conn.execute(
+            "INSERT INTO voices_fts (voice_id, search_text) VALUES (?, ?)",
+            (vid, search_text),
+        )
+
+    def _delete_row_locked(self, conn: sqlite3.Connection, vid: str) -> None:
+        conn.execute("DELETE FROM voices WHERE id = ?", (vid,))
+        conn.execute("DELETE FROM voices_fts WHERE voice_id = ?", (vid,))
+
+    def seed_starter_profiles(self, starter_profiles: list[VoiceProfile]) -> bool:
+        """Seed initial starter profiles once into an unbootstrapped empty database."""
+        with self._lock, self._db.transaction() as conn:
+            boot_row = conn.execute(
+                "SELECT value FROM schema_meta WHERE key = 'voices_bootstrapped'"
+            ).fetchone()
+            if boot_row is not None and boot_row["value"] == "1":
+                return False
+
+            count_row = conn.execute("SELECT COUNT(*) AS cnt FROM voices").fetchone()
+            if count_row is not None and int(count_row["cnt"]) > 0:
+                conn.execute(
+                    "INSERT INTO schema_meta (key, value) VALUES ('voices_bootstrapped', '1') "
+                    "ON CONFLICT(key) DO UPDATE SET value = '1'"
+                )
+                return False
+
+            now_iso = datetime.now(timezone.utc).isoformat()
+            for idx, profile in enumerate(starter_profiles):
+                normalized = profile.model_copy(
+                    update={"created_at": profile.created_at or now_iso}
+                )
+                self._upsert_row_locked(conn, normalized, sort_order=idx)
+
+            conn.execute(
+                "INSERT INTO schema_meta (key, value) VALUES ('voices_bootstrapped', '1') "
+                "ON CONFLICT(key) DO UPDATE SET value = '1'"
+            )
+            return True
+
     def get_voice_dir(self, voice_name: str) -> Path:
         """Return resolved per-profile directory under voices/<name>."""
         return (self._project_root / "voices" / voice_name.strip().lower()).resolve()
 
     def reload(self) -> None:
-        """Force reload voices/profiles.yaml from disk."""
-        self._reload_if_needed(force=True)
+        """No-op kept for API compatibility (SQLite reads are always live)."""
+        return None
+
+    def count_profiles(self) -> int:
+        """Return total number of stored voice profiles."""
+        row = self._db.query_one("SELECT COUNT(*) AS cnt FROM voices")
+        return int(row["cnt"]) if row is not None else 0
 
     def list_profiles(self) -> list[VoiceProfile]:
-        """Return all configured voice profiles."""
-        self._reload_if_needed()
-        return list(self._profiles.values())
+        """Return all configured voice profiles in insertion/oldest order."""
+        rows = self._db.query_all("SELECT * FROM voices ORDER BY sort_order ASC, id ASC")
+        return [_row_to_profile(row) for row in rows]
+
+    def query_profiles(
+        self,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        sort: Literal["newest", "oldest", "name_asc", "name_desc"] = "newest",
+        q: str | None = None,
+        gender: VoiceGender | None = None,
+        language: str | None = None,
+        mode: VoiceMode | None = None,
+        tags: list[str] | None = None,
+        favorite: bool | None = None,
+        published: bool | None = None,
+        ready: bool | None = None,
+        fetch_all: bool = False,
+    ) -> tuple[list[VoiceProfile], int]:
+        """Query voice profiles using SQLite filtering, FTS5/REGEXP search, sorting, and pagination."""
+        clauses: list[str] = []
+        params: list[Any] = []
+
+        if gender is not None:
+            clauses.append("v.gender = ?")
+            params.append(gender)
+        if language is not None and language.strip():
+            clauses.append("LOWER(v.language) = ?")
+            params.append(language.strip().lower())
+        if mode is not None:
+            clauses.append("v.mode = ?")
+            params.append(mode)
+        if favorite is not None:
+            clauses.append("v.favorite = ?")
+            params.append(1 if favorite else 0)
+        if published is not None:
+            clauses.append("v.published = ?")
+            params.append(1 if published else 0)
+        if tags:
+            wanted_tags = sorted(
+                {
+                    part.strip().lstrip("#").lower()
+                    for raw in tags
+                    for part in raw.split(",")
+                    if part.strip().lstrip("#")
+                }
+            )
+            for tag_val in wanted_tags:
+                clauses.append(
+                    "EXISTS (SELECT 1 FROM voice_tags vt WHERE vt.voice_id = v.id AND vt.tag = ?)"
+                )
+                params.append(tag_val)
+        if q is not None and q.strip():
+            search_sql, search_params = build_search_clause(
+                q.strip(),
+                fts_table="voices_fts",
+                fts_id_col="voice_id",
+                row_id_col="v.id",
+                search_col="v.search_text",
+            )
+            clauses.append(search_sql)
+            params.extend(search_params)
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+        if sort == "name_asc":
+            order_sql = "LOWER(CASE WHEN v.display_name != '' THEN v.display_name ELSE v.name END) ASC, v.id ASC"
+        elif sort == "name_desc":
+            order_sql = "LOWER(CASE WHEN v.display_name != '' THEN v.display_name ELSE v.name END) DESC, v.id DESC"
+        elif sort == "oldest":
+            order_sql = "COALESCE(v.created_at, '') ASC, v.sort_order ASC"
+        else:
+            order_sql = "COALESCE(v.created_at, '') DESC, v.sort_order DESC"
+
+        if ready is None:
+            count_row = self._db.query_one(
+                f"SELECT COUNT(*) AS cnt FROM voices v {where_sql}", params
+            )
+            total = int(count_row["cnt"]) if count_row is not None else 0
+            if fetch_all or limit is None:
+                rows = self._db.query_all(
+                    f"SELECT v.* FROM voices v {where_sql} ORDER BY {order_sql}",
+                    params,
+                )
+            else:
+                rows = self._db.query_all(
+                    f"SELECT v.* FROM voices v {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?",
+                    [*params, int(limit), int(offset)],
+                )
+            return [_row_to_profile(row) for row in rows], total
+
+        rows = self._db.query_all(
+            f"SELECT v.* FROM voices v {where_sql} ORDER BY {order_sql}",
+            params,
+        )
+        matched = [
+            profile
+            for row in rows
+            if self.is_ready(profile := _row_to_profile(row))[0] is ready
+        ]
+        total = len(matched)
+        if fetch_all or limit is None:
+            return matched, total
+        return matched[offset : offset + limit], total
 
     def _resolve_asset_path(self, asset: str, voice_name: str | None = None) -> Path:
         path = Path(asset)
@@ -255,58 +446,55 @@ class VoiceRegistry:
 
     def resolve(self, voice_name: str | None) -> VoiceProfile:
         """Resolve a profile name (case-insensitive)."""
-        self._reload_if_needed()
         key = (voice_name or "").strip().lower()
+        if key:
+            row = self._db.query_one("SELECT * FROM voices WHERE id = ?", (key,))
+            if row is not None:
+                return _row_to_profile(row)
 
-        if key and key in self._profiles:
-            return self._profiles[key]
-
-        available = ", ".join(sorted(self._profiles.keys()))
+        rows = self._db.query_all("SELECT id FROM voices ORDER BY id ASC")
+        available = ", ".join(str(r["id"]) for r in rows)
         raise VoiceNotFoundError(
             f"Unknown voice '{voice_name}'. Available voices: [{available}]"
         )
 
     def get_profile(self, voice_name: str) -> VoiceProfile:
         """Exact lookup of a configured profile by name."""
-        with self._lock:
-            self._reload_if_needed()
-            key = voice_name.strip().lower()
-            if key not in self._profiles:
-                raise VoiceNotFoundError(f"Voice profile '{voice_name}' not found.")
-            return self._profiles[key]
+        key = voice_name.strip().lower()
+        row = self._db.query_one("SELECT * FROM voices WHERE id = ?", (key,))
+        if row is None:
+            raise VoiceNotFoundError(f"Voice profile '{voice_name}' not found.")
+        return _row_to_profile(row)
 
     def upsert_profile(self, profile: VoiceProfile) -> VoiceProfile:
-        """Create or update a voice profile and persist to voices/profiles.yaml."""
+        """Create or update a voice profile in SQLite."""
         cleaned_name = validate_voice_name(profile.name)
         key = cleaned_name.lower()
-        with self._lock:
-            self._reload_if_needed()
-            existing = self._profiles.get(key)
+        with self._lock, self._db.transaction() as conn:
+            row = conn.execute("SELECT created_at FROM voices WHERE id = ?", (key,)).fetchone()
             created_at = profile.created_at
             if not created_at:
                 created_at = (
-                    existing.created_at
-                    if existing and existing.created_at
+                    row["created_at"]
+                    if row is not None and row["created_at"]
                     else datetime.now(timezone.utc).isoformat()
                 )
             normalized = profile.model_copy(
                 update={"name": cleaned_name, "created_at": created_at}
             )
-            self._profiles[key] = normalized
-            self._save_locked()
+            self._upsert_row_locked(conn, normalized)
             return normalized
 
     def voice_exists(self, voice_name: str) -> bool:
-        """Return True if voice ID exists in profiles.yaml or as a voices/<id> folder."""
+        """Return True if voice ID exists in SQLite or as a voices/<id> folder."""
         cleaned = validate_voice_name(voice_name)
         key = cleaned.lower()
-        voices_root = (self._project_root / "voices").resolve()
+        voices_root = self._voices_dir
         target_dir = (voices_root / key).resolve()
         if target_dir.parent != voices_root:
             raise VoiceConfigurationError("Invalid voice directory path.")
-        with self._lock:
-            self._reload_if_needed()
-            return key in self._profiles or target_dir.exists()
+        row = self._db.query_one("SELECT 1 FROM voices WHERE id = ?", (key,))
+        return row is not None or target_dir.exists()
 
     def duplicate_profile(
         self,
@@ -320,18 +508,21 @@ class VoiceRegistry:
         update_instruct: bool = False,
     ) -> VoiceProfile:
         """Duplicate an existing voice profile along with its ref audio and avatar."""
-        with self._lock:
-            self._reload_if_needed()
+        with self._lock, self._db.transaction() as conn:
             src_key = source_name.strip().lower()
-            if src_key not in self._profiles:
+            src_row = conn.execute("SELECT * FROM voices WHERE id = ?", (src_key,)).fetchone()
+            if src_row is None:
                 raise VoiceNotFoundError(f"Voice profile '{source_name}' not found.")
-            src = self._profiles[src_key]
-            voices_root = (self._project_root / "voices").resolve()
+            src = _row_to_profile(src_row)
+            voices_root = self._voices_dir
 
             if new_name and new_name.strip():
                 target_name = validate_voice_name(new_name)
                 target_key_check = target_name.lower()
-                if target_key_check in self._profiles or (voices_root / target_key_check).exists():
+                exists_row = conn.execute(
+                    "SELECT 1 FROM voices WHERE id = ?", (target_key_check,)
+                ).fetchone()
+                if exists_row is not None or (voices_root / target_key_check).exists():
                     raise VoiceConfigurationError(
                         f"Voice '{target_name}' already exists."
                     )
@@ -339,13 +530,18 @@ class VoiceRegistry:
                 base = src.name[:40]
                 candidate = f"{base}-copy"
                 idx = 2
-                while candidate.lower() in self._profiles or (voices_root / candidate.lower()).exists():
+                while (
+                    conn.execute(
+                        "SELECT 1 FROM voices WHERE id = ?", (candidate.lower(),)
+                    ).fetchone()
+                    is not None
+                    or (voices_root / candidate.lower()).exists()
+                ):
                     suffix = f"-copy-{idx}"
                     candidate = f"{src.name[: 48 - len(suffix)]}{suffix}"
                     idx += 1
                 target_name = candidate
 
-            target_key = target_name.lower()
             new_ref_audio: str | None = None
             if ref_audio_bytes is not None:
                 new_ref_audio = self.save_reference_audio(target_name, ref_audio_bytes)
@@ -386,8 +582,7 @@ class VoiceRegistry:
                     else None
                 )
             duplicated = src.model_copy(update=updates)
-            self._profiles[target_key] = duplicated
-            self._save_locked()
+            self._upsert_row_locked(conn, duplicated)
             return duplicated
 
     def rename_profile(self, old_name: str, new_name: str) -> VoiceProfile:
@@ -396,19 +591,19 @@ class VoiceRegistry:
         new_key = cleaned_new.lower()
         old_key = old_name.strip().lower()
 
-        with self._lock:
-            self._reload_if_needed()
-            if old_key not in self._profiles:
+        with self._lock, self._db.transaction() as conn:
+            old_row = conn.execute("SELECT * FROM voices WHERE id = ?", (old_key,)).fetchone()
+            if old_row is None:
                 raise VoiceNotFoundError(f"Voice profile '{old_name}' not found.")
+            current = _row_to_profile(old_row)
+            old_order = int(old_row["sort_order"])
 
-            current = self._profiles[old_key]
             if new_key == old_key:
                 renamed = current.model_copy(update={"name": cleaned_new})
-                self._profiles[old_key] = renamed
-                self._save_locked()
+                self._upsert_row_locked(conn, renamed, sort_order=old_order)
                 return renamed
 
-            if new_key in self._profiles:
+            if conn.execute("SELECT 1 FROM voices WHERE id = ?", (new_key,)).fetchone() is not None:
                 raise VoiceConfigurationError(f"Voice '{cleaned_new}' already exists.")
 
             voices_root = self._voices_dir
@@ -436,27 +631,19 @@ class VoiceRegistry:
                     "avatar": _remap_asset(current.avatar),
                 }
             )
-
-            rebuilt: dict[str, VoiceProfile] = {}
-            for k, v in self._profiles.items():
-                if k == old_key:
-                    rebuilt[new_key] = renamed
-                else:
-                    rebuilt[k] = v
-            self._profiles = rebuilt
-            self._save_locked()
+            self._delete_row_locked(conn, old_key)
+            self._upsert_row_locked(conn, renamed, sort_order=old_order)
             return renamed
 
     def delete_profile(self, voice_name: str) -> bool:
         """Delete a voice profile and its voices/<name> asset directory."""
         cleaned_name = validate_voice_name(voice_name)
         key = cleaned_name.lower()
-        with self._lock:
-            self._reload_if_needed()
-            if key not in self._profiles:
+        with self._lock, self._db.transaction() as conn:
+            row = conn.execute("SELECT 1 FROM voices WHERE id = ?", (key,)).fetchone()
+            if row is None:
                 raise VoiceNotFoundError(f"Voice profile '{voice_name}' not found.")
-            del self._profiles[key]
-            self._save_locked()
+            self._delete_row_locked(conn, key)
 
             voices_root = self._voices_dir
             target_dir = (voices_root / key).resolve()
@@ -468,28 +655,27 @@ class VoiceRegistry:
         self, voice_name: str, favorite: bool | None = None
     ) -> VoiceProfile:
         """Set or toggle the favorite flag for a voice profile."""
-        with self._lock:
-            self._reload_if_needed()
+        with self._lock, self._db.transaction() as conn:
             key = voice_name.strip().lower()
-            if key not in self._profiles:
+            row = conn.execute("SELECT * FROM voices WHERE id = ?", (key,)).fetchone()
+            if row is None:
                 raise VoiceNotFoundError(f"Voice profile '{voice_name}' not found.")
-            current = self._profiles[key]
+            current = _row_to_profile(row)
             next_val = (not current.favorite) if favorite is None else bool(favorite)
             updated = current.model_copy(update={"favorite": next_val})
-            self._profiles[key] = updated
-            self._save_locked()
+            self._upsert_row_locked(conn, updated, sort_order=int(row["sort_order"]))
             return updated
 
     def set_published(
         self, voice_name: str, published: bool | None = None
     ) -> VoiceProfile:
         """Set or toggle the published flag for a voice profile."""
-        with self._lock:
-            self._reload_if_needed()
+        with self._lock, self._db.transaction() as conn:
             key = voice_name.strip().lower()
-            if key not in self._profiles:
+            row = conn.execute("SELECT * FROM voices WHERE id = ?", (key,)).fetchone()
+            if row is None:
                 raise VoiceNotFoundError(f"Voice profile '{voice_name}' not found.")
-            current = self._profiles[key]
+            current = _row_to_profile(row)
             next_val = (not current.published) if published is None else bool(published)
             if next_val:
                 ready, err = self.is_ready(current)
@@ -498,8 +684,7 @@ class VoiceRegistry:
                         f"Cannot publish '{current.name}' until it is ready: {err}"
                     )
             updated = current.model_copy(update={"published": next_val})
-            self._profiles[key] = updated
-            self._save_locked()
+            self._upsert_row_locked(conn, updated, sort_order=int(row["sort_order"]))
             return updated
 
     def save_reference_audio(self, voice_name: str, wav_bytes: bytes) -> str:
@@ -544,18 +729,28 @@ class VoiceRegistry:
         if target_dir.parent == voices_root and target_dir.is_dir():
             for existing in target_dir.glob("avatar.*"):
                 existing.unlink(missing_ok=True)
-        with self._lock:
-            self._reload_if_needed()
-            if key in self._profiles and self._profiles[key].avatar is not None:
-                self._profiles[key] = self._profiles[key].model_copy(update={"avatar": None})
-                self._save_locked()
+        with self._lock, self._db.transaction() as conn:
+            row = conn.execute("SELECT * FROM voices WHERE id = ?", (key,)).fetchone()
+            if row is not None and row["avatar"] is not None:
+                updated = _row_to_profile(row).model_copy(update={"avatar": None})
+                self._upsert_row_locked(conn, updated, sort_order=int(row["sort_order"]))
 
-    def rebind(self, config_path: Path, project_root: Path) -> None:
-        """Switch registry to a new data root and reload profiles immediately."""
+    def rebind(
+        self,
+        project_root: Path,
+        *,
+        db: AppDatabase | None = None,
+    ) -> None:
+        """Switch registry to a new data root."""
         with self._lock:
             self._project_root = project_root.resolve()
-            self._config_path = (
-                config_path if config_path.is_absolute() else (self._project_root / config_path)
-            )
-            self._mtime = None
-            self._reload_if_needed(force=True)
+            if db is not None:
+                self._db = db
+                self._owns_db = False
+            elif self._owns_db:
+                self._db.rebind((self._project_root / "tts_designer.db").resolve())
+
+    def close(self) -> None:
+        """Close owned database connection if created internally."""
+        if self._owns_db:
+            self._db.close()

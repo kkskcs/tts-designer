@@ -53,11 +53,10 @@ class Settings(BaseSettings):
     default_language: str = "English"
     data_root: Path | None = None
     model_cache_dir: str | None = None
-    voices_config_path: Path = Path("voices/profiles.yaml")
-    presets_config_path: Path = Path("voices/presets.yaml")
+    database_path: Path = Path("tts_designer.db")
+    voices_dir: Path = Path("voices")
     history_dir: Path = Path("history")
     history_max_items: int = 30
-    runtime_settings_path: Path = Path("voices/runtime.yaml")
     storage_state_path: Path = Path(".run/storage.yaml")
     project_root: Path = Path(__file__).resolve().parents[2]
 
