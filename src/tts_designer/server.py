@@ -68,7 +68,7 @@ from tts_designer.schemas import (
 )
 from tts_designer.voices import (
     AVATAR_MEDIA_TYPES,
-    TONE_PRESET_VALUES,
+    SAMPLING_PRESET_VALUES,
     VoiceConfigurationError,
     VoiceGender,
     VoiceMode,
@@ -302,7 +302,7 @@ def create_app(
             tags=list(profile.tags),
             favorite=profile.favorite,
             published=profile.published,
-            tone_preset=profile.tone_preset,
+            sampling_preset=profile.sampling_preset,
             created_at=profile.created_at,
             instruct=profile.instruct,
             ref_audio=profile.ref_audio,
@@ -527,7 +527,7 @@ def create_app(
             tags=list(profile.tags),
             favorite=profile.favorite,
             published=profile.published,
-            tone_preset=profile.tone_preset,
+            sampling_preset=profile.sampling_preset,
             created_at=profile.created_at,
         )
 
@@ -865,7 +865,7 @@ def create_app(
             ref_text=payload.ref_text.strip() if payload.ref_text and payload.ref_text.strip() else None,
             avatar=raw_avatar.strip() if raw_avatar and raw_avatar.strip() else None,
             model=payload.model.strip() if payload.model and payload.model.strip() else None,
-            tone_preset=payload.tone_preset,
+            sampling_preset=payload.sampling_preset,
             description=payload.description.strip(),
             tags=_clean_tags(payload.tags),
             favorite=bool(fav_val),
@@ -1258,9 +1258,9 @@ def create_app(
                 if manifest.get("model") and str(manifest.get("model")).strip()
                 else None
             ),
-            tone_preset=(
-                manifest.get("tone_preset")
-                if manifest.get("tone_preset") in TONE_PRESET_VALUES
+            sampling_preset=(
+                manifest.get("sampling_preset")
+                if manifest.get("sampling_preset") in SAMPLING_PRESET_VALUES
                 else None
             ),
             description=str(manifest.get("description") or "").strip(),

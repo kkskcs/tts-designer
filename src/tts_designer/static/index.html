@@ -168,25 +168,6 @@
               </div>
             </div>
 
-            <div class="field" id="pg-clone-preset-field">
-              <div class="label-with-help">
-                <label for="tts-clone-preset" data-i18n="pg.clonePreset">Tone Preset</label>
-                <button type="button" class="help-tip-btn" data-tooltip="Override parent (profile/global) tone settings for this generation only." data-i18n-tooltip="pg.clonePresetHelp" aria-label="Override parent (profile/global) tone settings for this generation only." data-i18n-aria-label="pg.clonePresetHelp">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                </button>
-              </div>
-              <select id="tts-clone-preset" name="tone_preset">
-                <option value="" id="tts-clone-preset-inherit">Parent (0.9)</option>
-                <option value="exaggerated" data-i18n="settings.clonePresetExaggerated">Exaggerated (1.15)</option>
-                <option value="native" data-i18n="settings.clonePresetNative">Original (0.9)</option>
-                <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
-                <option value="stable" data-i18n="settings.clonePresetStable">Stable (0.7)</option>
-                <option value="strict" data-i18n="settings.clonePresetStrict">Mechanical (0.4)</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="grid-3">
             <div class="field">
               <label for="tts-language" data-i18n="pg.language">Language</label>
               <select id="tts-language" name="language">
@@ -195,6 +176,25 @@
                 <option value="Japanese">Japanese (日本語)</option>
                 <option value="Chinese">Chinese (中文)</option>
                 <option value="Auto">Auto</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="field" id="pg-clone-preset-field">
+              <div class="label-with-help">
+                <label for="tts-clone-preset" data-i18n="pg.clonePreset">Sampling Preset</label>
+                <button type="button" class="help-tip-btn" data-tooltip="Override parent (profile/global) sampling settings for this generation only." data-i18n-tooltip="pg.clonePresetHelp" aria-label="Override parent (profile/global) sampling settings for this generation only." data-i18n-aria-label="pg.clonePresetHelp">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                </button>
+              </div>
+              <select id="tts-clone-preset" name="sampling_preset">
+                <option value="" id="tts-clone-preset-inherit">Parent (0.9)</option>
+                <option value="expressive" data-i18n="settings.clonePresetExpressive">Expressive (1.15)</option>
+                <option value="native" data-i18n="settings.clonePresetNative">Original (0.9)</option>
+                <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
+                <option value="stable" data-i18n="settings.clonePresetStable">Stable (0.7)</option>
+                <option value="strict" data-i18n="settings.clonePresetStrict">Mechanical (0.4)</option>
               </select>
             </div>
             <div class="field">
@@ -208,11 +208,17 @@
               </select>
             </div>
             <div class="field">
-              <div class="label-row">
-                <label for="tts-speed" data-i18n="pg.speed">Speed</label>
-                <span class="mono-badge" id="tts-speed-value">1.00x</span>
+              <label for="tts-speed" data-i18n="pg.speed">Speed</label>
+              <div class="speed-control">
+                <input id="tts-speed" name="speed" type="range" min="0.5" max="2.0" step="0.05" value="1.0">
+                <span class="mono-badge speed-value" id="tts-speed-value">1.00x</span>
+                <button type="button" class="btn btn-ghost btn-icon speed-reset-btn" id="btn-reset-speed" disabled data-tooltip="Reset to 1.00x" data-i18n-tooltip="pg.resetSpeed" data-tooltip-align="right" aria-label="Reset to 1.00x" data-i18n-aria-label="pg.resetSpeed">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                    <polyline points="3 3 3 8 8 8"/>
+                  </svg>
+                </button>
               </div>
-              <input id="tts-speed" name="speed" type="range" min="0.5" max="2.0" step="0.05" value="1.0">
             </div>
           </div>
 
@@ -885,12 +891,12 @@
               <div class="settings-subsection">
                 <div class="settings-subhead">
                   <div>
-                    <h3 data-i18n="settings.cloneStabilityTitle">Voice Tone &amp; Sampling</h3>
+                    <h3 data-i18n="settings.cloneStabilityTitle">Text Normalization &amp; Sampling</h3>
                     <p class="help-text" data-i18n="settings.cloneStabilityDesc">Normalize problematic symbols (~, emojis, markdown) and verify cloned speaker similarity.</p>
                   </div>
                   <div class="settings-subhead-actions">
                     <select id="set-clone-preset" class="clone-preset-select" aria-label="Clone stability preset" data-i18n-aria-label="settings.clonePresetLabel">
-                      <option value="exaggerated" data-i18n="settings.clonePresetExaggerated">Exaggerated (1.15)</option>
+                      <option value="expressive" data-i18n="settings.clonePresetExpressive">Expressive (1.15)</option>
                       <option value="native" data-i18n="settings.clonePresetNative" selected>Original (0.9)</option>
                       <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
                       <option value="stable" data-i18n="settings.clonePresetStable">Stable (0.7)</option>
@@ -1271,14 +1277,14 @@
 
         <div class="field">
           <div class="label-with-help">
-            <label for="vf-clone-preset" data-i18n="voiceModal.clonePreset">Tone Preset (Optional)</label>
-            <button type="button" class="help-tip-btn" data-tooltip="Override parent (global) tone settings for this voice profile only." data-i18n-tooltip="voiceModal.clonePresetHelp" aria-label="Override parent (global) tone settings for this voice profile only." data-i18n-aria-label="voiceModal.clonePresetHelp">
+            <label for="vf-clone-preset" data-i18n="voiceModal.clonePreset">Sampling Preset (Optional)</label>
+            <button type="button" class="help-tip-btn" data-tooltip="Override parent (global) sampling settings for this voice profile only." data-i18n-tooltip="voiceModal.clonePresetHelp" aria-label="Override parent (global) sampling settings for this voice profile only." data-i18n-aria-label="voiceModal.clonePresetHelp">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             </button>
           </div>
-          <select id="vf-clone-preset" name="tone_preset">
+          <select id="vf-clone-preset" name="sampling_preset">
             <option value="" data-i18n="voiceModal.clonePresetGlobal">Follow parent setting (default)</option>
-            <option value="exaggerated" data-i18n="settings.clonePresetExaggerated">Exaggerated (1.15)</option>
+            <option value="expressive" data-i18n="settings.clonePresetExpressive">Expressive (1.15)</option>
             <option value="native" data-i18n="settings.clonePresetNative">Original (0.9)</option>
             <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
             <option value="stable" data-i18n="settings.clonePresetStable">Stable (0.7)</option>

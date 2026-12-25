@@ -125,6 +125,7 @@ const el = {
   ttsLanguage: document.getElementById("tts-language"),
   ttsSpeed: document.getElementById("tts-speed"),
   ttsSpeedValue: document.getElementById("tts-speed-value"),
+  btnResetSpeed: document.getElementById("btn-reset-speed"),
   ttsInstructionsField: document.getElementById("tts-instructions-field"),
   ttsInstructionsLabel: document.getElementById("tts-instructions-label"),
   ttsInstructionsDisabledNote: document.getElementById("tts-instructions-disabled-note"),
@@ -904,6 +905,16 @@ function saveStudioPrefs() {
   updateBrowserStorageBadge();
 }
 
+function syncSpeedUI() {
+  const val = Number(el.ttsSpeed?.value || 1.0);
+  if (el.ttsSpeedValue) {
+    el.ttsSpeedValue.textContent = `${val.toFixed(2)}x`;
+  }
+  if (el.btnResetSpeed) {
+    el.btnResetSpeed.disabled = Math.abs(val - 1.0) < 1e-6;
+  }
+}
+
 function loadStudioPrefs() {
   try {
     const raw = localStorage.getItem(STUDIO_PREFS_KEY);
@@ -947,7 +958,7 @@ function loadStudioPrefs() {
       const spd = Number(pg.speed);
       if (Number.isFinite(spd) && spd >= 0.5 && spd <= 2.0) {
         el.ttsSpeed.value = String(spd);
-        el.ttsSpeedValue.textContent = `${spd.toFixed(2)}x`;
+        syncSpeedUI();
       }
       if (typeof pg.withTimings === "boolean") {
         el.ttsWithTimings.checked = pg.withTimings;
@@ -1023,7 +1034,7 @@ async function resetBrowserLocalStorage() {
   el.ttsLanguage.value = state.defaultLanguage || "English";
   el.ttsFormat.value = "mp3";
   el.ttsSpeed.value = "1.0";
-  el.ttsSpeedValue.textContent = "1.00x";
+  syncSpeedUI();
   el.ttsWithTimings.checked = true;
   renderVoiceSelect();
   setPlaygroundMode("design", { persist: false, syncLangFromVoice: false });
@@ -1874,8 +1885,8 @@ function syncPlaygroundClonePresetHint() {
       ? state.voices.find((v) => v.name === el.ttsVoice.value)
       : null;
   const parentTemp =
-    chosen?.tone_preset && CLONE_STABILITY_PRESETS[chosen.tone_preset]
-      ? CLONE_STABILITY_PRESETS[chosen.tone_preset].temperature
+    chosen?.sampling_preset && CLONE_STABILITY_PRESETS[chosen.sampling_preset]
+      ? CLONE_STABILITY_PRESETS[chosen.sampling_preset].temperature
       : Number(state.runtimeSettings?.temperature ?? 0.9);
   const tempStr = Number.isFinite(parentTemp) ? String(Number(parentTemp.toFixed(2))) : "0.9";
   el.ttsClonePresetInherit.textContent = tr("pg.clonePresetInherit", { temp: tempStr });
@@ -1982,7 +1993,7 @@ async function handleGenerateSubmit(e) {
         response_format: fmt,
         speed: Number(el.ttsSpeed.value),
         instructions: el.ttsInstructions.value.trim() || null,
-        tone_preset: el.ttsClonePreset?.value || null,
+        sampling_preset: el.ttsClonePreset?.value || null,
         save_history: true,
       }
     : {
@@ -1993,7 +2004,7 @@ async function handleGenerateSubmit(e) {
         speed: Number(el.ttsSpeed.value),
         instructions: el.ttsInstructions.disabled ? null : el.ttsInstructions.value.trim() || null,
         language: el.ttsLanguage.value || null,
-        tone_preset: el.ttsClonePreset?.value || null,
+        sampling_preset: el.ttsClonePreset?.value || null,
         save_history: true,
       };
 
@@ -2350,7 +2361,7 @@ async function openVoiceDialog(editName = null) {
       el.vfInstruct.value = v.mode === "custom_voice" ? v.instruct || "" : "";
       el.vfRefText.value = v.ref_text || "";
       if (el.vfClonePreset) {
-        el.vfClonePreset.value = v.tone_preset || "";
+        el.vfClonePreset.value = v.sampling_preset || "";
       }
       el.vfRefAudioPath.value = v.ref_audio || "";
       el.vfAvatarPath.value = v.avatar || "";
@@ -2743,7 +2754,7 @@ async function handleSaveVoice(e) {
       instruct: instructVal,
       ref_audio: usesRefAudio ? refAudioPath : null,
       ref_text: usesRefAudio ? el.vfRefText.value.trim() || null : null,
-      tone_preset: el.vfClonePreset?.value || null,
+      sampling_preset: el.vfClonePreset?.value || null,
       avatar: state.pendingAvatarRemove ? null : el.vfAvatarPath.value.trim() || null,
     };
 
@@ -3510,7 +3521,7 @@ async function switchDataRoot(targetPath, { copyExisting = false } = {}) {
 }
 
 const CLONE_STABILITY_PRESETS = {
-  exaggerated: {
+  expressive: {
     temperature: 1.15,
     top_p: 1.0,
     repetition_penalty: 1.05,
@@ -4154,10 +4165,14 @@ async function init() {
   setupDialogFallbacks();
   setupGlobalTooltips();
 
-  el.ttsSpeed.addEventListener("input", () => {
-    el.ttsSpeedValue.textContent = `${Number(el.ttsSpeed.value).toFixed(2)}x`;
-  });
+  syncSpeedUI();
+  el.ttsSpeed.addEventListener("input", syncSpeedUI);
   el.ttsSpeed.addEventListener("change", saveStudioPrefs);
+  el.btnResetSpeed?.addEventListener("click", () => {
+    el.ttsSpeed.value = "1.0";
+    syncSpeedUI();
+    saveStudioPrefs();
+  });
 
   const submitOnShortcut = (e) => {
     if (e.isComposing) return;

@@ -30,7 +30,7 @@ from tts_designer.schemas import (
 )
 from tts_designer.text_norm import normalize_tts_text
 from tts_designer.voices import (
-    TONE_PRESET_VALUES,
+    SAMPLING_PRESET_VALUES,
     VoiceConfigurationError,
     VoiceProfile,
     VoiceRegistry,
@@ -188,8 +188,8 @@ class TTSEngine:
     def _synthesize_sync(self, request: SpeechRequest, profile: VoiceProfile) -> SynthesisResult:
         model_id = self._select_model_id(profile, request.model)
         language = request.language or profile.language or self._settings.default_language
-        request_preset_cfg = TONE_PRESET_VALUES.get(request.tone_preset or "")
-        profile_preset_cfg = TONE_PRESET_VALUES.get(profile.tone_preset or "")
+        request_preset_cfg = SAMPLING_PRESET_VALUES.get(request.sampling_preset or "")
+        profile_preset_cfg = SAMPLING_PRESET_VALUES.get(profile.sampling_preset or "")
 
         def _resolve_opt(request_val: Any, key: str) -> Any:
             if request_val is not None:

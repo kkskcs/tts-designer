@@ -185,10 +185,10 @@ def test_clone_stability_settings_persistence(tmp_path: Path) -> None:
         assert persisted["repetition_penalty"] == 1.25
 
 
-def test_profile_tone_preset_precedence_export_import_and_db_migration(tmp_path: Path) -> None:
+def test_profile_sampling_preset_precedence_export_import_and_db_migration(tmp_path: Path) -> None:
     import sqlite3
 
-    # 1. Existing DB missing tone_preset column (and legacy clone_preset) migrates automatically
+    # 1. Existing DB missing sampling_preset column (and legacy tone_preset/clone_preset) migrates automatically
     db_path = tmp_path / "tts_designer.db"
     conn = sqlite3.connect(str(db_path))
     conn.execute(
@@ -227,7 +227,7 @@ def test_profile_tone_preset_precedence_export_import_and_db_migration(tmp_path:
             language="Korean",
             ref_audio="ref.wav",
             ref_text="안녕하세요",
-            tone_preset="stable",
+            sampling_preset="stable",
         )
     )
     mgr = ModelManager(
@@ -236,7 +236,7 @@ def test_profile_tone_preset_precedence_export_import_and_db_migration(tmp_path:
         cache_clearer=lambda: None,
     )
     with TestClient(create_app(settings=settings, manager=mgr, registry=reg)) as client:
-        # Profile tone_preset="stable" overrides global Settings (temp=0.7, top_p=0.9, rep=1.15)
+        # Profile sampling_preset="stable" overrides global Settings (temp=0.7, top_p=0.9, rep=1.15)
         r1 = client.post(
             "/v1/audio/speech",
             json={
@@ -252,14 +252,14 @@ def test_profile_tone_preset_precedence_export_import_and_db_migration(tmp_path:
         assert model.generate_calls[0]["repetition_penalty"] == 1.15
         assert "X-Clone-Attempts" not in r1.headers
 
-        # Request tone_preset overrides profile tone_preset ("exaggerated" > "stable")
+        # Request sampling_preset overrides profile sampling_preset ("expressive" > "stable")
         r_req_preset = client.post(
             "/v1/audio/speech",
             json={
                 "model": "qwen3-tts",
                 "voice": "preset-clone",
                 "input": "요청 프리셋 오버라이드",
-                "tone_preset": "exaggerated",
+                "sampling_preset": "expressive",
                 "response_format": "wav",
             },
         )
@@ -268,14 +268,14 @@ def test_profile_tone_preset_precedence_export_import_and_db_migration(tmp_path:
         assert model.generate_calls[-1]["top_p"] == 1.0
         assert model.generate_calls[-1]["repetition_penalty"] == 1.05
 
-        # Explicit API numeric parameter overrides both request tone_preset and profile tone_preset
+        # Explicit API numeric parameter overrides both request sampling_preset and profile sampling_preset
         r2 = client.post(
             "/v1/audio/speech",
             json={
                 "model": "qwen3-tts",
                 "voice": "preset-clone",
                 "input": "API 오버라이드",
-                "tone_preset": "exaggerated",
+                "sampling_preset": "expressive",
                 "temperature": 0.5,
                 "response_format": "wav",
             },
@@ -285,7 +285,7 @@ def test_profile_tone_preset_precedence_export_import_and_db_migration(tmp_path:
         assert model.generate_calls[-1]["top_p"] == 1.0
         assert model.generate_calls[-1]["repetition_penalty"] == 1.05
 
-        # Export & Import ZIP preserves tone_preset
+        # Export & Import ZIP preserves sampling_preset
         exp = client.get("/admin/voices/preset-clone/export")
         assert exp.status_code == 200
         imp = client.post(
@@ -294,11 +294,11 @@ def test_profile_tone_preset_precedence_export_import_and_db_migration(tmp_path:
             data={"new_name": "preset-clone-reimported"},
         )
         assert imp.status_code == 200
-        assert imp.json()["tone_preset"] == "stable"
+        assert imp.json()["sampling_preset"] == "stable"
 
-        # Exaggerated (1.15), Balanced (0.8), Strict (0.4), and Native (0.9) presets (normalize_text stays decoupled at default True)
+        # Expressive (1.15), Balanced (0.8), Strict (0.4), and Native (0.9) presets (normalize_text stays decoupled at default True)
         for preset_name, raw_text, exp_text, exp_temp, exp_top_p, exp_rep, save_hist in (
-            ("exaggerated", "과장 테스트~~~", "과장 테스트", 1.15, 1.0, 1.05, False),
+            ("expressive", "표현형 테스트~~~", "표현형 테스트", 1.15, 1.0, 1.05, False),
             ("balanced", "균형형 테스트~~~", "균형형 테스트", 0.8, 0.95, 1.1, False),
             ("strict", "기계적 테스트~~~", "기계적 테스트", 0.4, 0.8, 1.22, True),
             ("native", "원본 테스트~~~", "원본 테스트", 0.9, 1.0, 1.05, False),
@@ -313,7 +313,7 @@ def test_profile_tone_preset_precedence_export_import_and_db_migration(tmp_path:
                         "language": "Korean",
                         "ref_audio": "ref.wav",
                         "ref_text": "안녕하세요",
-                        "tone_preset": preset_name,
+                        "sampling_preset": preset_name,
                     },
                 ).status_code
                 == 200
@@ -392,7 +392,7 @@ def test_calibrated_similarity_and_history_column_migration(tmp_path: Path) -> N
         assert abs(hist_items[0]["speaker_similarity"] - (0.89**20)) < 1e-3
 
 
-def test_tone_preset_and_sampling_apply_to_custom_voice_and_voice_design(tmp_path: Path) -> None:
+def test_sampling_preset_and_sampling_apply_to_custom_voice_and_voice_design(tmp_path: Path) -> None:
     class _MultiModeModel(_FakeCloneModel):
         def __init__(self) -> None:
             super().__init__()
@@ -409,7 +409,7 @@ def test_tone_preset_and_sampling_apply_to_custom_voice_and_voice_design(tmp_pat
 
     model = _MultiModeModel()
     with _build_clone_test_app(tmp_path, model) as client:
-        # 1. CustomVoice profile saves tone_preset="balanced" and inherits it
+        # 1. CustomVoice profile saves sampling_preset="balanced" and inherits it
         up = client.post(
             "/admin/voices",
             json={
@@ -418,11 +418,11 @@ def test_tone_preset_and_sampling_apply_to_custom_voice_and_voice_design(tmp_pat
                 "gender": "female",
                 "language": "Korean",
                 "speaker": "Sohee",
-                "tone_preset": "balanced",
+                "sampling_preset": "balanced",
             },
         )
         assert up.status_code == 200
-        assert up.json()["tone_preset"] == "balanced"
+        assert up.json()["sampling_preset"] == "balanced"
 
         r_cv1 = client.post(
             "/v1/audio/speech",
@@ -439,14 +439,14 @@ def test_tone_preset_and_sampling_apply_to_custom_voice_and_voice_design(tmp_pat
         assert model.custom_calls[-1]["top_p"] == 0.95
         assert model.custom_calls[-1]["repetition_penalty"] == 1.1
 
-        # Request tone_preset overrides custom_voice profile preset
+        # Request sampling_preset overrides custom_voice profile preset
         r_cv2 = client.post(
             "/v1/audio/speech",
             json={
                 "model": "qwen3-tts",
                 "voice": "sohee-balanced",
                 "input": "커스텀 보이스 오버라이드",
-                "tone_preset": "exaggerated",
+                "sampling_preset": "expressive",
                 "response_format": "wav",
             },
         )
@@ -481,7 +481,7 @@ def test_tone_preset_and_sampling_apply_to_custom_voice_and_voice_design(tmp_pat
                 "gender": "female",
                 "instructions": "차분한 아나운서",
                 "input": "보이스 디자인 프리셋",
-                "tone_preset": "stable",
+                "sampling_preset": "stable",
                 "temperature": 1.2,
                 "response_format": "wav",
             },

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from tts_designer.audio import AudioFormat
 from tts_designer.history import HistoryItem
-from tts_designer.voices import TonePreset, VoiceGender, VoiceMode
+from tts_designer.voices import SamplingPreset, VoiceGender, VoiceMode
 
 
 class SpeechRequest(BaseModel):
@@ -24,7 +24,7 @@ class SpeechRequest(BaseModel):
     gender: VoiceGender | None = None
     save_history: bool = False
     normalize_text: bool | None = None
-    tone_preset: TonePreset | None = None
+    sampling_preset: SamplingPreset | None = None
     temperature: float | None = Field(default=None, ge=0.05, le=2.0)
     top_p: float | None = Field(default=None, ge=0.1, le=1.0)
     repetition_penalty: float | None = Field(default=None, ge=1.0, le=2.0)
@@ -125,7 +125,7 @@ class VoiceInfo(BaseModel):
     tags: list[str] = Field(default_factory=list)
     favorite: bool = False
     published: bool = False
-    tone_preset: TonePreset | None = None
+    sampling_preset: SamplingPreset | None = None
     created_at: str | None = None
 
 
@@ -153,7 +153,7 @@ class VoiceUpsertRequest(BaseModel):
     ref_text: str | None = None
     avatar: str | None = None
     model: str | None = None
-    tone_preset: TonePreset | None = None
+    sampling_preset: SamplingPreset | None = None
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     favorite: bool | None = None
@@ -273,7 +273,6 @@ class RuntimeSettingsUpdateRequest(BaseModel):
     default_language: str | None = None
     model_cache_dir: str | None = None
     normalize_text: bool | None = None
-    tone_preset: TonePreset | None = None
     temperature: float | None = Field(default=None, ge=0.05, le=2.0)
     top_p: float | None = Field(default=None, ge=0.1, le=1.0)
     repetition_penalty: float | None = Field(default=None, ge=1.0, le=2.0)

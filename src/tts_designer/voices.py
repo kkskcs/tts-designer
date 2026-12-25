@@ -17,9 +17,9 @@ from tts_designer.db import AppDatabase, build_search_clause
 
 VoiceMode = Literal["custom_voice", "clone", "voice_design"]
 VoiceGender = Literal["male", "female", "neutral"]
-TonePreset = Literal["exaggerated", "native", "balanced", "stable", "strict"]
-TONE_PRESET_VALUES: dict[str, dict[str, Any]] = {
-    "exaggerated": {
+SamplingPreset = Literal["expressive", "native", "balanced", "stable", "strict"]
+SAMPLING_PRESET_VALUES: dict[str, dict[str, Any]] = {
+    "expressive": {
         "temperature": 1.15,
         "top_p": 1.0,
         "repetition_penalty": 1.05,
@@ -105,7 +105,7 @@ class VoiceProfile(BaseModel):
     ref_text: str | None = None
     avatar: str | None = None
     model: str | None = None
-    tone_preset: TonePreset | None = None
+    sampling_preset: SamplingPreset | None = None
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     favorite: bool = False
@@ -145,7 +145,7 @@ def _row_to_profile(row: sqlite3.Row) -> VoiceProfile:
         ref_text=row["ref_text"],
         avatar=row["avatar"],
         model=row["model"],
-        tone_preset=row["tone_preset"] if row["tone_preset"] in TONE_PRESET_VALUES else None,
+        sampling_preset=row["sampling_preset"] if row["sampling_preset"] in SAMPLING_PRESET_VALUES else None,
         description=row["description"] or "",
         tags=tags,
         favorite=bool(row["favorite"]),
@@ -217,7 +217,7 @@ class VoiceRegistry:
             """
             INSERT INTO voices (
                 id, name, display_name, mode, gender, language, speaker, instruct,
-                ref_audio, ref_text, avatar, model, tone_preset, description, tags_json, tags_text,
+                ref_audio, ref_text, avatar, model, sampling_preset, description, tags_json, tags_text,
                 search_text, favorite, published, created_at, sort_order
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
@@ -232,7 +232,7 @@ class VoiceRegistry:
                 ref_text = excluded.ref_text,
                 avatar = excluded.avatar,
                 model = excluded.model,
-                tone_preset = excluded.tone_preset,
+                sampling_preset = excluded.sampling_preset,
                 description = excluded.description,
                 tags_json = excluded.tags_json,
                 tags_text = excluded.tags_text,
@@ -255,7 +255,7 @@ class VoiceRegistry:
                 profile.ref_text,
                 profile.avatar,
                 profile.model,
-                profile.tone_preset,
+                profile.sampling_preset,
                 profile.description,
                 tags_json,
                 tags_text,

@@ -121,7 +121,7 @@ class AppDatabase:
                 ref_text TEXT,
                 avatar TEXT,
                 model TEXT,
-                tone_preset TEXT,
+                sampling_preset TEXT,
                 description TEXT NOT NULL DEFAULT '',
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 tags_text TEXT NOT NULL DEFAULT '',
@@ -212,11 +212,13 @@ class AppDatabase:
             str(row["name"])
             for row in conn.execute("PRAGMA table_info(voices)").fetchall()
         }
-        if "tone_preset" not in voice_cols:
-            if "clone_preset" in voice_cols:
-                conn.execute("ALTER TABLE voices RENAME COLUMN clone_preset TO tone_preset")
+        if "sampling_preset" not in voice_cols:
+            if "tone_preset" in voice_cols:
+                conn.execute("ALTER TABLE voices RENAME COLUMN tone_preset TO sampling_preset")
+            elif "clone_preset" in voice_cols:
+                conn.execute("ALTER TABLE voices RENAME COLUMN clone_preset TO sampling_preset")
             else:
-                conn.execute("ALTER TABLE voices ADD COLUMN tone_preset TEXT")
+                conn.execute("ALTER TABLE voices ADD COLUMN sampling_preset TEXT")
         history_cols = {
             str(row["name"])
             for row in conn.execute("PRAGMA table_info(history)").fetchall()
