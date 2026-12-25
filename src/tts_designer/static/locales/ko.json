@@ -307,6 +307,11 @@
   "voiceModal.saved": "보이스 '{name}'을(를) 저장했습니다.",
   "voiceModal.idExists": "이미 존재하는 프로필 ID입니다: {name}",
   "voiceModal.trimMin": "자를 구간은 최소 0.5초 이상이어야 합니다.",
+  "voiceModal.avatarDropHint": "클릭하거나 이미지를 드롭하세요 (자동 1:1 자르기)",
+  "voiceModal.avatarDropShort": "이미지 드롭",
+  "voiceModal.avatarInvalidType": "지원하지 않는 이미지 형식입니다. PNG, JPG, WEBP, GIF를 사용하세요.",
+  "voiceModal.avatarTooLarge": "프로필 사진은 5MB 이하만 업로드할 수 있습니다.",
+  "voiceModal.avatarProcessFailed": "이미지 처리 실패: {msg}",
 
   "trim.preview": "선택 구간 미리듣기",
   "trim.markStart": "현재 위치를 시작점으로",

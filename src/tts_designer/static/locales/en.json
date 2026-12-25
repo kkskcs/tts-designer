@@ -307,6 +307,11 @@
   "voiceModal.saved": "Saved voice '{name}'.",
   "voiceModal.idExists": "Profile ID already exists: {name}",
   "voiceModal.trimMin": "Selected segment must be at least 0.5s.",
+  "voiceModal.avatarDropHint": "Click or drop image (auto 1:1 crop)",
+  "voiceModal.avatarDropShort": "Drop image",
+  "voiceModal.avatarInvalidType": "Unsupported image format. Use PNG, JPG, WEBP, or GIF.",
+  "voiceModal.avatarTooLarge": "Avatar image must be 5 MB or smaller.",
+  "voiceModal.avatarProcessFailed": "Failed to process image: {msg}",
 
   "trim.preview": "Preview selected segment",
   "trim.markStart": "Set current time as start",

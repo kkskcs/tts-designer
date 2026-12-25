@@ -169,7 +169,9 @@
               </div>
               <div class="field">
                 <label for="tts-voice" data-i18n="pg.voiceProfile">Voice Profile</label>
-                <select id="tts-voice" name="voice"></select>
+                <select id="tts-voice" name="voice" class="voice-select">
+                  <button><selectedcontent></selectedcontent></button>
+                </select>
               </div>
             </div>
           </div>
@@ -1001,9 +1003,19 @@
       <form id="voice-form" class="stack" aria-labelledby="voice-dialog-title">
         <div class="avatar-picker-row">
           <div class="avatar-picker-col">
-            <div class="avatar-preview-box" id="vf-avatar-preview">
+            <div
+              class="avatar-preview-box"
+              id="vf-avatar-preview"
+              role="button"
+              tabindex="0"
+              data-tooltip="Click or drop image (auto 1:1 crop)"
+              data-i18n-tooltip="voiceModal.avatarDropHint"
+              aria-label="Click or drop image (auto 1:1 crop)"
+              data-i18n-aria-label="voiceModal.avatarDropHint"
+            >
               <img id="vf-avatar-img" hidden alt="Avatar preview">
               <span id="vf-avatar-fallback">?</span>
+              <span class="avatar-drop-hint" id="vf-avatar-drop-hint" data-i18n="voiceModal.avatarDropShort">Drop image</span>
             </div>
             <div class="avatar-picker-actions">
               <label class="btn btn-secondary btn-icon file-btn" for="vf-avatar-file" data-tooltip="Choose avatar image" data-i18n-tooltip="voiceModal.pickAvatar" aria-label="Choose avatar image" data-i18n-aria-label="voiceModal.pickAvatar">

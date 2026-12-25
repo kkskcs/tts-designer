@@ -163,6 +163,9 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "btn-reset-local-storage" in r.text
         assert "pf-design-language" in r.text
         assert "tts-voice-mode" in r.text
+        assert 'class="voice-select"' in r.text
+        assert "<selectedcontent></selectedcontent>" in r.text
+        assert "vf-avatar-drop-hint" in r.text
 
         from tts_designer.presets import PresetsFile
         import yaml
@@ -217,6 +220,8 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         css = client.get("/static/app.css")
         assert css.status_code == 200
         assert "overscroll-behavior: contain" in css.text
+        assert "appearance: base-select" in css.text
+        assert "is-dragover" in css.text
 
         js = client.get("/static/app.js")
         assert js.status_code == 200
@@ -227,6 +232,8 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "supertonic" not in js.text.lower()
         assert "pushState" in js.text
         assert "popstate" in js.text
+        assert "clearGenerationResult" in js.text
+        assert "processAvatarFile" in js.text
         assert 'fetch("/' not in js.text
         assert 'apiFetch("/' not in js.text
         assert 'apiFetch(`/' not in js.text

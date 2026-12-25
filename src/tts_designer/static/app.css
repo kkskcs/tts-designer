@@ -400,6 +400,149 @@ main {
   }
 }
 
+@supports (appearance: base-select) {
+  select.voice-select,
+  select.voice-select::picker(select) {
+    appearance: base-select;
+  }
+
+  select.voice-select {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    cursor: pointer;
+  }
+
+  select.voice-select > button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  select.voice-select selectedcontent {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  select.voice-select::picker-icon {
+    color: var(--fg-muted);
+    transition: transform 140ms ease;
+    flex-shrink: 0;
+  }
+
+  select.voice-select:open::picker-icon {
+    transform: rotate(180deg);
+  }
+
+  select.voice-select::picker(select) {
+    background: var(--surface);
+    color: var(--fg);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-md);
+    padding: 4px;
+    min-width: anchor-size(width);
+    max-height: min(320px, 50dvh);
+    overflow-y: auto;
+    margin-block: 4px;
+  }
+
+  select.voice-select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+    color: var(--fg);
+  }
+
+  select.voice-select option:hover,
+  select.voice-select option:focus-visible {
+    background: var(--surface-muted);
+  }
+
+  select.voice-select option::checkmark {
+    color: var(--accent-fg);
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  select.voice-select option:checked {
+    background: var(--accent-soft);
+    color: var(--fg);
+  }
+
+  select.voice-select option:checked .vs-opt-title {
+    font-weight: 700;
+  }
+
+  .vs-opt-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow: hidden;
+  }
+
+  .vs-opt-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .vs-opt-speaker {
+    color: var(--fg-muted);
+    font-size: 12.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .vs-opt-warn {
+    color: var(--primary);
+    font-size: 12px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .vs-opt-meta {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .vs-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+}
+
 /* Theme icon visibility driven by <meta name="color-scheme"> + prefers-color-scheme */
 .icon-sun,
 .icon-moon {
@@ -1938,18 +2081,55 @@ select:user-invalid {
 }
 
 .avatar-preview-box {
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 18px;
   overflow: hidden;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   font-weight: 700;
-  font-size: 20px;
-  border: 1px solid var(--border);
+  font-size: 28px;
+  line-height: 1;
+  border: 1.5px dashed var(--border-strong);
   background: var(--surface-muted);
   color: var(--fg-muted);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.avatar-preview-box.has-image {
+  border-style: solid;
+  border-color: var(--border);
+}
+
+.avatar-preview-box:hover {
+  border-color: var(--accent);
+}
+
+.avatar-preview-box:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.avatar-preview-box.is-dragover {
+  border-style: dashed;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: scale(1.02);
+}
+
+.avatar-drop-hint {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--fg-muted);
+  text-align: center;
+  padding: 0 6px;
 }
 
 .avatar-picker-actions {

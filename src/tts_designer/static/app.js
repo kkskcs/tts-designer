@@ -81,6 +81,7 @@ const state = {
     scripts: [],
     voice_designs: [],
   },
+  isGenerating: false,
 };
 
 const el = {
@@ -276,8 +277,10 @@ const el = {
   vfDisplayName: document.getElementById("vf-display-name"),
   vfName: document.getElementById("vf-name"),
   vfAvatarFile: document.getElementById("vf-avatar-file"),
+  vfAvatarPreview: document.getElementById("vf-avatar-preview"),
   vfAvatarImg: document.getElementById("vf-avatar-img"),
   vfAvatarFallback: document.getElementById("vf-avatar-fallback"),
+  vfAvatarDropHint: document.getElementById("vf-avatar-drop-hint"),
   vfAvatarPath: document.getElementById("vf-avatar-path"),
   btnRemoveAvatar: document.getElementById("btn-remove-avatar"),
   vfGender: document.getElementById("vf-gender"),
@@ -527,9 +530,11 @@ let pollTimer = null;
 let currentPollMs = 4000;
 
 function renderProgressPanel(data) {
-  const isBusy = Boolean(data.busy);
+  const isBusy = Boolean(data.busy) || state.isGenerating;
   el.progressPanel.hidden = !isBusy;
+  el.resultCard.hidden = isBusy && el.resultContent.hidden;
   if (!isBusy) return;
+  if (!data.busy && state.isGenerating) return;
 
   const stage = data.stage || "idle";
   el.progressDetail.textContent = data.detail || getStageLabel(stage);
@@ -750,7 +755,16 @@ function renderVoiceSelect(preferredName = null) {
 
   const activeMode = el.ttsVoiceMode.value || "clone";
   const filtered = state.voices.filter((v) => v.mode === activeMode);
-  el.ttsVoice.textContent = "";
+
+  let triggerBtn = el.ttsVoice.querySelector(":scope > button");
+  if (!triggerBtn) {
+    triggerBtn = document.createElement("button");
+    triggerBtn.appendChild(document.createElement("selectedcontent"));
+    el.ttsVoice.prepend(triggerBtn);
+  } else if (!triggerBtn.querySelector("selectedcontent")) {
+    triggerBtn.appendChild(document.createElement("selectedcontent"));
+  }
+  el.ttsVoice.querySelectorAll("option").forEach((opt) => opt.remove());
 
   if (filtered.length === 0) {
     const emptyOpt = document.createElement("option");
@@ -763,16 +777,65 @@ function renderVoiceSelect(preferredName = null) {
     for (const v of filtered) {
       const opt = document.createElement("option");
       opt.value = v.name;
-      const gLabel = getGenderLabel(v.gender);
-      const genderTag = gLabel ? `[${gLabel}] ` : "";
-      const status = v.ready ? "" : tr("voices.notReadySuffix");
-      const title = v.display_name ? `${v.display_name} (${v.name})` : v.name;
+
+      const mainWrap = document.createElement("span");
+      mainWrap.className = "vs-opt-main";
+
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "vs-opt-title";
+      titleSpan.textContent = v.display_name ? `${v.display_name} (${v.name})` : v.name;
+      mainWrap.appendChild(titleSpan);
+
       if (v.mode === "custom_voice") {
-        const spk = v.speaker || tr("mode.defaultSpeaker");
-        opt.textContent = `${title} · ${genderTag}${spk} (${v.language})${status}`;
-      } else {
-        opt.textContent = `${title} · ${genderTag}(${v.language})${status}`;
+        const spkSpan = document.createElement("span");
+        spkSpan.className = "vs-opt-speaker";
+        spkSpan.textContent = ` · ${v.speaker || tr("mode.defaultSpeaker")}`;
+        mainWrap.appendChild(spkSpan);
       }
+
+      if (!v.ready) {
+        const warnSpan = document.createElement("span");
+        warnSpan.className = "vs-opt-warn";
+        warnSpan.textContent = tr("voices.notReadySuffix");
+        mainWrap.appendChild(warnSpan);
+      }
+
+      opt.appendChild(mainWrap);
+
+      const gLabel = getGenderLabel(v.gender);
+      if (gLabel || v.language) {
+        const sep = document.createElement("span");
+        sep.className = "visually-hidden";
+        sep.textContent = " · ";
+        opt.appendChild(sep);
+
+        const metaWrap = document.createElement("span");
+        metaWrap.className = "vs-opt-meta";
+
+        if (gLabel) {
+          const gBadge = document.createElement("span");
+          gBadge.className = `vs-badge badge-${v.gender}`;
+          gBadge.textContent = gLabel;
+          metaWrap.appendChild(gBadge);
+
+          if (v.language) {
+            const space = document.createElement("span");
+            space.className = "visually-hidden";
+            space.textContent = " ";
+            metaWrap.appendChild(space);
+          }
+        }
+
+        if (v.language) {
+          const langBadge = document.createElement("span");
+          langBadge.className = "vs-badge badge-lang";
+          langBadge.textContent = v.language;
+          metaWrap.appendChild(langBadge);
+        }
+
+        opt.appendChild(metaWrap);
+      }
+
       el.ttsVoice.appendChild(opt);
     }
 
@@ -1887,6 +1950,32 @@ function setPlaygroundMode(mode, { persist = true, syncLangFromVoice = true } = 
   }
 }
 
+function clearGenerationResult() {
+  stopSyncLoop();
+  el.audioPlayer.pause();
+  el.audioPlayer.removeAttribute("src");
+  el.audioPlayer.load();
+  if (state.lastAudioUrl) {
+    URL.revokeObjectURL(state.lastAudioUrl);
+    state.lastAudioUrl = null;
+  }
+  state.lastGeneratedBlob = null;
+  state.lastTimingsPayload = null;
+  state.activeHistoryId = null;
+
+  el.btnDownloadAudio.removeAttribute("href");
+  el.btnSaveAsClone.hidden = true;
+  el.btnDownloadTimings.hidden = true;
+  el.timingsSection.hidden = true;
+  el.resultContent.hidden = true;
+  el.resultMeta.textContent = "";
+  el.wordTokens.textContent = "";
+  el.timingsCount.textContent = "";
+  el.resultEmpty.hidden = false;
+  el.resultCard.hidden = !el.progressPanel.hidden && el.resultContent.hidden;
+  renderHistoryList();
+}
+
 async function handleGenerateSubmit(e) {
   e.preventDefault();
   if (!el.ttsForm.reportValidity()) return;
@@ -1917,20 +2006,24 @@ async function handleGenerateSubmit(e) {
         save_history: true,
       };
 
+  state.isGenerating = true;
   el.btnGenerate.disabled = true;
   el.btnGenerateIcon.innerHTML = ICONS.loader;
   if (el.btnGenerateLabel) el.btnGenerateLabel.textContent = tr("pg.generating");
   el.btnGenerate.dataset.tooltip = tr("pg.generating");
+  stopReferenceAudio();
+  clearGenerationResult();
   setResultDrawerOpen(true);
-  scheduleNextPoll(750);
-  refreshHealth();
+  renderProgressPanel({
+    busy: true,
+    stage: "preparing",
+    detail: tr("stage.preparing"),
+    elapsed_seconds: 0,
+    progress: null,
+  });
+  scheduleNextPoll(500);
 
   try {
-    if (state.lastAudioUrl) {
-      URL.revokeObjectURL(state.lastAudioUrl);
-      state.lastAudioUrl = null;
-    }
-
     if (withTimings) {
       const resp = await apiFetch("v1/audio/speech-with-timings", {
         method: "POST",
@@ -2013,6 +2106,7 @@ async function handleGenerateSubmit(e) {
       renderResultMeta([`voice: ${resolved}`, `${dur}s`, `${sr} Hz`, fmt.toUpperCase()]);
     }
 
+    el.resultCard.hidden = false;
     el.resultEmpty.hidden = true;
     el.resultContent.hidden = false;
     stopReferenceAudio();
@@ -2021,6 +2115,7 @@ async function handleGenerateSubmit(e) {
   } catch (err) {
     showToast(err.message, true);
   } finally {
+    state.isGenerating = false;
     el.btnGenerate.disabled = false;
     el.btnGenerateIcon.innerHTML = ICONS.play;
     if (el.btnGenerateLabel) el.btnGenerateLabel.textContent = tr("pg.generate");
@@ -2054,12 +2149,116 @@ function updateAvatarPreview(url, fallbackText) {
     el.vfAvatarImg.src = appUrl(url);
     el.vfAvatarImg.hidden = false;
     el.vfAvatarFallback.hidden = true;
+    if (el.vfAvatarDropHint) el.vfAvatarDropHint.hidden = true;
+    el.vfAvatarPreview?.classList.add("has-image");
     el.btnRemoveAvatar.hidden = false;
   } else {
     el.vfAvatarImg.hidden = true;
     el.vfAvatarImg.removeAttribute("src");
     el.vfAvatarFallback.hidden = false;
+    if (el.vfAvatarDropHint) el.vfAvatarDropHint.hidden = false;
+    el.vfAvatarPreview?.classList.remove("has-image");
     el.btnRemoveAvatar.hidden = true;
+  }
+}
+
+async function processAvatarFile(file) {
+  if (!file) throw new Error(tr("voiceModal.avatarInvalidType"));
+  const mime = (file.type || "").toLowerCase();
+  const extMatch = (file.name || "").toLowerCase().match(/\.([a-z0-9]+)$/);
+  const ext = extMatch ? extMatch[1] : "";
+  const isGif = mime === "image/gif" || ext === "gif";
+  const isAllowed =
+    isGif ||
+    ["image/png", "image/jpeg", "image/webp"].includes(mime) ||
+    ["png", "jpg", "jpeg", "webp"].includes(ext);
+  if (!isAllowed) {
+    throw new Error(tr("voiceModal.avatarInvalidType"));
+  }
+
+  const maxBytes = 5 * 1024 * 1024;
+  if (isGif) {
+    if (file.size > maxBytes) throw new Error(tr("voiceModal.avatarTooLarge"));
+    return file;
+  }
+
+  let bitmap = null;
+  let tempUrl = null;
+  try {
+    let source = null;
+    let width = 0;
+    let height = 0;
+    if (typeof createImageBitmap === "function") {
+      bitmap = await createImageBitmap(file);
+      source = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+    } else {
+      tempUrl = URL.createObjectURL(file);
+      const img = await new Promise((resolve, reject) => {
+        const elImg = new Image();
+        elImg.onload = () => resolve(elImg);
+        elImg.onerror = () => reject(new Error("decode failed"));
+        elImg.src = tempUrl;
+      });
+      source = img;
+      width = img.naturalWidth || img.width;
+      height = img.naturalHeight || img.height;
+    }
+
+    if (!width || !height) {
+      throw new Error("invalid image dimensions");
+    }
+
+    const side = Math.min(width, height);
+    const sx = Math.floor((width - side) / 2);
+    const sy = Math.floor((height - side) / 2);
+    const outSize = Math.min(side, 256);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = outSize;
+    canvas.height = outSize;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("canvas unavailable");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(source, sx, sy, side, side, 0, 0, outSize, outSize);
+
+    let outBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.9));
+    let outExt = ".webp";
+    if (!outBlob || outBlob.type !== "image/webp") {
+      outBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      outExt = ".png";
+    }
+    if (!outBlob) throw new Error("encode failed");
+    if (outBlob.size > maxBytes) {
+      throw new Error(tr("voiceModal.avatarTooLarge"));
+    }
+
+    const baseName = (file.name || "avatar").replace(/\.[^.]+$/, "") || "avatar";
+    return new File([outBlob], `${baseName}${outExt}`, { type: outBlob.type });
+  } finally {
+    if (bitmap && typeof bitmap.close === "function") bitmap.close();
+    if (tempUrl) URL.revokeObjectURL(tempUrl);
+  }
+}
+
+async function handleAvatarFileSelection(file) {
+  if (!file) return;
+  try {
+    const processed = await processAvatarFile(file);
+    resetPendingAvatar();
+    state.pendingAvatarFile = processed;
+    state.pendingAvatarPreviewUrl = URL.createObjectURL(processed);
+    updateAvatarPreview(
+      state.pendingAvatarPreviewUrl,
+      el.vfDisplayName.value || el.vfName.value || "?"
+    );
+  } catch (err) {
+    const msg = err?.message || String(err);
+    const known =
+      msg === tr("voiceModal.avatarInvalidType") || msg === tr("voiceModal.avatarTooLarge");
+    showToast(known ? msg : tr("voiceModal.avatarProcessFailed", { msg }), true);
   }
 }
 
@@ -2804,6 +3003,7 @@ async function selectHistoryItem(item, { autoplay = true } = {}) {
       String(item.response_format || "mp3").toUpperCase(),
     ]);
 
+    el.resultCard.hidden = false;
     el.resultEmpty.hidden = true;
     el.resultContent.hidden = false;
     if (autoplay) {
@@ -3209,17 +3409,7 @@ async function switchDataRoot(targetPath, { copyExisting = false } = {}) {
     const data = await resp.json();
 
     stopReferenceAudio();
-    el.audioPlayer.pause();
-    el.audioPlayer.removeAttribute("src");
-    if (state.lastAudioUrl) {
-      URL.revokeObjectURL(state.lastAudioUrl);
-      state.lastAudioUrl = null;
-    }
-    state.lastGeneratedBlob = null;
-    state.activeHistoryId = null;
-    state.lastTimingsPayload = null;
-    el.resultContent.hidden = true;
-    el.resultEmpty.hidden = false;
+    clearGenerationResult();
     state.page = 1;
     el.chkCopyExistingData.checked = false;
 
@@ -4018,15 +4208,39 @@ async function init() {
   el.vfName.addEventListener("input", syncAvatarFallback);
   el.vfAvatarFile.addEventListener("change", () => {
     const file = el.vfAvatarFile.files?.[0];
-    if (!file) return;
-    resetPendingAvatar();
-    state.pendingAvatarFile = file;
-    state.pendingAvatarPreviewUrl = URL.createObjectURL(file);
-    updateAvatarPreview(
-      state.pendingAvatarPreviewUrl,
-      el.vfDisplayName.value || el.vfName.value || "?"
-    );
+    if (file) handleAvatarFileSelection(file);
   });
+  if (el.vfAvatarPreview) {
+    el.vfAvatarPreview.addEventListener("click", () => {
+      el.vfAvatarFile.click();
+    });
+    el.vfAvatarPreview.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.vfAvatarFile.click();
+      }
+    });
+    el.vfAvatarPreview.addEventListener("dragenter", (e) => {
+      e.preventDefault();
+      el.vfAvatarPreview.classList.add("is-dragover");
+    });
+    el.vfAvatarPreview.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      el.vfAvatarPreview.classList.add("is-dragover");
+    });
+    el.vfAvatarPreview.addEventListener("dragleave", (e) => {
+      if (!el.vfAvatarPreview.contains(e.relatedTarget)) {
+        el.vfAvatarPreview.classList.remove("is-dragover");
+      }
+    });
+    el.vfAvatarPreview.addEventListener("drop", (e) => {
+      e.preventDefault();
+      el.vfAvatarPreview.classList.remove("is-dragover");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) handleAvatarFileSelection(file);
+    });
+  }
   el.btnRemoveAvatar.addEventListener("click", () => {
     resetPendingAvatar();
     state.pendingAvatarRemove = true;
