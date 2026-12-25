@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     tts_backend: str = "auto"
 
     default_language: str = "English"
+    normalize_text: bool = True
+    temperature: float = 0.9
+    top_p: float = 1.0
+    repetition_penalty: float = 1.05
     data_root: Path | None = None
     model_cache_dir: str | None = None
     database_path: Path = Path("tts_designer.db")

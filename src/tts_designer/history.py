@@ -34,6 +34,7 @@ class HistoryItem(BaseModel):
     duration_sec: float = 0.0
     sample_rate: int = 24000
     has_timings: bool = False
+    speaker_similarity: float | None = None
     audio_url: str
 
 
@@ -64,6 +65,9 @@ def _row_to_history_item(row: sqlite3.Row) -> HistoryItem:
         duration_sec=float(row["duration_sec"]),
         sample_rate=int(row["sample_rate"]),
         has_timings=bool(row["has_timings"]),
+        speaker_similarity=float(row["speaker_similarity"])
+        if row["speaker_similarity"] is not None
+        else None,
         audio_url=row["audio_url"],
     )
 
@@ -108,8 +112,8 @@ class HistoryStore:
                 id, created_at, seq, voice, voice_label, is_voice_design,
                 voice_design_engine, gender, language, instructions, text,
                 response_format, duration_sec, sample_rate, has_timings,
-                timings_json, audio_url, search_text
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                timings_json, speaker_similarity, audio_url, search_text
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 created_at = excluded.created_at,
                 seq = excluded.seq,
@@ -126,6 +130,7 @@ class HistoryStore:
                 sample_rate = excluded.sample_rate,
                 has_timings = excluded.has_timings,
                 timings_json = excluded.timings_json,
+                speaker_similarity = excluded.speaker_similarity,
                 audio_url = excluded.audio_url,
                 search_text = excluded.search_text
             """,
@@ -146,6 +151,7 @@ class HistoryStore:
                 int(item.sample_rate),
                 1 if item.has_timings else 0,
                 timings_json,
+                item.speaker_similarity,
                 item.audio_url,
                 search_text,
             ),
@@ -229,6 +235,7 @@ class HistoryStore:
         sample_rate: int,
         audio_bytes: bytes,
         timings_payload: dict[str, Any] | None = None,
+        speaker_similarity: float | None = None,
     ) -> HistoryItem:
         with self._lock:
             self._history_dir.mkdir(parents=True, exist_ok=True)
@@ -262,6 +269,7 @@ class HistoryStore:
                 duration_sec=round(float(duration_sec), 3),
                 sample_rate=int(sample_rate),
                 has_timings=has_timings,
+                speaker_similarity=speaker_similarity,
                 audio_url=f"/history/{item_id}/audio",
             )
             with self._db.transaction() as conn:

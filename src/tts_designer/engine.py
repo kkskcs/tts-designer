@@ -28,7 +28,13 @@ from tts_designer.schemas import (
     SpeechWithTimingsResponse,
     WordTiming,
 )
-from tts_designer.voices import VoiceConfigurationError, VoiceProfile, VoiceRegistry
+from tts_designer.text_norm import normalize_tts_text
+from tts_designer.voices import (
+    TONE_PRESET_VALUES,
+    VoiceConfigurationError,
+    VoiceProfile,
+    VoiceRegistry,
+)
 
 LANGUAGE_TO_WHISPER: dict[str, str | None] = {
     "korean": "ko",
@@ -66,6 +72,7 @@ class SynthesisResult:
     duration_sec: float
     voice: str
     language: str
+    speaker_similarity: float | None = None
 
 
 class TTSEngine:
@@ -83,6 +90,7 @@ class TTSEngine:
         self._registry = registry
         self._use_hf_prefetch = transcriber is None
         self._transcriber = transcriber or _default_transcriber
+        self._ref_emb_cache: dict[tuple[str, float, str], np.ndarray] = {}
 
     def _select_model_id(self, profile: VoiceProfile, requested_model: str) -> str:
         if profile.model:
@@ -95,9 +103,107 @@ class TTSEngine:
             return self._settings.tts_voice_design_model
         return self._settings.tts_custom_voice_model
 
+    def _extract_speaker_embedding(
+        self,
+        model: Any,
+        audio_np: np.ndarray,
+        sample_rate: int,
+    ) -> np.ndarray | None:
+        if sample_rate != 24000:
+            return None
+        extractor = getattr(model, "extract_speaker_embedding", None)
+        if not callable(extractor):
+            return None
+        if hasattr(model, "speaker_encoder") and getattr(model, "speaker_encoder") is None:
+            return None
+        try:
+            wav = np.asarray(audio_np, dtype=np.float32).reshape(-1)
+            if wav.size == 0:
+                return None
+            inp: Any = wav
+            if type(model).__module__.startswith("mlx_audio"):
+                import mlx.core as mx
+
+                inp = mx.array(wav)
+            emb = extractor(inp, sr=24000)
+            if type(model).__module__.startswith("mlx_audio") and hasattr(emb, "astype"):
+                import mlx.core as mx
+
+                emb = emb.astype(mx.float32)
+            vec = np.asarray(emb, dtype=np.float32).reshape(-1)
+            norm = float(np.linalg.norm(vec))
+            if norm <= 1e-8 or not np.isfinite(norm):
+                return None
+            return vec / norm
+        except Exception:
+            return None
+
+    def _get_ref_speaker_embedding(
+        self,
+        model: Any,
+        model_id: str,
+        ref_path: Path,
+    ) -> np.ndarray | None:
+        try:
+            mtime = ref_path.stat().st_mtime
+        except OSError:
+            return None
+        cache_key = (str(ref_path), mtime, model_id)
+        cached = self._ref_emb_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        try:
+            ref_audio, ref_sr = sf.read(str(ref_path), dtype="float32")
+        except Exception:
+            return None
+        if getattr(ref_audio, "ndim", 1) > 1:
+            ref_audio = ref_audio.mean(axis=1)
+        vec = self._extract_speaker_embedding(model, ref_audio, int(ref_sr))
+        if vec is not None:
+            if len(self._ref_emb_cache) >= 64:
+                self._ref_emb_cache.pop(next(iter(self._ref_emb_cache)))
+            self._ref_emb_cache[cache_key] = vec
+        return vec
+
+    def _compute_clone_similarity(
+        self,
+        model: Any,
+        model_id: str,
+        ref_path: Path,
+        gen_audio: np.ndarray,
+        sample_rate: int,
+    ) -> float | None:
+        ref_emb = self._get_ref_speaker_embedding(model, model_id, ref_path)
+        if ref_emb is None:
+            return None
+        gen_emb = self._extract_speaker_embedding(model, gen_audio, sample_rate)
+        if gen_emb is None or gen_emb.shape != ref_emb.shape:
+            return None
+        raw_cos = float(np.clip(np.dot(ref_emb, gen_emb), -1.0, 1.0))
+        if not np.isfinite(raw_cos):
+            return None
+        sim = float(max(0.0, raw_cos) ** 20)
+        return round(sim, 4)
+
     def _synthesize_sync(self, request: SpeechRequest, profile: VoiceProfile) -> SynthesisResult:
         model_id = self._select_model_id(profile, request.model)
         language = request.language or profile.language or self._settings.default_language
+        request_preset_cfg = TONE_PRESET_VALUES.get(request.tone_preset or "")
+        profile_preset_cfg = TONE_PRESET_VALUES.get(profile.tone_preset or "")
+
+        def _resolve_opt(request_val: Any, key: str) -> Any:
+            if request_val is not None:
+                return request_val
+            if request_preset_cfg is not None and key in request_preset_cfg:
+                return request_preset_cfg[key]
+            if profile_preset_cfg is not None and key in profile_preset_cfg:
+                return profile_preset_cfg[key]
+            return getattr(self._settings, key)
+
+        eff_normalize = bool(_resolve_opt(request.normalize_text, "normalize_text"))
+        synth_text = (
+            normalize_tts_text(request.input, language) if eff_normalize else request.input
+        )
 
         ready, reason = self._registry.is_ready(profile)
         if not ready:
@@ -111,16 +217,33 @@ class TTSEngine:
             log=True,
         )
 
+        speaker_similarity: float | None = None
+        temperature = float(_resolve_opt(request.temperature, "temperature"))
+        top_p = float(_resolve_opt(request.top_p, "top_p"))
+        repetition_penalty = float(
+            _resolve_opt(request.repetition_penalty, "repetition_penalty")
+        )
+
         if profile.mode == "custom_voice":
             instruct = request.instructions if request.instructions is not None else profile.instruct
             results = list(
                 model.generate_custom_voice(
-                    text=request.input,
+                    text=synth_text,
                     speaker=profile.speaker,
                     language=language,
                     instruct=instruct,
+                    temperature=temperature,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty,
                     verbose=False,
                 )
+            )
+            if not results:
+                raise RuntimeError("TTS model returned no audio segments.")
+            chunks = [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in results]
+            audio_np = normalize_audio(np.concatenate(chunks) if len(chunks) > 1 else chunks[0])
+            sample_rate = int(
+                getattr(results[0], "sample_rate", None) or getattr(model, "sample_rate", 24000)
             )
         elif profile.mode == "voice_design":
             instruct = (
@@ -130,30 +253,54 @@ class TTSEngine:
             )
             results = list(
                 model.generate_voice_design(
-                    text=request.input,
+                    text=synth_text,
                     instruct=instruct,
                     language=language,
+                    temperature=temperature,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty,
                     verbose=False,
                 )
+            )
+            if not results:
+                raise RuntimeError("TTS model returned no audio segments.")
+            chunks = [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in results]
+            audio_np = normalize_audio(np.concatenate(chunks) if len(chunks) > 1 else chunks[0])
+            sample_rate = int(
+                getattr(results[0], "sample_rate", None) or getattr(model, "sample_rate", 24000)
             )
         else:
             ref_path = self._registry.resolve_ref_audio_path(profile.ref_audio or "", profile.name)
+
             results = list(
                 model.generate(
-                    text=request.input,
+                    text=synth_text,
                     ref_audio=str(ref_path),
                     ref_text=profile.ref_text,
                     lang_code=language,
+                    temperature=temperature,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty,
                     verbose=False,
                 )
             )
-
-        if not results:
-            raise RuntimeError("TTS model returned no audio segments.")
-
-        chunks = [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in results]
-        audio_np = normalize_audio(np.concatenate(chunks) if len(chunks) > 1 else chunks[0])
-        sample_rate = int(getattr(results[0], "sample_rate", None) or getattr(model, "sample_rate", 24000))
+            if not results:
+                raise RuntimeError("TTS model returned no audio segments.")
+            chunks = [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in results]
+            audio_np = normalize_audio(
+                np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
+            )
+            sample_rate = int(
+                getattr(results[0], "sample_rate", None) or getattr(model, "sample_rate", 24000)
+            )
+            speaker_similarity = self._compute_clone_similarity(
+                model, model_id, ref_path, audio_np, sample_rate
+            )
+            if speaker_similarity is not None:
+                self._manager.log_event(
+                    f"Clone speaker similarity: {speaker_similarity * 100:.1f}%",
+                    stage="synthesizing",
+                )
 
         if abs(request.speed - 1.0) > 1e-3:
             audio_np = apply_speed(audio_np, sample_rate, request.speed)
@@ -178,6 +325,7 @@ class TTSEngine:
             duration_sec=dur,
             voice=profile.name,
             language=language,
+            speaker_similarity=speaker_similarity,
         )
 
     def _align_words_sync(
@@ -305,6 +453,7 @@ class TTSEngine:
             language=synth.language,
             voice=synth.voice,
             words=words,
+            speaker_similarity=synth.speaker_similarity,
         )
 
     def _transcribe_wav_sync(self, wav_bytes: bytes, whisper_language: str | None) -> str:

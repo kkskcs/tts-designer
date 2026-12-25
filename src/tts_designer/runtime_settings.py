@@ -206,6 +206,10 @@ class RuntimeSettingsPayload(BaseModel):
     history_max_items: int | None = Field(default=None, ge=1, le=10000)
     default_language: str | None = None
     model_cache_dir: str | None = None
+    normalize_text: bool | None = None
+    temperature: float | None = Field(default=None, ge=0.05, le=2.0)
+    top_p: float | None = Field(default=None, ge=0.1, le=1.0)
+    repetition_penalty: float | None = Field(default=None, ge=1.0, le=2.0)
 
 
 class RuntimeSettingsStore:

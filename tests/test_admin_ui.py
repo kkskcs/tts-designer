@@ -152,7 +152,8 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "btn-expand-designs" in r.text
         assert "btn-reset-local-storage" in r.text
         assert "pf-design-language" in r.text
-        assert "tts-voice-mode" in r.text
+        assert "tts-voice-mode" not in r.text
+        assert "tts-clone-preset" in r.text
         assert 'class="voice-select"' in r.text
         assert "<selectedcontent></selectedcontent>" in r.text
         assert "vf-avatar-drop-hint" in r.text

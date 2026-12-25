@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from tts_designer.audio import AudioFormat
 from tts_designer.history import HistoryItem
-from tts_designer.voices import VoiceGender, VoiceMode
+from tts_designer.voices import TonePreset, VoiceGender, VoiceMode
 
 
 class SpeechRequest(BaseModel):
@@ -23,6 +23,11 @@ class SpeechRequest(BaseModel):
     language: str | None = None
     gender: VoiceGender | None = None
     save_history: bool = False
+    normalize_text: bool | None = None
+    tone_preset: TonePreset | None = None
+    temperature: float | None = Field(default=None, ge=0.05, le=2.0)
+    top_p: float | None = Field(default=None, ge=0.1, le=1.0)
+    repetition_penalty: float | None = Field(default=None, ge=1.0, le=2.0)
 
 
 class WordTiming(BaseModel):
@@ -51,6 +56,7 @@ class SpeechWithTimingsResponse(BaseModel):
     voice: str
     words: list[WordTiming]
     history_id: str | None = None
+    speaker_similarity: float | None = None
 
 
 class HealthResponse(BaseModel):
@@ -119,6 +125,7 @@ class VoiceInfo(BaseModel):
     tags: list[str] = Field(default_factory=list)
     favorite: bool = False
     published: bool = False
+    tone_preset: TonePreset | None = None
     created_at: str | None = None
 
 
@@ -146,6 +153,7 @@ class VoiceUpsertRequest(BaseModel):
     ref_text: str | None = None
     avatar: str | None = None
     model: str | None = None
+    tone_preset: TonePreset | None = None
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     favorite: bool | None = None
@@ -264,6 +272,11 @@ class RuntimeSettingsUpdateRequest(BaseModel):
     history_max_items: int | None = Field(default=None, ge=1, le=10000)
     default_language: str | None = None
     model_cache_dir: str | None = None
+    normalize_text: bool | None = None
+    tone_preset: TonePreset | None = None
+    temperature: float | None = Field(default=None, ge=0.05, le=2.0)
+    top_p: float | None = Field(default=None, ge=0.1, le=1.0)
+    repetition_penalty: float | None = Field(default=None, ge=1.0, le=2.0)
 
 
 class StorageInfo(BaseModel):
@@ -303,6 +316,10 @@ class RuntimeSettingsResponse(BaseModel):
     history_max_items: int
     default_language: str = "English"
     model_cache_dir: str | None = None
+    normalize_text: bool = True
+    temperature: float = 0.9
+    top_p: float = 1.0
+    repetition_penalty: float = 1.05
     environment: dict[str, str]
     model_presets: dict[str, list[dict[str, str]]]
     storage: StorageInfo

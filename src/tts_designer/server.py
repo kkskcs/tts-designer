@@ -68,6 +68,7 @@ from tts_designer.schemas import (
 )
 from tts_designer.voices import (
     AVATAR_MEDIA_TYPES,
+    TONE_PRESET_VALUES,
     VoiceConfigurationError,
     VoiceGender,
     VoiceMode,
@@ -185,6 +186,10 @@ def create_app(
         "history_max_items": cfg.history_max_items,
         "default_language": cfg.default_language,
         "model_cache_dir": cfg.model_cache_dir,
+        "normalize_text": cfg.normalize_text,
+        "temperature": cfg.temperature,
+        "top_p": cfg.top_p,
+        "repetition_penalty": cfg.repetition_penalty,
     }
     storage_state = StorageStateStore(cfg.storage_state_path, cfg.project_root)
     initial_env_data_root = storage_state.apply_to(cfg)
@@ -246,6 +251,7 @@ def create_app(
             "X-Audio-Sample-Rate",
             "X-Resolved-Voice",
             "X-History-Id",
+            "X-Speaker-Similarity",
         ],
     )
     application.add_middleware(
@@ -296,6 +302,7 @@ def create_app(
             tags=list(profile.tags),
             favorite=profile.favorite,
             published=profile.published,
+            tone_preset=profile.tone_preset,
             created_at=profile.created_at,
             instruct=profile.instruct,
             ref_audio=profile.ref_audio,
@@ -520,6 +527,7 @@ def create_app(
             tags=list(profile.tags),
             favorite=profile.favorite,
             published=profile.published,
+            tone_preset=profile.tone_preset,
             created_at=profile.created_at,
         )
 
@@ -598,6 +606,7 @@ def create_app(
         sample_rate: int,
         language: str,
         timings_payload: dict | None = None,
+        speaker_similarity: float | None = None,
     ) -> str | None:
         if not request.save_history:
             return None
@@ -627,6 +636,7 @@ def create_app(
             sample_rate=sample_rate,
             audio_bytes=audio_bytes,
             timings_payload=timings_payload,
+            speaker_similarity=speaker_similarity,
         )
         return item.id
 
@@ -654,6 +664,10 @@ def create_app(
                         "description": "Saved history ID when save_history=true",
                         "schema": {"type": "string"},
                     },
+                    "X-Speaker-Similarity": {
+                        "description": "Calibrated speaker similarity score between reference and cloned voice (0.0 to 1.0)",
+                        "schema": {"type": "string"},
+                    },
                 },
             }
         },
@@ -678,6 +692,7 @@ def create_app(
             duration_sec=result.duration_sec,
             sample_rate=result.sample_rate,
             language=request.language or cfg.default_language,
+            speaker_similarity=result.speaker_similarity,
         )
         headers = {
             "X-Audio-Duration": f"{result.duration_sec:.3f}",
@@ -686,6 +701,8 @@ def create_app(
         }
         if hist_id:
             headers["X-History-Id"] = hist_id
+        if result.speaker_similarity is not None:
+            headers["X-Speaker-Similarity"] = f"{result.speaker_similarity:.4f}"
 
         return Response(
             content=result.encoded_bytes,
@@ -732,6 +749,7 @@ def create_app(
                 sample_rate=resp.sample_rate,
                 language=resp.language,
                 timings_payload=timings_payload,
+                speaker_similarity=resp.speaker_similarity,
             )
             return resp.model_copy(update={"history_id": hist_id})
         return resp
@@ -847,6 +865,7 @@ def create_app(
             ref_text=payload.ref_text.strip() if payload.ref_text and payload.ref_text.strip() else None,
             avatar=raw_avatar.strip() if raw_avatar and raw_avatar.strip() else None,
             model=payload.model.strip() if payload.model and payload.model.strip() else None,
+            tone_preset=payload.tone_preset,
             description=payload.description.strip(),
             tags=_clean_tags(payload.tags),
             favorite=bool(fav_val),
@@ -1237,6 +1256,11 @@ def create_app(
             model=(
                 str(manifest.get("model")).strip()
                 if manifest.get("model") and str(manifest.get("model")).strip()
+                else None
+            ),
+            tone_preset=(
+                manifest.get("tone_preset")
+                if manifest.get("tone_preset") in TONE_PRESET_VALUES
                 else None
             ),
             description=str(manifest.get("description") or "").strip(),
@@ -1803,6 +1827,10 @@ def create_app(
             history_max_items=cfg.history_max_items,
             default_language=cfg.default_language,
             model_cache_dir=cfg.model_cache_dir,
+            normalize_text=cfg.normalize_text,
+            temperature=cfg.temperature,
+            top_p=cfg.top_p,
+            repetition_penalty=cfg.repetition_penalty,
             environment=env,
             model_presets=MODEL_PRESETS[preset_key],
             storage=StorageInfo(

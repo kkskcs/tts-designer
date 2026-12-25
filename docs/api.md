@@ -14,7 +14,7 @@ Creating, editing, cloning, and publishing voices is managed directly by the use
 1. Discover published, ready voices with `GET /v1/voices?published=true&ready=true`.
    Only voices marked `published: true` and `ready: true` are intended for external apps. Use `sample_audio_url` (e.g. `/voices/{name}/sample`) or `avatar_url` when building voice pickers.
 2. Synthesize speech.
-   Use `POST /v1/audio/speech` for OpenAI-compatible audio bytes (returns `X-Audio-Duration`, `X-Audio-Sample-Rate`, and `X-Resolved-Voice` headers), or `POST /v1/audio/speech-with-timings` for JSON containing `audio_base64`, `duration_sec`, and `words: [{word, start, end}]`.
+   Use `POST /v1/audio/speech` for OpenAI-compatible audio bytes (returns `X-Audio-Duration`, `X-Audio-Sample-Rate`, `X-Resolved-Voice`, and for clone voices `X-Speaker-Similarity` headers), or `POST /v1/audio/speech-with-timings` for JSON containing `audio_base64`, `duration_sec`, `speaker_similarity` (clone voices), and `words: [{word, start, end}]`.
 3. Release RAM cleanly after a batch with `POST /v1/unload` (`{"mode": "if_idle", "grace_seconds": 5}`).
    This schedules unload after active and queued synthesis finishes plus the grace period, and cancels automatically if a new synthesis request arrives. Check queue and unload state anytime via `GET /v1/status` (`queued_requests`, `unload_pending`, `unload_in_seconds`).
 
@@ -42,7 +42,15 @@ Creating, editing, cloning, and publishing voices is managed directly by the use
 - `mode`: `custom_voice` | `clone` | `voice_design`
 - `tag`: repeatable or comma-separated tags (AND match)
 - `favorite`, `published`, `ready`: `true` | `false`
-- `force_reload`: `true` to force-reload `voices/profiles.yaml` from disk
+- `force_reload`: `true` to refresh the voice registry from SQLite DB
+
+### Speech synthesis options (`POST /v1/audio/speech` & `/v1/audio/speech-with-timings`)
+
+- `normalize_text` (`bool`, optional, default `true`): cleans markdown wrappers, emojis, control chars, tildes (`5~10` -> `5 to 10` / `5에서 10`), and repeated punctuation before synthesis.
+- `tone_preset` (`exaggerated` | `native` | `balanced` | `stable` | `strict`, optional): applies a sampling preset across all synthesis modes (`custom_voice`, `clone`, etc.).
+- `temperature` (`0.05..2.0`), `top_p` (`0.1..1.0`), `repetition_penalty` (`1.0..2.0`): optional per-request sampling overrides.
+- Precedence: `explicit numeric param > request tone_preset > profile tone_preset > global Settings`.
+- For `clone` voices, `X-Speaker-Similarity` (HTTP header) and `speaker_similarity` (JSON field) return a calibrated `0.0..1.0` speaker similarity score against the reference audio so callers can decide whether to re-request.
 
 ## Examples
 

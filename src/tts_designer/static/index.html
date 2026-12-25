@@ -145,34 +145,44 @@
             </button>
           </div>
 
-          <!-- Ad-Hoc VoiceDesign Mode Selector -->
-          <div id="pg-design-row" class="pg-mode-box" role="tabpanel" aria-labelledby="pg-tab-design">
-            <div class="field">
-              <label for="pg-design-gender" data-i18n="pg.designGender">Virtual Voice Gender</label>
-              <select id="pg-design-gender" name="design_gender">
-                <option value="male" data-i18n="gender.male">Male</option>
-                <option value="female" data-i18n="gender.female">Female</option>
-                <option value="neutral" data-i18n="gender.neutral">Neutral</option>
-              </select>
-            </div>
-          </div>
-
-          <!-- Saved Profile Mode Selector -->
-          <div id="pg-profile-row" class="pg-mode-box" role="tabpanel" aria-labelledby="pg-tab-profile" hidden>
-            <div class="pg-profile-grid">
+          <div class="pg-top-row">
+            <!-- Ad-Hoc VoiceDesign Mode Selector -->
+            <div id="pg-design-row" class="pg-mode-box" role="tabpanel" aria-labelledby="pg-tab-design">
               <div class="field">
-                <label for="tts-voice-mode" data-i18n="pg.voiceMode">Voice Mode</label>
-                <select id="tts-voice-mode">
-                  <option value="clone" data-i18n="mode.clone">Clone</option>
-                  <option value="custom_voice" data-i18n="mode.custom_voice">CustomVoice</option>
+                <label for="pg-design-gender" data-i18n="pg.designGender">Virtual Voice Gender</label>
+                <select id="pg-design-gender" name="design_gender">
+                  <option value="male" data-i18n="gender.male">Male</option>
+                  <option value="female" data-i18n="gender.female">Female</option>
+                  <option value="neutral" data-i18n="gender.neutral">Neutral</option>
                 </select>
               </div>
+            </div>
+
+            <!-- Saved Profile Mode Selector -->
+            <div id="pg-profile-row" class="pg-mode-box" role="tabpanel" aria-labelledby="pg-tab-profile" hidden>
               <div class="field">
                 <label for="tts-voice" data-i18n="pg.voiceProfile">Voice Profile</label>
                 <select id="tts-voice" name="voice" class="voice-select">
                   <button><selectedcontent></selectedcontent></button>
                 </select>
               </div>
+            </div>
+
+            <div class="field" id="pg-clone-preset-field">
+              <div class="label-with-help">
+                <label for="tts-clone-preset" data-i18n="pg.clonePreset">Tone Preset</label>
+                <button type="button" class="help-tip-btn" data-tooltip="Override parent (profile/global) tone settings for this generation only." data-i18n-tooltip="pg.clonePresetHelp" aria-label="Override parent (profile/global) tone settings for this generation only." data-i18n-aria-label="pg.clonePresetHelp">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                </button>
+              </div>
+              <select id="tts-clone-preset" name="tone_preset">
+                <option value="" id="tts-clone-preset-inherit">Parent (0.9)</option>
+                <option value="exaggerated" data-i18n="settings.clonePresetExaggerated">Exaggerated (1.15)</option>
+                <option value="native" data-i18n="settings.clonePresetNative">Original (0.9)</option>
+                <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
+                <option value="stable" data-i18n="settings.clonePresetStable">Stable (0.7)</option>
+                <option value="strict" data-i18n="settings.clonePresetStrict">Mechanical (0.4)</option>
+              </select>
             </div>
           </div>
 
@@ -845,11 +855,11 @@
                 </div>
                 <div class="field">
                   <label for="set-idle-timeout" data-i18n="settings.idleTimeout">Idle Auto-Unload (sec)</label>
-                  <input id="set-idle-timeout" name="idle_timeout_seconds" type="number" min="0" max="86400" step="10" value="300">
+                  <input id="set-idle-timeout" name="idle_timeout_seconds" type="number" min="0" max="86400" step="1" value="300">
                 </div>
                 <div class="field">
                   <label for="set-history-max" data-i18n="settings.historyMax">Max History Items</label>
-                  <input id="set-history-max" name="history_max_items" type="number" min="1" max="200" step="1" value="30">
+                  <input id="set-history-max" name="history_max_items" type="number" min="1" max="10000" step="1" value="30">
                 </div>
               </div>
 
@@ -869,6 +879,67 @@
                 <div class="field">
                   <label for="set-whisper-model" data-i18n="settings.whisperModel">Timestamps / Transcription Model (Whisper)</label>
                   <select id="set-whisper-model" name="whisper_model"></select>
+                </div>
+              </div>
+
+              <div class="settings-subsection">
+                <div class="settings-subhead">
+                  <div>
+                    <h3 data-i18n="settings.cloneStabilityTitle">Voice Tone &amp; Sampling</h3>
+                    <p class="help-text" data-i18n="settings.cloneStabilityDesc">Normalize problematic symbols (~, emojis, markdown) and verify cloned speaker similarity.</p>
+                  </div>
+                  <div class="settings-subhead-actions">
+                    <select id="set-clone-preset" class="clone-preset-select" aria-label="Clone stability preset" data-i18n-aria-label="settings.clonePresetLabel">
+                      <option value="exaggerated" data-i18n="settings.clonePresetExaggerated">Exaggerated (1.15)</option>
+                      <option value="native" data-i18n="settings.clonePresetNative" selected>Original (0.9)</option>
+                      <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
+                      <option value="stable" data-i18n="settings.clonePresetStable">Stable (0.7)</option>
+                      <option value="strict" data-i18n="settings.clonePresetStrict">Mechanical (0.4)</option>
+                      <option value="custom" data-i18n="settings.clonePresetCustom" disabled>Custom</option>
+                    </select>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-clone-stability" data-tooltip="Restore recommended clone stability defaults" data-i18n-tooltip="settings.resetCloneStabilityTip" data-tooltip-align="right">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                        <polyline points="3 3 3 8 8 8"/>
+                      </svg>
+                      <span data-i18n="settings.resetDefaults">Reset defaults</span>
+                    </button>
+                  </div>
+                </div>
+
+                <label class="checkbox-inline">
+                  <input id="set-normalize-text" name="normalize_text" type="checkbox" checked>
+                  <span data-i18n="settings.normalizeText">Normalize input text (~, emojis, markdown, repeated punctuation)</span>
+                </label>
+
+                <div class="grid-3">
+                  <div class="field">
+                    <div class="label-with-help">
+                      <label for="set-clone-temperature" data-i18n="settings.cloneTemperature">Temperature</label>
+                      <button type="button" class="help-tip-btn" data-tooltip="Lower (0.5-0.7) keeps the voice steady; higher adds expressiveness." data-i18n-tooltip="settings.cloneTemperatureHelp" aria-label="Lower (0.5-0.7) keeps the voice steady; higher adds expressiveness." data-i18n-aria-label="settings.cloneTemperatureHelp">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      </button>
+                    </div>
+                    <input id="set-clone-temperature" name="temperature" type="number" min="0.05" max="2.0" step="0.01" value="0.9">
+                  </div>
+                  <div class="field">
+                    <div class="label-with-help">
+                      <label for="set-clone-top-p" data-i18n="settings.cloneTopP">Top-p</label>
+                      <button type="button" class="help-tip-btn" data-tooltip="Limits sampling to the top probability mass (0.9 cuts off outliers)." data-i18n-tooltip="settings.cloneTopPHelp" aria-label="Limits sampling to the top probability mass (0.9 cuts off outliers)." data-i18n-aria-label="settings.cloneTopPHelp">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      </button>
+                    </div>
+                    <input id="set-clone-top-p" name="top_p" type="number" min="0.1" max="1.0" step="0.01" value="1.0">
+                  </div>
+                  <div class="field">
+                    <div class="label-with-help">
+                      <label for="set-clone-rep-penalty" data-i18n="settings.cloneRepPenalty">Repetition Penalty</label>
+                      <button type="button" class="help-tip-btn" data-tooltip="Reduces repeated syllables or stuttering (1.1-1.2 recommended)." data-i18n-tooltip="settings.cloneRepPenaltyHelp" aria-label="Reduces repeated syllables or stuttering (1.1-1.2 recommended)." data-i18n-aria-label="settings.cloneRepPenaltyHelp">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      </button>
+                    </div>
+                    <input id="set-clone-rep-penalty" name="repetition_penalty" type="number" min="1.0" max="2.0" step="0.01" value="1.05">
+                  </div>
                 </div>
               </div>
 
@@ -1196,6 +1267,23 @@
             <textarea id="vf-ref-text" name="ref_text" rows="3" placeholder="Enter the exact transcript spoken in the reference audio." data-i18n-placeholder="voiceModal.refTextPlaceholder"></textarea>
           </div>
           <input id="vf-ref-audio-path" name="ref_audio" type="hidden">
+        </div>
+
+        <div class="field">
+          <div class="label-with-help">
+            <label for="vf-clone-preset" data-i18n="voiceModal.clonePreset">Tone Preset (Optional)</label>
+            <button type="button" class="help-tip-btn" data-tooltip="Override parent (global) tone settings for this voice profile only." data-i18n-tooltip="voiceModal.clonePresetHelp" aria-label="Override parent (global) tone settings for this voice profile only." data-i18n-aria-label="voiceModal.clonePresetHelp">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </button>
+          </div>
+          <select id="vf-clone-preset" name="tone_preset">
+            <option value="" data-i18n="voiceModal.clonePresetGlobal">Follow parent setting (default)</option>
+            <option value="exaggerated" data-i18n="settings.clonePresetExaggerated">Exaggerated (1.15)</option>
+            <option value="native" data-i18n="settings.clonePresetNative">Original (0.9)</option>
+            <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
+            <option value="stable" data-i18n="settings.clonePresetStable">Stable (0.7)</option>
+            <option value="strict" data-i18n="settings.clonePresetStrict">Mechanical (0.4)</option>
+          </select>
         </div>
 
         <div class="dialog-footer">

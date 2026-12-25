@@ -121,6 +121,7 @@ class AppDatabase:
                 ref_text TEXT,
                 avatar TEXT,
                 model TEXT,
+                tone_preset TEXT,
                 description TEXT NOT NULL DEFAULT '',
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 tags_text TEXT NOT NULL DEFAULT '',
@@ -170,6 +171,7 @@ class AppDatabase:
                 sample_rate INTEGER NOT NULL DEFAULT 24000,
                 has_timings INTEGER NOT NULL DEFAULT 0,
                 timings_json TEXT,
+                speaker_similarity REAL,
                 audio_url TEXT NOT NULL,
                 search_text TEXT NOT NULL DEFAULT ''
             );
@@ -206,6 +208,21 @@ class AppDatabase:
             );
             """
         )
+        voice_cols = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(voices)").fetchall()
+        }
+        if "tone_preset" not in voice_cols:
+            if "clone_preset" in voice_cols:
+                conn.execute("ALTER TABLE voices RENAME COLUMN clone_preset TO tone_preset")
+            else:
+                conn.execute("ALTER TABLE voices ADD COLUMN tone_preset TEXT")
+        history_cols = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(history)").fetchall()
+        }
+        if "speaker_similarity" not in history_cols:
+            conn.execute("ALTER TABLE history ADD COLUMN speaker_similarity REAL")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

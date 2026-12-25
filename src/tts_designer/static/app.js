@@ -71,7 +71,6 @@ const state = {
   scriptsExpanded: false,
   designsExpanded: false,
   hasSavedLanguage: false,
-  savedVoiceMode: "",
   savedVoiceName: "",
   mediaRecorder: null,
   recordingChunks: [],
@@ -118,8 +117,10 @@ const el = {
   pgDesignRow: document.getElementById("pg-design-row"),
   pgDesignGender: document.getElementById("pg-design-gender"),
   ttsInput: document.getElementById("tts-input"),
-  ttsVoiceMode: document.getElementById("tts-voice-mode"),
   ttsVoice: document.getElementById("tts-voice"),
+  pgClonePresetField: document.getElementById("pg-clone-preset-field"),
+  ttsClonePreset: document.getElementById("tts-clone-preset"),
+  ttsClonePresetInherit: document.getElementById("tts-clone-preset-inherit"),
   ttsFormat: document.getElementById("tts-format"),
   ttsLanguage: document.getElementById("tts-language"),
   ttsSpeed: document.getElementById("tts-speed"),
@@ -194,6 +195,12 @@ const el = {
   setBaseModel: document.getElementById("set-base-model"),
   setDesignModel: document.getElementById("set-design-model"),
   setWhisperModel: document.getElementById("set-whisper-model"),
+  setNormalizeText: document.getElementById("set-normalize-text"),
+  setCloneTemperature: document.getElementById("set-clone-temperature"),
+  setCloneTopP: document.getElementById("set-clone-top-p"),
+  setCloneRepPenalty: document.getElementById("set-clone-rep-penalty"),
+  setClonePreset: document.getElementById("set-clone-preset"),
+  btnResetCloneStability: document.getElementById("btn-reset-clone-stability"),
   btnSaveSettings: document.getElementById("btn-save-settings"),
   storageRootModeBadge: document.getElementById("storage-root-mode-badge"),
   storageTotalBadge: document.getElementById("storage-total-badge"),
@@ -297,6 +304,7 @@ const el = {
   vfRefFile: document.getElementById("vf-ref-file"),
   vfRefPreview: document.getElementById("vf-ref-preview"),
   vfRefText: document.getElementById("vf-ref-text"),
+  vfClonePreset: document.getElementById("vf-clone-preset"),
   vfRefAudioPath: document.getElementById("vf-ref-audio-path"),
   btnRecordToggle: document.getElementById("btn-record-toggle"),
   btnRefFileLabel: document.getElementById("btn-ref-file-label"),
@@ -716,56 +724,10 @@ function getModeLabel(m) {
 }
 
 function renderVoiceSelect(preferredName = null) {
-  if (!el.ttsVoice || !el.ttsVoiceMode) return;
-
-  // Dynamically include voice_design option only if any voice_design profile exists
-  const hasVoiceDesign = state.voices.some((v) => v.mode === "voice_design");
-  let vdOpt = el.ttsVoiceMode.querySelector('option[value="voice_design"]');
-  if (hasVoiceDesign && !vdOpt) {
-    vdOpt = document.createElement("option");
-    vdOpt.value = "voice_design";
-    vdOpt.textContent = tr("mode.voice_design");
-    el.ttsVoiceMode.appendChild(vdOpt);
-  } else if (!hasVoiceDesign && vdOpt) {
-    vdOpt.remove();
-  } else if (vdOpt) {
-    vdOpt.textContent = tr("mode.voice_design");
-  }
+  if (!el.ttsVoice) return;
 
   const targetName =
     preferredName !== null ? preferredName : el.ttsVoice.value || state.savedVoiceName;
-
-  if (preferredName || (!el.ttsVoice.value && state.savedVoiceName)) {
-    const matched = state.voices.find((v) => v.name === targetName);
-    if (matched) {
-      el.ttsVoiceMode.value = matched.mode;
-    } else if (
-      state.savedVoiceMode &&
-      Array.from(el.ttsVoiceMode.options).some((o) => o.value === state.savedVoiceMode)
-    ) {
-      el.ttsVoiceMode.value = state.savedVoiceMode;
-    }
-  } else if (
-    state.savedVoiceMode &&
-    Array.from(el.ttsVoiceMode.options).some((o) => o.value === state.savedVoiceMode)
-  ) {
-    el.ttsVoiceMode.value = state.savedVoiceMode;
-  }
-
-  if (!state.savedVoiceMode && !preferredName) {
-    const currentModeCount = state.voices.filter((v) => v.mode === el.ttsVoiceMode.value).length;
-    if (currentModeCount === 0) {
-      for (const candidate of ["clone", "custom_voice", "voice_design"]) {
-        if (state.voices.some((v) => v.mode === candidate)) {
-          el.ttsVoiceMode.value = candidate;
-          break;
-        }
-      }
-    }
-  }
-
-  const activeMode = el.ttsVoiceMode.value || "clone";
-  const filtered = state.voices.filter((v) => v.mode === activeMode);
 
   let triggerBtn = el.ttsVoice.querySelector(":scope > button");
   if (!triggerBtn) {
@@ -777,7 +739,7 @@ function renderVoiceSelect(preferredName = null) {
   }
   el.ttsVoice.querySelectorAll("option").forEach((opt) => opt.remove());
 
-  if (filtered.length === 0) {
+  if (state.voices.length === 0) {
     const emptyOpt = document.createElement("option");
     emptyOpt.value = "";
     emptyOpt.disabled = true;
@@ -785,7 +747,7 @@ function renderVoiceSelect(preferredName = null) {
     el.ttsVoice.appendChild(emptyOpt);
     el.ttsVoice.value = "";
   } else {
-    for (const v of filtered) {
+    for (const v of state.voices) {
       const opt = document.createElement("option");
       opt.value = v.name;
 
@@ -813,8 +775,9 @@ function renderVoiceSelect(preferredName = null) {
 
       opt.appendChild(mainWrap);
 
+      const mLabel = getModeLabel(v.mode);
       const gLabel = getGenderLabel(v.gender);
-      if (gLabel || v.language) {
+      if (mLabel || gLabel || v.language) {
         const sep = document.createElement("span");
         sep.className = "visually-hidden";
         sep.textContent = " · ";
@@ -823,26 +786,29 @@ function renderVoiceSelect(preferredName = null) {
         const metaWrap = document.createElement("span");
         metaWrap.className = "vs-opt-meta";
 
+        const badges = [];
+        if (mLabel) {
+          badges.push({ text: mLabel, cls: "vs-badge badge-mode" });
+        }
         if (gLabel) {
-          const gBadge = document.createElement("span");
-          gBadge.className = `vs-badge badge-${v.gender}`;
-          gBadge.textContent = gLabel;
-          metaWrap.appendChild(gBadge);
+          badges.push({ text: gLabel, cls: `vs-badge badge-${v.gender}` });
+        }
+        if (v.language) {
+          badges.push({ text: v.language, cls: "vs-badge badge-lang" });
+        }
 
-          if (v.language) {
+        badges.forEach((b, idx) => {
+          if (idx > 0) {
             const space = document.createElement("span");
             space.className = "visually-hidden";
             space.textContent = " ";
             metaWrap.appendChild(space);
           }
-        }
-
-        if (v.language) {
-          const langBadge = document.createElement("span");
-          langBadge.className = "vs-badge badge-lang";
-          langBadge.textContent = v.language;
-          metaWrap.appendChild(langBadge);
-        }
+          const badge = document.createElement("span");
+          badge.className = b.cls;
+          badge.textContent = b.text;
+          metaWrap.appendChild(badge);
+        });
 
         opt.appendChild(metaWrap);
       }
@@ -850,10 +816,10 @@ function renderVoiceSelect(preferredName = null) {
       el.ttsVoice.appendChild(opt);
     }
 
-    if (targetName && filtered.some((v) => v.name === targetName)) {
+    if (targetName && state.voices.some((v) => v.name === targetName)) {
       el.ttsVoice.value = targetName;
     } else {
-      el.ttsVoice.value = filtered[0].name;
+      el.ttsVoice.value = state.voices[0].name;
     }
   }
 
@@ -915,7 +881,6 @@ function saveStudioPrefs() {
       playground: {
         mode: state.playgroundMode,
         designGender: el.pgDesignGender.value,
-        voiceMode: el.ttsVoiceMode?.value || "",
         voice: el.ttsVoice.value || state.savedVoiceName || "",
         language: el.ttsLanguage.value,
         format: el.ttsFormat.value,
@@ -968,15 +933,6 @@ function loadStudioPrefs() {
       }
       if (["male", "female", "neutral"].includes(pg.designGender)) {
         el.pgDesignGender.value = pg.designGender;
-      }
-      if (["clone", "custom_voice", "voice_design"].includes(pg.voiceMode)) {
-        state.savedVoiceMode = pg.voiceMode;
-        if (
-          el.ttsVoiceMode &&
-          Array.from(el.ttsVoiceMode.options).some((o) => o.value === pg.voiceMode)
-        ) {
-          el.ttsVoiceMode.value = pg.voiceMode;
-        }
       }
       if (typeof pg.voice === "string") {
         state.savedVoiceName = pg.voice;
@@ -1058,14 +1014,12 @@ async function resetBrowserLocalStorage() {
   state.scriptsExpanded = false;
   state.designsExpanded = false;
   state.hasSavedLanguage = false;
-  state.savedVoiceMode = "";
   state.savedVoiceName = "";
 
   el.voiceSort.value = state.sortBy;
   el.voicePageSize.value = String(state.pageSize);
   el.voiceSearch.value = "";
   el.pgDesignGender.value = "male";
-  if (el.ttsVoiceMode) el.ttsVoiceMode.value = "clone";
   el.ttsLanguage.value = state.defaultLanguage || "English";
   el.ttsFormat.value = "mp3";
   el.ttsSpeed.value = "1.0";
@@ -1693,10 +1647,6 @@ function renderVoicesList() {
         setPlaygroundMode("design");
         return;
       }
-      if (el.ttsVoiceMode && v.mode) {
-        el.ttsVoiceMode.value = v.mode;
-      }
-      state.savedVoiceMode = v.mode || "";
       state.savedVoiceName = v.name;
       renderVoiceSelect(v.name);
       setPlaygroundMode("profile");
@@ -1841,12 +1791,33 @@ function startSyncLoop() {
 
 function renderResultMeta(items) {
   el.resultMeta.textContent = "";
-  for (const text of items) {
+  for (const item of items) {
+    if (!item) continue;
     const badge = document.createElement("span");
-    badge.className = "mono-badge";
-    badge.textContent = text;
+    if (typeof item === "string") {
+      badge.className = "mono-badge";
+      badge.textContent = item;
+    } else {
+      badge.className = item.className ? `mono-badge ${item.className}` : "mono-badge";
+      badge.textContent = item.text;
+      if (item.title) badge.title = item.title;
+    }
     el.resultMeta.appendChild(badge);
   }
+}
+
+const CLONE_SIMILARITY_WARN_THRESHOLD = 0.65;
+
+function buildSimilarityBadge(simRaw) {
+  if (simRaw === null || simRaw === undefined || simRaw === "") return null;
+  const sim = Number(simRaw);
+  if (!Number.isFinite(sim)) return null;
+  const pct = Math.round(sim * 100);
+  const isLow = sim < CLONE_SIMILARITY_WARN_THRESHOLD;
+  return {
+    text: isLow ? tr("result.similarityLow", { pct }) : tr("result.similarityOk", { pct }),
+    className: isLow ? "badge-warn" : "badge-ok",
+  };
 }
 
 function renderWordTokens(words) {
@@ -1896,12 +1867,27 @@ function syncSelectedVoiceCards() {
   }
 }
 
+function syncPlaygroundClonePresetHint() {
+  if (!el.ttsClonePresetInherit) return;
+  const chosen =
+    state.playgroundMode === "profile"
+      ? state.voices.find((v) => v.name === el.ttsVoice.value)
+      : null;
+  const parentTemp =
+    chosen?.tone_preset && CLONE_STABILITY_PRESETS[chosen.tone_preset]
+      ? CLONE_STABILITY_PRESETS[chosen.tone_preset].temperature
+      : Number(state.runtimeSettings?.temperature ?? 0.9);
+  const tempStr = Number.isFinite(parentTemp) ? String(Number(parentTemp.toFixed(2))) : "0.9";
+  el.ttsClonePresetInherit.textContent = tr("pg.clonePresetInherit", { temp: tempStr });
+}
+
 function syncInstructionsAvailability() {
   const chosen =
     state.playgroundMode === "profile"
       ? state.voices.find((v) => v.name === el.ttsVoice.value)
       : null;
   const isClone = Boolean(chosen && chosen.mode === "clone");
+  syncPlaygroundClonePresetHint();
   el.ttsInstructions.disabled = isClone;
   el.ttsInstructions.required = state.playgroundMode === "design";
   el.ttsInstructions.placeholder = isClone
@@ -1996,6 +1982,7 @@ async function handleGenerateSubmit(e) {
         response_format: fmt,
         speed: Number(el.ttsSpeed.value),
         instructions: el.ttsInstructions.value.trim() || null,
+        tone_preset: el.ttsClonePreset?.value || null,
         save_history: true,
       }
     : {
@@ -2006,6 +1993,7 @@ async function handleGenerateSubmit(e) {
         speed: Number(el.ttsSpeed.value),
         instructions: el.ttsInstructions.disabled ? null : el.ttsInstructions.value.trim() || null,
         language: el.ttsLanguage.value || null,
+        tone_preset: el.ttsClonePreset?.value || null,
         save_history: true,
       };
 
@@ -2072,6 +2060,7 @@ async function handleGenerateSubmit(e) {
         `${data.duration_sec.toFixed(2)}s`,
         `${data.sample_rate} Hz`,
         fmt.toUpperCase(),
+        buildSimilarityBadge(data.speaker_similarity),
       ]);
       renderWordTokens(data.words || []);
     } else {
@@ -2084,6 +2073,7 @@ async function handleGenerateSubmit(e) {
       const dur = resp.headers.get("X-Audio-Duration") || "?";
       const sr = resp.headers.get("X-Audio-Sample-Rate") || "24000";
       const resolved = resp.headers.get("X-Resolved-Voice") || payload.voice;
+      const simHeader = resp.headers.get("X-Speaker-Similarity");
 
       state.lastAudioUrl = URL.createObjectURL(blob);
       state.lastGeneratedBlob = blob;
@@ -2106,7 +2096,13 @@ async function handleGenerateSubmit(e) {
       el.btnSaveAsClone.hidden = false;
       el.btnDownloadTimings.hidden = true;
       el.timingsSection.hidden = true;
-      renderResultMeta([`voice: ${resolved}`, `${dur}s`, `${sr} Hz`, fmt.toUpperCase()]);
+      renderResultMeta([
+        `voice: ${resolved}`,
+        `${dur}s`,
+        `${sr} Hz`,
+        fmt.toUpperCase(),
+        buildSimilarityBadge(simHeader),
+      ]);
     }
 
     el.resultCard.hidden = false;
@@ -2353,6 +2349,9 @@ async function openVoiceDialog(editName = null) {
       el.vfSpeaker.value = v.mode === "custom_voice" ? v.speaker || "Sohee" : "Sohee";
       el.vfInstruct.value = v.mode === "custom_voice" ? v.instruct || "" : "";
       el.vfRefText.value = v.ref_text || "";
+      if (el.vfClonePreset) {
+        el.vfClonePreset.value = v.tone_preset || "";
+      }
       el.vfRefAudioPath.value = v.ref_audio || "";
       el.vfAvatarPath.value = v.avatar || "";
       el.vfRefStatus.textContent = v.has_ref_audio
@@ -2377,6 +2376,7 @@ async function openVoiceDialog(editName = null) {
     el.vfGender.value = "female";
     el.vfLanguage.value = state.defaultLanguage || "English";
     el.vfSpeaker.value = "Sohee";
+    if (el.vfClonePreset) el.vfClonePreset.value = "";
     el.vfRefAudioPath.value = "";
     el.vfAvatarPath.value = "";
     el.vfRefStatus.textContent = tr("voiceModal.refNone");
@@ -2743,6 +2743,7 @@ async function handleSaveVoice(e) {
       instruct: instructVal,
       ref_audio: usesRefAudio ? refAudioPath : null,
       ref_text: usesRefAudio ? el.vfRefText.value.trim() || null : null,
+      tone_preset: el.vfClonePreset?.value || null,
       avatar: state.pendingAvatarRemove ? null : el.vfAvatarPath.value.trim() || null,
     };
 
@@ -3009,6 +3010,7 @@ async function selectHistoryItem(item, { autoplay = true } = {}) {
       `${Number(item.duration_sec || 0).toFixed(2)}s`,
       `${item.sample_rate || 24000} Hz`,
       String(item.response_format || "mp3").toUpperCase(),
+      buildSimilarityBadge(item.speaker_similarity),
     ]);
 
     el.resultCard.hidden = false;
@@ -3019,6 +3021,53 @@ async function selectHistoryItem(item, { autoplay = true } = {}) {
     }
   } catch (err) {
     showToast(tr("history.playFailed", { msg: err.message }), true);
+  }
+}
+
+function loadHistoryIntoPlayground(item) {
+  let missingVoice = false;
+  if (item.is_voice_design) {
+    setPlaygroundMode("design", { persist: false, syncLangFromVoice: false });
+    if (el.pgDesignGender) {
+      el.pgDesignGender.value = item.gender || "";
+    }
+  } else {
+    const targetVoice = String(item.voice || "").trim().toLowerCase();
+    const matched = state.voices.find((v) => v.name.toLowerCase() === targetVoice);
+    if (matched) {
+      renderVoiceSelect();
+      el.ttsVoice.value = matched.name;
+      state.savedVoiceName = matched.name;
+    } else {
+      missingVoice = true;
+    }
+    setPlaygroundMode("profile", { persist: false, syncLangFromVoice: false });
+  }
+
+  if (item.language && Array.from(el.ttsLanguage.options).some((o) => o.value === item.language)) {
+    el.ttsLanguage.value = item.language;
+    state.hasSavedLanguage = true;
+  }
+  if (
+    item.response_format &&
+    Array.from(el.ttsFormat.options).some((o) => o.value === item.response_format)
+  ) {
+    el.ttsFormat.value = item.response_format;
+  }
+  el.ttsWithTimings.checked = Boolean(item.has_timings);
+  el.ttsInput.value = item.text || "";
+  el.ttsInstructions.value = item.instructions || "";
+
+  renderPresetChips();
+  syncSelectedVoiceCards();
+  syncInstructionsAvailability();
+  saveStudioPrefs();
+  el.ttsInput.focus();
+
+  if (missingVoice) {
+    showToast(tr("history.voiceMissing", { name: item.voice }), true);
+  } else {
+    showToast(tr("history.loadedToStudio"));
   }
 }
 
@@ -3081,6 +3130,14 @@ function renderHistoryList() {
     durBadge.textContent = `${Number(item.duration_sec || 0).toFixed(1)}s`;
     meta.appendChild(durBadge);
 
+    const simBadgeInfo = buildSimilarityBadge(item.speaker_similarity);
+    if (simBadgeInfo) {
+      const simBadge = document.createElement("span");
+      simBadge.className = `mono-badge ${simBadgeInfo.className}`;
+      simBadge.textContent = simBadgeInfo.text;
+      meta.appendChild(simBadge);
+    }
+
     const actions = document.createElement("div");
     actions.className = "history-item-actions";
 
@@ -3091,6 +3148,14 @@ function renderHistoryList() {
     });
     btnPlay.addEventListener("click", () => selectHistoryItem(item, { autoplay: true }));
     actions.appendChild(btnPlay);
+
+    const btnRetest = document.createElement("button");
+    btnRetest.type = "button";
+    setIconButton(btnRetest, "loadLeft", tr("history.loadToStudio"), {
+      className: "btn btn-secondary btn-icon",
+    });
+    btnRetest.addEventListener("click", () => loadHistoryIntoPlayground(item));
+    actions.appendChild(btnRetest);
 
     const btnPin = document.createElement("button");
     btnPin.type = "button";
@@ -3389,6 +3454,12 @@ function applyRuntimeSettingsData(data, { syncPlaygroundLang = false } = {}) {
   populateModelSelect(el.setBaseModel, presets.tts_base_model, data.tts_base_model);
   populateModelSelect(el.setDesignModel, presets.tts_voice_design_model, data.tts_voice_design_model);
   populateModelSelect(el.setWhisperModel, presets.whisper_model, data.whisper_model);
+  if (el.setNormalizeText) el.setNormalizeText.checked = Boolean(data.normalize_text);
+  if (el.setCloneTemperature) el.setCloneTemperature.value = String(data.temperature ?? 0.9);
+  if (el.setCloneTopP) el.setCloneTopP.value = String(data.top_p ?? 1.0);
+  if (el.setCloneRepPenalty) el.setCloneRepPenalty.value = String(data.repetition_penalty ?? 1.05);
+  syncClonePresetSelect();
+  syncPlaygroundClonePresetHint();
   renderStorageInfo(data.storage);
 }
 
@@ -3438,6 +3509,83 @@ async function switchDataRoot(targetPath, { copyExisting = false } = {}) {
   }
 }
 
+const CLONE_STABILITY_PRESETS = {
+  exaggerated: {
+    temperature: 1.15,
+    top_p: 1.0,
+    repetition_penalty: 1.05,
+  },
+  native: {
+    temperature: 0.9,
+    top_p: 1.0,
+    repetition_penalty: 1.05,
+  },
+  balanced: {
+    temperature: 0.8,
+    top_p: 0.95,
+    repetition_penalty: 1.1,
+  },
+  stable: {
+    temperature: 0.7,
+    top_p: 0.9,
+    repetition_penalty: 1.15,
+  },
+  strict: {
+    temperature: 0.4,
+    top_p: 0.8,
+    repetition_penalty: 1.22,
+  },
+};
+
+const CLONE_STABILITY_DEFAULTS = {
+  normalize_text: true,
+  ...CLONE_STABILITY_PRESETS.native,
+};
+
+function syncClonePresetSelect() {
+  if (!el.setClonePreset) return;
+  const cur = {
+    temperature: Number(el.setCloneTemperature?.value),
+    top_p: Number(el.setCloneTopP?.value),
+    repetition_penalty: Number(el.setCloneRepPenalty?.value),
+  };
+  const matched = Object.entries(CLONE_STABILITY_PRESETS).find(([, preset]) => (
+    Math.abs(cur.temperature - preset.temperature) < 1e-6 &&
+    Math.abs(cur.top_p - preset.top_p) < 1e-6 &&
+    Math.abs(cur.repetition_penalty - preset.repetition_penalty) < 1e-6
+  ));
+  el.setClonePreset.value = matched ? matched[0] : "custom";
+}
+
+function applyCloneStabilityPreset(key) {
+  const preset = CLONE_STABILITY_PRESETS[key];
+  if (!preset) return;
+  if (el.setCloneTemperature) el.setCloneTemperature.value = String(preset.temperature);
+  if (el.setCloneTopP) el.setCloneTopP.value = String(preset.top_p);
+  if (el.setCloneRepPenalty) el.setCloneRepPenalty.value = String(preset.repetition_penalty);
+  syncClonePresetSelect();
+  showToast(tr("settings.clonePresetApplied"));
+}
+
+async function handleResetCloneStability() {
+  if (!el.btnResetCloneStability) return;
+  el.btnResetCloneStability.disabled = true;
+  try {
+    const resp = await apiFetch("admin/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(CLONE_STABILITY_DEFAULTS),
+    });
+    const data = await resp.json();
+    applyRuntimeSettingsData(data);
+    showToast(tr("settings.resetCloneStabilityDone"));
+  } catch (err) {
+    showToast(tr("settings.saveFailed", { msg: err.message }), true);
+  } finally {
+    el.btnResetCloneStability.disabled = false;
+  }
+}
+
 async function handleSaveRuntimeSettings(e) {
   e.preventDefault();
   el.btnSaveSettings.disabled = true;
@@ -3451,6 +3599,10 @@ async function handleSaveRuntimeSettings(e) {
       whisper_model: el.setWhisperModel.value,
       idle_timeout_seconds: Number(el.setIdleTimeout.value),
       history_max_items: Number(el.setHistoryMax.value),
+      normalize_text: el.setNormalizeText ? Boolean(el.setNormalizeText.checked) : undefined,
+      temperature: el.setCloneTemperature ? Number(el.setCloneTemperature.value) : undefined,
+      top_p: el.setCloneTopP ? Number(el.setCloneTopP.value) : undefined,
+      repetition_penalty: el.setCloneRepPenalty ? Number(el.setCloneRepPenalty.value) : undefined,
     };
     const resp = await apiFetch("admin/settings", {
       method: "PUT",
@@ -3984,6 +4136,7 @@ async function initI18nUI() {
     renderVoicesList();
     renderHistoryList();
     renderPresetChips();
+    syncPlaygroundClonePresetHint();
     renderApiSnippets();
     if (state.runtimeSettings) {
       applyRuntimeSettingsData(state.runtimeSettings);
@@ -4129,6 +4282,18 @@ async function init() {
   }
 
   el.settingsForm.addEventListener("submit", handleSaveRuntimeSettings);
+  el.btnResetCloneStability?.addEventListener("click", handleResetCloneStability);
+  el.setClonePreset?.addEventListener("change", () => {
+    applyCloneStabilityPreset(el.setClonePreset.value);
+  });
+  for (const ctrl of [
+    el.setCloneTemperature,
+    el.setCloneTopP,
+    el.setCloneRepPenalty,
+  ]) {
+    ctrl?.addEventListener("change", syncClonePresetSelect);
+    ctrl?.addEventListener("input", syncClonePresetSelect);
+  }
   el.storageSwitchForm.addEventListener("submit", (e) => {
     e.preventDefault();
     switchDataRoot(el.setDataRoot.value.trim(), {
@@ -4154,18 +4319,6 @@ async function init() {
   el.pgTabDesign.addEventListener("click", () => setPlaygroundMode("design"));
   el.pgTabProfile.addEventListener("click", () => setPlaygroundMode("profile"));
   el.pgDesignGender.addEventListener("change", saveStudioPrefs);
-  el.ttsVoiceMode?.addEventListener("change", () => {
-    state.savedVoiceMode = el.ttsVoiceMode.value || "";
-    renderVoiceSelect("");
-    state.savedVoiceName = el.ttsVoice.value || "";
-    const chosen = state.voices.find((v) => v.name === el.ttsVoice.value);
-    if (chosen && chosen.language) {
-      el.ttsLanguage.value = chosen.language;
-      state.hasSavedLanguage = true;
-      renderPresetChips();
-    }
-    saveStudioPrefs();
-  });
   el.ttsVoice.addEventListener("change", () => {
     state.savedVoiceName = el.ttsVoice.value || "";
     const chosen = state.voices.find((v) => v.name === el.ttsVoice.value);
