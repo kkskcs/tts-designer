@@ -9,13 +9,15 @@ Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호�
 
 [English Documentation](./README.md)
 
+![tts-designer Voice Studio](./docs/images/studio-ko.png)
+
 ## 핵심 특징
 
-`tts-designer`는 무거운 데스크톱 앱 대신 외부 앱, 영상 자동화, AI 에이전트 연동에 초점을 맞춘 로컬 TTS 서버입니다.
-- 자막 싱크와 영상 파이프라인에 바로 쓸 수 있는 음성 + 단어 타임스탬프 일체형 API (`POST /v1/audio/speech-with-timings`)
-- Voice Studio에서 검증 후 잠근 보이스만 외부 앱에 노출하는 배포 잠금 및 필터/페이징 카탈로그 (`GET /v1/voices?published=true&ready=true`)
-- 16GB Apple Silicon RAM 환경에 맞춘 단일 TTS 모델 슬롯, `IDLE_TIMEOUT_SECONDS` 자동 해제, 새 요청 시 취소되는 `POST /v1/unload` (`mode="if_idle"`) 지연 언로드
-- 빌드 과정 없는 순수 Python + 정적 웹 UI, 파일 기반 `DATA_ROOT` 및 `.zip` 내보내기/가져오기, 에이전트용 공개 전용 `/openapi.json`과 `/llms.txt`
+`tts-designer`는 무료 로컬 Voice Studio와 OpenAI 호환 TTS 서버를 함께 제공해, 일상적인 음성 제작부터 영상 자동화·에이전트 연동까지 무거운 데스크톱 앱 없이 바로 활용할 수 있습니다.
+- **브라우저에서 완결되는 보이스 제작**: 자연어 지시문(`VoiceDesign`)으로 새 목소리를 설계하거나 마이크 녹음·오디오 업로드 후 듀얼 핸들 파형 트리밍과 `mlx-whisper` 대본 인식을 거쳐 클로닝 프로필로 바로 저장할 수 있습니다.
+- **편리한 TTS 플레이그라운드 & 라이브러리**: 단어별 클릭 재생이 가능한 타임스탬프, 생성 기록 관리, 검색·필터·태그, `.zip` 내보내기/가져오기를 한 화면에서 제공합니다.
+- **자동화용 HTTP API & 배포 잠금**: 자막 싱크·영상 파이프라인용 음성 + 단어 타임스탬프 일체형 API(`POST /v1/audio/speech-with-timings`), OpenAI 호환 `POST /v1/audio/speech`, 검증 후 잠근 보이스만 노출하는 카탈로그(`GET /v1/voices?published=true&ready=true`)를 지원합니다.
+- **16GB Apple Silicon RAM 제어 & 투명한 로컬 구성**: 단일 TTS 모델 슬롯, `IDLE_TIMEOUT_SECONDS` 자동 해제, 새 요청 시 취소되는 `POST /v1/unload` (`mode="if_idle"`) 지연 언로드, 파일 기반 `DATA_ROOT`, 에이전트용 `/openapi.json` · `/llms.txt`를 제공합니다.
 
 ## 주요 기능
 
@@ -25,6 +27,8 @@ Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호�
 - 브라우저 마이크 녹음이나 오디오 업로드 후 듀얼 핸들 파형으로 구간을 자르고 `mlx-whisper`로 대본을 자동 인식합니다.
 - 보이스 프로필을 `.zip`으로 내보내고 가져올 수 있으며, 생성 기록(`history`) 관리와 클로닝 보이스 저장을 지원합니다.
 - UI 언어는 영어가 기본이며 한국어가 함께 들어 있고, JSON 언어 팩을 추가할 수 있습니다.
+
+![생성 결과, 단어 타임스탬프 및 생성 기록](./docs/images/result-ko.png)
 
 외부 앱 연동용 HTTP API는 다음 엔드포인트를 제공합니다.
 - `POST /v1/audio/speech`: OpenAI SDK와 호환되는 음성 스트림 생성
@@ -118,6 +122,7 @@ uv run tts-designer speak "안녕하세요, 로컬 TTS 테스트입니다." --vo
 |---|---|---|---|
 | `TTS_HOST` | `127.0.0.1` | `.env`, CLI | 기본적으로 로컬호스트에만 바인딩됩니다. Docker(`host.docker.internal`)나 LAN 접속이 필요하면 `0.0.0.0`으로 설정합니다. |
 | `TTS_PORT` | `8880` | `.env`, CLI | HTTP 서버 포트입니다. |
+| `TTS_ROOT_PATH` | `""` (빈 값) | `.env`, CLI (`--root-path`) | 서브패스 리버스 프록시(예: `/tts`) 뒤에서 서비스할 때 사용하는 선택형 URL prefix입니다. `X-Forwarded-Prefix` / `X-Script-Name` 헤더도 자동 인식합니다. |
 | `DEFAULT_LANGUAGE` | `English` | `.env`, 설정 탭 | 요청에 `language`를 생략했을 때 사용할 기본 합성 언어(`English`, `Korean`, `Japanese`, `Chinese`, `Auto`)입니다. |
 | `TTS_CUSTOM_VOICE_MODEL`, `TTS_BASE_MODEL`, `TTS_VOICE_DESIGN_MODEL`, `WHISPER_MODEL` | 8-bit / 4-bit MLX | `.env`, 설정 탭 | CustomVoice, 보이스 클로닝, VoiceDesign, Whisper에 사용할 Hugging Face 모델 ID입니다. 설정 탭에서 모델을 바꾸면 현재 RAM 모델을 내리고 다음 요청 시 새 모델을 받습니다. |
 | `IDLE_TIMEOUT_SECONDS` | `300` | `.env`, 설정 탭 | 마지막 요청 이후 모델이 유휴 상태일 때 RAM에서 자동 해제할 대기 시간(초)입니다(`0`이면 자동 해제 안 함). |

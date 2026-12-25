@@ -9,13 +9,15 @@
 
 [한국어 문서 (Korean)](./README.ko.md)
 
+![tts-designer Voice Studio](./docs/images/studio-en.png)
+
 ## Why tts-designer
 
-`tts-designer` focuses on serving external apps, video automation, and AI agents from a local Mac without desktop-app bloat:
-- Single-call speech plus word timestamps (`POST /v1/audio/speech-with-timings`) for subtitle sync and automated video pipelines.
-- Publish-locked voice catalog (`GET /v1/voices?published=true&ready=true`) so voices are auditioned in Voice Studio, locked against accidental edits, and consumed cleanly by external apps.
-- Practical 16GB Apple Silicon RAM control: one active TTS model slot, `IDLE_TIMEOUT_SECONDS` auto-unload, and `POST /v1/unload` (`mode="if_idle"`) deferred unloading that cancels if a new request arrives.
-- Lightweight, transparent setup: pure Python plus a no-build static web UI, file-based `DATA_ROOT` with `.zip` export/import, and a public-only `/openapi.json` plus `/llms.txt` for AI agents.
+`tts-designer` pairs an interactive local Voice Studio with an OpenAI-compatible TTS server—zero cloud fees, no desktop-app bloat, and ready for both everyday speech generation and automated pipelines:
+- **End-to-end voice creation in the browser**: design new voices from natural-language prompts (`VoiceDesign`), record or upload audio, trim segments with dual waveform handles, auto-transcribe with `mlx-whisper`, and save reusable clone profiles.
+- **Practical TTS playground & voice library**: audition speech with clickable word-level playback, browse generation history, search/filter/tag profiles, and share portable `.zip` voice packs.
+- **Automation-ready HTTP API & publish lock**: single-call speech + word timestamps (`POST /v1/audio/speech-with-timings`), OpenAI-compatible `POST /v1/audio/speech`, and publish-locked profiles (`GET /v1/voices?published=true&ready=true`) so external apps only see vetted voices.
+- **16GB Apple Silicon RAM control & transparent local setup**: one active TTS model slot, `IDLE_TIMEOUT_SECONDS` auto-unload, deferred `POST /v1/unload` (`mode="if_idle"`), file-based `DATA_ROOT`, and `/openapi.json` + `/llms.txt` for AI agents.
 
 ## Features
 
@@ -25,6 +27,8 @@ The built-in Voice Studio web UI (`/`) covers voice creation and testing:
 - Record from a microphone or upload audio, trim segments with dual waveform handles, and auto-transcribe with `mlx-whisper`.
 - Export and import profiles as portable `.zip` archives, inspect generation history, and save generated audio directly as a clone voice.
 - Switch UI languages at runtime (English by default, Korean included, and custom JSON packs supported).
+
+![Generation Result, Word Timestamps, and History](./docs/images/result-en.png)
 
 The HTTP API serves external applications:
 - `POST /v1/audio/speech` provides OpenAI-compatible audio synthesis.
@@ -118,6 +122,7 @@ Server binding and storage paths can be configured in `.env` (created by `./scri
 |---|---|---|---|
 | `TTS_HOST` | `127.0.0.1` | `.env`, CLI | Binds to localhost only by default. Set `0.0.0.0` for Docker (`host.docker.internal`) or LAN access. |
 | `TTS_PORT` | `8880` | `.env`, CLI | HTTP server port. |
+| `TTS_ROOT_PATH` | `""` (empty) | `.env`, CLI (`--root-path`) | Optional URL prefix when served behind a subpath reverse proxy (e.g. `/tts`). `X-Forwarded-Prefix` / `X-Script-Name` headers are also detected automatically. |
 | `DEFAULT_LANGUAGE` | `English` | `.env`, Settings | Default synthesis language when requests omit `language` (`English`, `Korean`, `Japanese`, `Chinese`, `Auto`). |
 | `TTS_CUSTOM_VOICE_MODEL`, `TTS_BASE_MODEL`, `TTS_VOICE_DESIGN_MODEL`, `WHISPER_MODEL` | 8-bit / 4-bit MLX | `.env`, Settings | Hugging Face model IDs for CustomVoice, Voice Cloning, VoiceDesign, and Whisper. Changing a model in Settings unloads the active RAM model so the new one downloads on the next request. |
 | `IDLE_TIMEOUT_SECONDS` | `300` | `.env`, Settings | Seconds of inactivity before cached models unload from RAM (`0` disables auto-unload). |
