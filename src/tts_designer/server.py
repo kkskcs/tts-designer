@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import html
 import io
 import json
 import os
@@ -17,9 +18,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from tts_designer.audio import (
@@ -28,7 +30,7 @@ from tts_designer.audio import (
     convert_to_reference_wav,
     trim_audio_to_reference_wav,
 )
-from tts_designer.config import Settings, get_settings
+from tts_designer.config import Settings, get_settings, normalize_root_path
 from tts_designer.engine import TTSEngine
 from tts_designer.history import HistoryStore
 from tts_designer.manager import ModelManager
@@ -155,6 +157,34 @@ def _default_reveal_path(path: Path, select_file: bool) -> None:
         subprocess.Popen(["xdg-open", str(target)])
 
 
+class _ForwardedPrefixMiddleware:
+    """ASGI middleware that resolves proxy prefix into scope['root_path']."""
+
+    def __init__(self, app: object, default_root_path: str = "") -> None:
+        self.app = app
+        self.default_root_path = normalize_root_path(default_root_path)
+
+    async def __call__(self, scope: dict, receive: object, send: object) -> None:
+        if scope.get("type") in ("http", "websocket"):
+            header_val: str | None = None
+            script_name_val: str | None = None
+            for raw_name, raw_value in scope.get("headers", ()):
+                name_low = raw_name.decode("latin-1").lower()
+                if name_low == "x-forwarded-prefix" and header_val is None:
+                    header_val = raw_value.decode("latin-1")
+                elif name_low == "x-script-name" and script_name_val is None:
+                    script_name_val = raw_value.decode("latin-1")
+
+            header_prefix = normalize_root_path(header_val or script_name_val)
+            scope_root = normalize_root_path(scope.get("root_path", ""))
+            effective = header_prefix or scope_root or self.default_root_path
+            if effective != scope.get("root_path", ""):
+                scope = dict(scope)
+                scope["root_path"] = effective
+
+        await self.app(scope, receive, send)
+
+
 def create_app(
     settings: Settings | None = None,
     manager: ModelManager | None = None,
@@ -213,6 +243,9 @@ def create_app(
         title="tts-designer",
         version="0.1.0",
         description="Local Apple Silicon OpenAI-compatible TTS server (Qwen3-TTS + mlx-whisper)",
+        docs_url=None,
+        redoc_url=None,
+        servers=[{"url": "."}],
         openapi_tags=[
             {
                 "name": "TTS API",
@@ -236,6 +269,10 @@ def create_app(
             "X-History-Id",
         ],
     )
+    application.add_middleware(
+        _ForwardedPrefixMiddleware,
+        default_root_path=cfg.tts_root_path,
+    )
 
     static_dir = Path(__file__).resolve().parent / "static"
     static_dir.mkdir(parents=True, exist_ok=True)
@@ -243,18 +280,23 @@ def create_app(
 
     import yaml
 
-    def _avatar_url(profile: VoiceProfile) -> str | None:
+    def _request_root_path(request: Request) -> str:
+        return normalize_root_path(request.scope.get("root_path", ""))
+
+    def _avatar_url(profile: VoiceProfile, root_path: str = "") -> str | None:
         if not profile.avatar:
             return None
         avatar_path = reg.resolve_avatar_path(profile.avatar, profile.name)
         if not avatar_path.is_file():
             return None
-        return f"/voices/{profile.name}/avatar?v={int(avatar_path.stat().st_mtime)}"
+        return f"{root_path}/voices/{profile.name}/avatar?v={int(avatar_path.stat().st_mtime)}"
 
-    def _sample_audio_url(profile: VoiceProfile, has_ref: bool) -> str | None:
-        return f"/voices/{profile.name}/sample" if has_ref else None
+    def _sample_audio_url(
+        profile: VoiceProfile, has_ref: bool, root_path: str = ""
+    ) -> str | None:
+        return f"{root_path}/voices/{profile.name}/sample" if has_ref else None
 
-    def _to_voice_detail(profile: VoiceProfile) -> VoiceDetail:
+    def _to_voice_detail(profile: VoiceProfile, root_path: str = "") -> VoiceDetail:
         ready, error = reg.is_ready(profile)
         has_ref = bool(
             profile.ref_audio and reg.resolve_ref_audio_path(profile.ref_audio, profile.name).is_file()
@@ -270,8 +312,8 @@ def create_app(
             ready=ready,
             error=error,
             has_ref_audio=has_ref,
-            sample_audio_url=_sample_audio_url(profile, has_ref),
-            avatar_url=_avatar_url(profile),
+            sample_audio_url=_sample_audio_url(profile, has_ref, root_path=root_path),
+            avatar_url=_avatar_url(profile, root_path=root_path),
             tags=list(profile.tags),
             favorite=profile.favorite,
             published=profile.published,
@@ -305,12 +347,78 @@ def create_app(
         locales.sort(key=lambda item: (0 if item["code"] == "en" else 1, item["code"]))
         return {"locales": locales}
 
+    def _render_index_html(request: Request, route_path: str) -> HTMLResponse:
+        raw_html = (static_dir / "index.html").read_text(encoding="utf-8")
+        root_path = _request_root_path(request)
+        escaped_root = html.escape(root_path, quote=True)
+        escaped_route = html.escape(route_path, quote=True)
+        if root_path:
+            raw_html = raw_html.replace(
+                '<meta name="app-root-path" content="">',
+                f'<base href="{escaped_root}/">\n  <meta name="app-root-path" content="{escaped_root}">',
+                1,
+            )
+        raw_html = raw_html.replace(
+            '<meta name="app-route" content="">',
+            f'<meta name="app-route" content="{escaped_route}">',
+            1,
+        )
+        return HTMLResponse(content=raw_html)
+
+    @application.get("/docs", include_in_schema=False)
+    async def custom_swagger_ui_html(request: Request) -> HTMLResponse:
+        root_path = _request_root_path(request)
+        openapi_url = f"{root_path}/openapi.json" if root_path else "openapi.json"
+        return get_swagger_ui_html(
+            openapi_url=openapi_url,
+            title=f"{application.title} - Swagger UI",
+        )
+
+    @application.get("/docs/", include_in_schema=False)
+    async def custom_swagger_ui_html_slash(request: Request) -> HTMLResponse:
+        root_path = _request_root_path(request)
+        openapi_url = f"{root_path}/openapi.json" if root_path else "../openapi.json"
+        return get_swagger_ui_html(
+            openapi_url=openapi_url,
+            title=f"{application.title} - Swagger UI",
+        )
+
+    @application.get("/redoc", include_in_schema=False)
+    async def custom_redoc_html(request: Request) -> HTMLResponse:
+        root_path = _request_root_path(request)
+        openapi_url = f"{root_path}/openapi.json" if root_path else "openapi.json"
+        return get_redoc_html(
+            openapi_url=openapi_url,
+            title=f"{application.title} - ReDoc",
+        )
+
+    @application.get("/redoc/", include_in_schema=False)
+    async def custom_redoc_html_slash(request: Request) -> HTMLResponse:
+        root_path = _request_root_path(request)
+        openapi_url = f"{root_path}/openapi.json" if root_path else "../openapi.json"
+        return get_redoc_html(
+            openapi_url=openapi_url,
+            title=f"{application.title} - ReDoc",
+        )
+
     @application.get("/", include_in_schema=False)
+    async def index(request: Request) -> HTMLResponse:
+        return _render_index_html(request, "/")
+
     @application.get("/studio", include_in_schema=False)
+    @application.get("/studio/", include_in_schema=False)
+    async def index_studio(request: Request) -> HTMLResponse:
+        return _render_index_html(request, "/studio")
+
     @application.get("/api", include_in_schema=False)
+    @application.get("/api/", include_in_schema=False)
+    async def index_api(request: Request) -> HTMLResponse:
+        return _render_index_html(request, "/api")
+
     @application.get("/settings", include_in_schema=False)
-    async def index() -> FileResponse:
-        return FileResponse(static_dir / "index.html")
+    @application.get("/settings/", include_in_schema=False)
+    async def index_settings(request: Request) -> HTMLResponse:
+        return _render_index_html(request, "/settings")
 
     @application.get("/llms.txt", include_in_schema=False)
     async def llms_txt() -> PlainTextResponse:
@@ -412,7 +520,7 @@ def create_app(
             ]
         )
 
-    def _to_voice_info(profile: VoiceProfile) -> VoiceInfo:
+    def _to_voice_info(profile: VoiceProfile, root_path: str = "") -> VoiceInfo:
         ready, error = reg.is_ready(profile)
         has_ref = bool(
             profile.ref_audio and reg.resolve_ref_audio_path(profile.ref_audio, profile.name).is_file()
@@ -428,8 +536,8 @@ def create_app(
             ready=ready,
             error=error,
             has_ref_audio=has_ref,
-            sample_audio_url=_sample_audio_url(profile, has_ref),
-            avatar_url=_avatar_url(profile),
+            sample_audio_url=_sample_audio_url(profile, has_ref, root_path=root_path),
+            avatar_url=_avatar_url(profile, root_path=root_path),
             tags=list(profile.tags),
             favorite=profile.favorite,
             published=profile.published,
@@ -443,6 +551,7 @@ def create_app(
         summary="List, filter, sort, and paginate voice profiles",
     )
     async def list_voices(
+        request: Request,
         limit: int = Query(default=20, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
         sort: Literal["newest", "oldest", "name_asc", "name_desc"] = Query(default="newest"),
@@ -459,8 +568,9 @@ def create_app(
     ) -> VoicesResponse:
         if force_reload:
             reg.reload()
+        root_path = _request_root_path(request)
         indexed: list[tuple[int, VoiceInfo]] = [
-            (idx, _to_voice_info(profile))
+            (idx, _to_voice_info(profile, root_path=root_path))
             for idx, profile in enumerate(reg.list_profiles())
         ]
 
@@ -556,12 +666,12 @@ def create_app(
         tags=["TTS API"],
         summary="Get a single voice profile by ID",
     )
-    async def get_voice_catalog_item(name: str) -> VoiceInfo:
+    async def get_voice_catalog_item(name: str, request: Request) -> VoiceInfo:
         try:
             profile = reg.resolve(name)
         except VoiceNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        return _to_voice_info(profile)
+        return _to_voice_info(profile, root_path=_request_root_path(request))
 
     def _record_history(
         request: SpeechRequest,
@@ -753,12 +863,12 @@ def create_app(
         response_model=VoiceDetail,
         include_in_schema=False,
     )
-    async def admin_get_voice(name: str) -> VoiceDetail:
+    async def admin_get_voice(name: str, request: Request) -> VoiceDetail:
         try:
             profile = reg.get_profile(name)
         except VoiceNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        return _to_voice_detail(profile)
+        return _to_voice_detail(profile, root_path=_request_root_path(request))
 
     def _clean_tags(raw_tags: list[str]) -> list[str]:
         seen: set[str] = set()
@@ -833,20 +943,24 @@ def create_app(
         response_model=VoiceDetail,
         include_in_schema=False,
     )
-    async def admin_upsert_voice(payload: VoiceUpsertRequest) -> VoiceDetail:
+    async def admin_upsert_voice(
+        payload: VoiceUpsertRequest, request: Request
+    ) -> VoiceDetail:
         profile = _build_voice_profile(payload)
         try:
             saved = reg.upsert_profile(profile)
         except VoiceConfigurationError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        return _to_voice_detail(saved)
+        return _to_voice_detail(saved, root_path=_request_root_path(request))
 
     @application.put(
         "/admin/voices/{name}",
         response_model=VoiceDetail,
         include_in_schema=False,
     )
-    async def admin_update_voice(name: str, payload: VoiceUpsertRequest) -> VoiceDetail:
+    async def admin_update_voice(
+        name: str, payload: VoiceUpsertRequest, request: Request
+    ) -> VoiceDetail:
         try:
             existing = reg.get_profile(name)
         except VoiceNotFoundError as exc:
@@ -886,7 +1000,7 @@ def create_app(
             saved = reg.upsert_profile(profile)
         except VoiceConfigurationError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        return _to_voice_detail(saved)
+        return _to_voice_detail(saved, root_path=_request_root_path(request))
 
     @application.patch(
         "/admin/voices/{name}/favorite",
@@ -895,6 +1009,7 @@ def create_app(
     )
     async def admin_toggle_favorite(
         name: str,
+        request: Request,
         payload: VoiceFavoriteRequest | None = None,
     ) -> VoiceDetail:
         try:
@@ -903,7 +1018,7 @@ def create_app(
             )
         except VoiceNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        return _to_voice_detail(updated)
+        return _to_voice_detail(updated, root_path=_request_root_path(request))
 
     @application.patch(
         "/admin/voices/{name}/publish",
@@ -912,6 +1027,7 @@ def create_app(
     )
     async def admin_toggle_publish(
         name: str,
+        request: Request,
         payload: VoicePublishRequest | None = None,
     ) -> VoiceDetail:
         try:
@@ -922,7 +1038,7 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
         except VoiceConfigurationError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        return _to_voice_detail(updated)
+        return _to_voice_detail(updated, root_path=_request_root_path(request))
 
     @application.post("/admin/voices/{name}/reveal", include_in_schema=False)
     async def admin_reveal_voice(name: str) -> dict[str, object]:
@@ -1026,6 +1142,7 @@ def create_app(
         include_in_schema=False,
     )
     async def admin_import_voice(
+        request: Request,
         response: Response,
         file: UploadFile = File(...),
         new_name: str | None = Form(None),
@@ -1241,7 +1358,7 @@ def create_app(
         saved = reg.upsert_profile(profile)
         if target_name != orig_target_name:
             response.headers["X-Original-Voice-Name"] = orig_target_name
-        return _to_voice_detail(saved)
+        return _to_voice_detail(saved, root_path=_request_root_path(request))
 
     @application.delete(
         "/admin/voices/{name}",
@@ -1264,6 +1381,7 @@ def create_app(
     )
     async def admin_duplicate_voice(
         name: str,
+        request: Request,
         payload: VoiceDuplicateRequest | None = None,
     ) -> VoiceDetail:
         try:
@@ -1366,7 +1484,7 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
         except VoiceConfigurationError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        return _to_voice_detail(duplicated)
+        return _to_voice_detail(duplicated, root_path=_request_root_path(request))
 
     @application.post(
         "/admin/voices/{name}/ref-audio",
@@ -1460,6 +1578,7 @@ def create_app(
     )
     async def admin_upload_avatar(
         name: str,
+        request: Request,
         file: UploadFile = File(...),
     ) -> AvatarUploadResponse:
         _ensure_not_published(name)
@@ -1478,10 +1597,11 @@ def create_app(
             pass
 
         avatar_path = reg.resolve_avatar_path(rel_path, resolved_name)
+        root_path = _request_root_path(request)
         return AvatarUploadResponse(
             voice=resolved_name,
             avatar=rel_path,
-            avatar_url=f"/voices/{resolved_name}/avatar?v={int(avatar_path.stat().st_mtime)}",
+            avatar_url=f"{root_path}/voices/{resolved_name}/avatar?v={int(avatar_path.stat().st_mtime)}",
         )
 
     @application.delete(
@@ -1521,6 +1641,7 @@ def create_app(
     )
     async def admin_clip_voice(
         name: str,
+        request: Request,
         file: UploadFile | None = File(None),
         source_voice: str | None = Form(None),
         source_history_id: str | None = Form(None),
@@ -1619,7 +1740,7 @@ def create_app(
             tags=_clean_tags(tags.split(",")) if tags else [],
         )
         saved = reg.upsert_profile(profile)
-        return _to_voice_detail(saved)
+        return _to_voice_detail(saved, root_path=_request_root_path(request))
 
     @application.post(
         "/admin/transcribe",
@@ -1719,8 +1840,15 @@ def create_app(
         response_model=HistoryListResponse,
         include_in_schema=False,
     )
-    async def admin_list_history() -> HistoryListResponse:
-        return HistoryListResponse(items=hist_store.list_items(), max_items=cfg.history_max_items)
+    async def admin_list_history(request: Request) -> HistoryListResponse:
+        root_path = _request_root_path(request)
+        items = hist_store.list_items()
+        if root_path:
+            items = [
+                item.model_copy(update={"audio_url": f"{root_path}{item.audio_url}"})
+                for item in items
+            ]
+        return HistoryListResponse(items=items, max_items=cfg.history_max_items)
 
     @application.get("/history/{item_id}/audio", include_in_schema=False)
     async def get_history_audio(item_id: str) -> FileResponse:

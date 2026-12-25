@@ -7,6 +7,27 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def normalize_root_path(raw: str | None) -> str:
+    """Normalize an ASGI/reverse-proxy root path prefix, rejecting unsafe values."""
+    if raw is None or not isinstance(raw, str):
+        return ""
+    candidate = raw.strip()
+    if "," in candidate:
+        candidate = next((part.strip() for part in candidate.split(",") if part.strip()), "")
+    if not candidate or candidate == "/":
+        return ""
+    if "://" in candidate or candidate.startswith("//"):
+        return ""
+    if any(ch in candidate for ch in ('<', '>', '"', "'", '\\', '?', '#')) or any(
+        ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in candidate
+    ):
+        return ""
+    parts = [seg for seg in candidate.split("/") if seg]
+    if not parts or any(seg in (".", "..") for seg in parts):
+        return ""
+    return "/" + "/".join(parts)
+
+
 class Settings(BaseSettings):
     """Runtime configuration loaded from environment and `.env`."""
 
@@ -18,6 +39,7 @@ class Settings(BaseSettings):
 
     tts_host: str = "127.0.0.1"
     tts_port: int = 8880
+    tts_root_path: str = ""
 
     tts_custom_voice_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
     tts_base_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
@@ -38,6 +60,13 @@ class Settings(BaseSettings):
     runtime_settings_path: Path = Path("voices/runtime.yaml")
     storage_state_path: Path = Path(".run/storage.yaml")
     project_root: Path = Path(__file__).resolve().parents[2]
+
+    @field_validator("tts_root_path", mode="before")
+    @classmethod
+    def _normalize_tts_root_path(cls, value: object) -> str:
+        if value is None:
+            return ""
+        return normalize_root_path(str(value))
 
     @field_validator("data_root", "model_cache_dir", mode="before")
     @classmethod

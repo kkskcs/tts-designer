@@ -1,6 +1,7 @@
 /* Lightweight client-side i18n loader (English default, extensible via static/locales/*.json) */
 (() => {
   const STORAGE_KEY = "tts-designer:lang";
+  const toAppUrl = (p) => (typeof window.appUrl === "function" ? window.appUrl(p) : p);
   let currentLang = localStorage.getItem(STORAGE_KEY) || "en";
   let messages = {};
   let fallbackMessages = {};
@@ -12,7 +13,7 @@
 
   async function fetchLocale(code) {
     try {
-      const res = await fetch(`/static/locales/${encodeURIComponent(code)}.json?_t=${Date.now()}`);
+      const res = await fetch(toAppUrl(`static/locales/${encodeURIComponent(code)}.json?_t=${Date.now()}`));
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -81,7 +82,7 @@
 
   async function getAvailableLocales() {
     try {
-      const res = await fetch("/admin/locales");
+      const res = await fetch(toAppUrl("admin/locales"));
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.locales) && data.locales.length > 0) {

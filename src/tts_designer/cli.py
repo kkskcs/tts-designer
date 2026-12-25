@@ -13,7 +13,7 @@ import typer
 import uvicorn
 
 from tts_designer.audio import AudioFormat
-from tts_designer.config import get_settings
+from tts_designer.config import get_settings, normalize_root_path
 from tts_designer.engine import TTSEngine
 from tts_designer.manager import ModelManager
 from tts_designer.schemas import SpeechRequest, SpeechWithTimingsRequest
@@ -30,14 +30,24 @@ app = typer.Typer(
 def serve(
     host: Optional[str] = typer.Option(None, help="Bind host (defaults to TTS_HOST)."),
     port: Optional[int] = typer.Option(None, help="Bind port (defaults to TTS_PORT)."),
+    root_path: Optional[str] = typer.Option(
+        None,
+        "--root-path",
+        help="URL path prefix when served behind a reverse proxy (defaults to TTS_ROOT_PATH).",
+    ),
     reload: bool = typer.Option(False, help="Enable uvicorn auto-reload for development."),
 ) -> None:
     """Start the FastAPI TTS server."""
     settings = get_settings()
+    effective_root_path = normalize_root_path(
+        root_path if root_path is not None else settings.tts_root_path
+    )
     uvicorn.run(
         "tts_designer.server:app",
         host=host or settings.tts_host,
         port=port or settings.tts_port,
+        root_path=effective_root_path,
+        proxy_headers=True,
         reload=reload,
     )
 

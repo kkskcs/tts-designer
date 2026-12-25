@@ -148,8 +148,14 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "auth-dialog" not in r.text
         assert "tts-designer" in r.text
         assert "https://github.com/kkskcs/tts-designer" in r.text
-        assert "/llms.txt" in r.text
-        assert "/static/i18n.js" in r.text
+        assert 'href="static/app.css"' in r.text
+        assert 'src="static/i18n.js"' in r.text
+        assert 'src="static/app.js"' in r.text
+        assert 'href="docs"' in r.text
+        assert 'href="llms.txt"' in r.text
+        assert "/static/" not in r.text
+        assert 'href="/docs"' not in r.text
+        assert 'href="/llms.txt"' not in r.text
         assert "set-ui-lang" in r.text
         assert "set-default-language" in r.text
         assert "btn-expand-scripts" in r.text
@@ -186,6 +192,8 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
 
         i18n_js = client.get("/static/i18n.js")
         assert i18n_js.status_code == 200
+        assert 'fetch("/' not in i18n_js.text
+        assert '"/static/' not in i18n_js.text
         en_loc = client.get("/static/locales/en.json")
         ko_loc = client.get("/static/locales/ko.json")
         assert en_loc.status_code == 200
@@ -219,9 +227,12 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "supertonic" not in js.text.lower()
         assert "pushState" in js.text
         assert "popstate" in js.text
+        assert 'fetch("/' not in js.text
+        assert 'apiFetch("/' not in js.text
+        assert 'apiFetch(`/' not in js.text
 
-        for path in ("/studio", "/api", "/settings"):
-            tab_page = client.get(path)
+        for path in ("/studio", "/studio/", "/api", "/api/", "/settings", "/settings/"):
+            tab_page = client.get(path, follow_redirects=False)
             assert tab_page.status_code == 200
             assert "tab-btn-studio" in tab_page.text
 
@@ -1641,3 +1652,130 @@ voices:
             files={"file": ("bad.zip", b"not-a-zip", "application/zip")},
         )
         assert bad_zip.status_code == 400
+
+
+def test_reverse_proxy_subpath_and_root_path_support(tmp_path: Path) -> None:
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+        b"\x00\x00\x00\rIDATx\x9cc`\x00\x00\x00\x02\x00\x01H\xaf\xa4q"
+        b"\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    client = _build_admin_client(tmp_path)
+    with client:
+        # 1. Strip-prefix proxy without X-Forwarded-Prefix
+        r_root = client.get("/")
+        assert r_root.status_code == 200
+        assert "<base " not in r_root.text
+        assert '<meta name="app-root-path" content="">' in r_root.text
+        assert '<meta name="app-route" content="/">' in r_root.text
+
+        docs_rel = client.get("/docs")
+        assert docs_rel.status_code == 200
+        assert "url: 'openapi.json'" in docs_rel.text
+
+        docs_slash = client.get("/docs/")
+        assert docs_slash.status_code == 200
+        assert "url: '../openapi.json'" in docs_slash.text
+
+        schema_rel = client.get("/openapi.json")
+        assert schema_rel.status_code == 200
+        assert schema_rel.json()["servers"] == [{"url": "."}]
+
+        # 2. Reverse proxy with X-Forwarded-Prefix / X-Script-Name
+        for hdrs in (
+            {"X-Forwarded-Prefix": "/tts"},
+            {"X-Forwarded-Prefix": "/tts/"},
+            {"X-Forwarded-Prefix": "/tts, /tts"},
+            {"X-Script-Name": "/tts"},
+        ):
+            r_page = client.get("/", headers=hdrs)
+            assert r_page.status_code == 200
+            assert '<base href="/tts/">' in r_page.text
+            assert '<meta name="app-root-path" content="/tts">' in r_page.text
+            assert '<meta name="app-route" content="/">' in r_page.text
+
+        r_nested = client.get("/api/", headers={"X-Forwarded-Prefix": "/a/b/tts/"})
+        assert r_nested.status_code == 200
+        assert '<base href="/a/b/tts/">' in r_nested.text
+        assert '<meta name="app-root-path" content="/a/b/tts">' in r_nested.text
+        assert '<meta name="app-route" content="/api">' in r_nested.text
+
+        r_settings = client.get("/settings", headers={"X-Forwarded-Prefix": "/tts"})
+        assert r_settings.status_code == 200
+        assert '<meta name="app-route" content="/settings">' in r_settings.text
+
+        for doc_path in ("/docs", "/docs/"):
+            r_docs = client.get(doc_path, headers={"X-Forwarded-Prefix": "/tts"})
+            assert r_docs.status_code == 200
+            assert "url: '/tts/openapi.json'" in r_docs.text
+
+        r_redoc = client.get("/redoc", headers={"X-Forwarded-Prefix": "/tts"})
+        assert r_redoc.status_code == 200
+        assert "/tts/openapi.json" in r_redoc.text
+
+        r_schema = client.get("/openapi.json", headers={"X-Forwarded-Prefix": "/tts"})
+        assert r_schema.status_code == 200
+        assert r_schema.json()["servers"][0] == {"url": "/tts"}
+
+        # 3. Voice & avatar & history URLs include proxy prefix when forwarded
+        up_av = client.post(
+            "/admin/voices/sohee/avatar",
+            files={"file": ("photo.png", png_bytes, "image/png")},
+            headers={"X-Forwarded-Prefix": "/tts"},
+        )
+        assert up_av.status_code == 200
+        assert up_av.json()["avatar_url"].startswith("/tts/voices/sohee/avatar")
+
+        v_list = client.get("/v1/voices", headers={"X-Forwarded-Prefix": "/tts"})
+        assert v_list.status_code == 200
+        sohee_item = [v for v in v_list.json()["voices"] if v["name"] == "sohee"][0]
+        assert sohee_item["avatar_url"].startswith("/tts/voices/sohee/avatar")
+
+        # 4. Unsafe X-Forwarded-Prefix headers are sanitized to empty
+        for bad_prefix in (
+            "//evil.com",
+            "https://evil.com/tts",
+            '/tts"><script>alert(1)</script>',
+            "/../etc",
+        ):
+            r_bad = client.get("/", headers={"X-Forwarded-Prefix": bad_prefix})
+            assert r_bad.status_code == 200
+            assert "<base " not in r_bad.text
+            assert '<meta name="app-root-path" content="">' in r_bad.text
+
+    # 5. Explicit Settings(tts_root_path="/tts") supports both stripped and unstripped paths
+    rt_dir = tmp_path / "rt_app"
+    rt_dir.mkdir()
+    profiles = rt_dir / "profiles.yaml"
+    profiles.write_text(
+        "voices:\n  sohee:\n    mode: custom_voice\n    speaker: Sohee\n    language: Korean\n",
+        encoding="utf-8",
+    )
+    settings_rt = Settings(
+        _env_file=None,
+        tts_root_path="/tts/",
+        voices_config_path=profiles,
+        presets_config_path=rt_dir / "presets.yaml",
+        history_dir=rt_dir / "history",
+        runtime_settings_path=rt_dir / "runtime.yaml",
+        project_root=rt_dir,
+        idle_timeout_seconds=0.0,
+    )
+    assert settings_rt.tts_root_path == "/tts"
+    mgr_rt = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda mid: {"id": mid},
+        cache_clearer=lambda: None,
+    )
+    app_rt = create_app(
+        settings=settings_rt,
+        manager=mgr_rt,
+        registry=VoiceRegistry(profiles, rt_dir),
+    )
+    with TestClient(app_rt) as client_rt:
+        for path in ("/", "/health", "/v1/voices", "/tts/", "/tts/health", "/tts/v1/voices", "/tts/api/"):
+            resp = client_rt.get(path, follow_redirects=False)
+            assert resp.status_code == 200, f"Unexpected status for {path}: {resp.status_code}"
+        assert '<base href="/tts/">' in client_rt.get("/").text
+        assert '<base href="/tts/">' in client_rt.get("/tts/api/").text

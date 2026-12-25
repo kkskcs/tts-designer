@@ -388,8 +388,31 @@ function showToast(message, isError = false) {
   setTimeout(() => toast.remove(), 4000);
 }
 
+function getBasePath() {
+  return window.__TTS_BASE_PATH__ || "";
+}
+
+function appUrl(path) {
+  if (typeof window.appUrl === "function") return window.appUrl(path);
+  const str = String(path == null ? "" : path);
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(str)) return str;
+  const base = getBasePath();
+  const clean = str.replace(/^\/+/, "");
+  return clean ? `${base}/${clean}` : `${base}/`;
+}
+
+function getRelativeAppPath(pathname = location.pathname) {
+  const base = getBasePath();
+  let p = pathname || "/";
+  if (base && (p === base || p.startsWith(`${base}/`))) {
+    p = p.slice(base.length) || "/";
+  }
+  const clean = p.replace(/\/+$/, "");
+  return clean || "/";
+}
+
 async function apiFetch(url, options = {}) {
-  const resp = await fetch(url, options);
+  const resp = await fetch(appUrl(url), options);
   if (!resp.ok) {
     let detail = tr("common.requestFailed", { status: resp.status });
     try {
@@ -583,7 +606,7 @@ function scheduleNextPoll(delayMs) {
 
 async function refreshActivity() {
   try {
-    const resp = await fetch("/admin/activity");
+    const resp = await fetch(appUrl("admin/activity"));
     if (!resp.ok) return null;
     const data = await resp.json();
     renderCacheBadges(data.cached_models);
@@ -596,7 +619,7 @@ async function refreshActivity() {
 
 async function refreshHealth() {
   try {
-    const resp = await fetch("/health");
+    const resp = await fetch(appUrl("health"));
     if (!resp.ok) throw new Error("unhealthy");
     const data = await resp.json();
 
@@ -643,8 +666,8 @@ async function refreshHealth() {
 async function loadVoices({ forceReload = false, notify = false } = {}) {
   try {
     const url = forceReload
-      ? "/v1/voices?all=true&force_reload=true"
-      : "/v1/voices?all=true";
+      ? "v1/voices?all=true&force_reload=true"
+      : "v1/voices?all=true";
     const resp = await apiFetch(url);
     const data = await resp.json();
     state.voices = (data.voices || []).map((v, i) => ({ ...v, _idx: i }));
@@ -1135,7 +1158,7 @@ function getFilteredVoices() {
 
 async function duplicateVoice(name) {
   try {
-    const resp = await apiFetch(`/admin/voices/${encodeURIComponent(name)}/duplicate`, {
+    const resp = await apiFetch(`admin/voices/${encodeURIComponent(name)}/duplicate`, {
       method: "POST",
     });
     const dup = await resp.json();
@@ -1236,7 +1259,7 @@ function syncFilterUI(shownCount, totalCount) {
 
 async function toggleFavoriteVoice(name) {
   try {
-    const resp = await apiFetch(`/admin/voices/${encodeURIComponent(name)}/favorite`, {
+    const resp = await apiFetch(`admin/voices/${encodeURIComponent(name)}/favorite`, {
       method: "PATCH",
     });
     const updated = await resp.json();
@@ -1250,7 +1273,7 @@ async function toggleFavoriteVoice(name) {
 
 async function togglePublishVoice(name) {
   try {
-    const resp = await apiFetch(`/admin/voices/${encodeURIComponent(name)}/publish`, {
+    const resp = await apiFetch(`admin/voices/${encodeURIComponent(name)}/publish`, {
       method: "PATCH",
     });
     const updated = await resp.json();
@@ -1270,7 +1293,7 @@ async function togglePublishVoice(name) {
 
 async function revealVoiceInFinder(name) {
   try {
-    await apiFetch(`/admin/voices/${encodeURIComponent(name)}/reveal`, { method: "POST" });
+    await apiFetch(`admin/voices/${encodeURIComponent(name)}/reveal`, { method: "POST" });
   } catch (err) {
     showToast(tr("voices.revealFailed", { msg: err.message }), true);
   }
@@ -1278,7 +1301,7 @@ async function revealVoiceInFinder(name) {
 
 async function exportVoiceProfile(name) {
   try {
-    const resp = await apiFetch(`/admin/voices/${encodeURIComponent(name)}/export`);
+    const resp = await apiFetch(`admin/voices/${encodeURIComponent(name)}/export`);
     const blob = await resp.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1297,7 +1320,7 @@ async function importVoiceArchive(file) {
   try {
     const fd = new FormData();
     fd.append("file", file, file.name);
-    const resp = await apiFetch("/admin/voices/import", { method: "POST", body: fd });
+    const resp = await apiFetch("admin/voices/import", { method: "POST", body: fd });
     const imported = await resp.json();
     const origName = resp.headers.get("X-Original-Voice-Name");
     state.page = 1;
@@ -1430,7 +1453,7 @@ function renderVoicesList() {
     avatarBox.className = v.published ? "voice-avatar is-published" : "voice-avatar";
     if (v.avatar_url) {
       const img = document.createElement("img");
-      img.src = v.avatar_url;
+      img.src = appUrl(v.avatar_url);
       img.alt = v.display_name || v.name;
       avatarBox.appendChild(img);
     } else {
@@ -1695,7 +1718,7 @@ async function playReferenceAudio(name) {
   syncRefPlayButtons();
 
   try {
-    const resp = await apiFetch(`/admin/voices/${encodeURIComponent(name)}/ref-audio`);
+    const resp = await apiFetch(`admin/voices/${encodeURIComponent(name)}/ref-audio`);
     if (state.refAudioVoice !== name) return;
 
     const blob = await resp.blob();
@@ -1909,7 +1932,7 @@ async function handleGenerateSubmit(e) {
     }
 
     if (withTimings) {
-      const resp = await apiFetch("/v1/audio/speech-with-timings", {
+      const resp = await apiFetch("v1/audio/speech-with-timings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -1956,7 +1979,7 @@ async function handleGenerateSubmit(e) {
       ]);
       renderWordTokens(data.words || []);
     } else {
-      const resp = await apiFetch("/v1/audio/speech", {
+      const resp = await apiFetch("v1/audio/speech", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -2028,7 +2051,7 @@ function updateAvatarPreview(url, fallbackText) {
   const label = (fallbackText || "?").trim();
   el.vfAvatarFallback.textContent = label ? label.slice(0, 2).toUpperCase() : "?";
   if (url) {
-    el.vfAvatarImg.src = url;
+    el.vfAvatarImg.src = appUrl(url);
     el.vfAvatarImg.hidden = false;
     el.vfAvatarFallback.hidden = true;
     el.btnRemoveAvatar.hidden = false;
@@ -2111,7 +2134,7 @@ async function openVoiceDialog(editName = null) {
   if (editName) {
     setVoiceDialogMode("edit");
     try {
-      const resp = await apiFetch(`/admin/voices/${encodeURIComponent(editName)}`);
+      const resp = await apiFetch(`admin/voices/${encodeURIComponent(editName)}`);
       const v = await resp.json();
       el.voiceDialogTitle.textContent = tr("voiceModal.editTitle", {
         name: v.display_name || v.name,
@@ -2136,7 +2159,7 @@ async function openVoiceDialog(editName = null) {
       updateAvatarPreview(v.avatar_url || null, v.display_name || v.name);
       if (v.has_ref_audio) {
         el.btnAutoTranscribe.disabled = false;
-        el.vfRefPreview.src = `/admin/voices/${encodeURIComponent(editName)}/ref-audio?v=${Date.now()}`;
+        el.vfRefPreview.src = appUrl(`admin/voices/${encodeURIComponent(editName)}/ref-audio?v=${Date.now()}`);
         el.vfRefPreview.hidden = false;
       }
     } catch (err) {
@@ -2222,7 +2245,7 @@ async function openDuplicateVoiceDialog(sourceName) {
   el.duplicateForm.reset();
 
   try {
-    const resp = await apiFetch(`/admin/voices/${encodeURIComponent(sourceName)}`);
+    const resp = await apiFetch(`admin/voices/${encodeURIComponent(sourceName)}`);
     const v = await resp.json();
     state.dupSourceVoice = v;
 
@@ -2259,7 +2282,7 @@ async function openDuplicateVoiceDialog(sourceName) {
       el.dupCustomSection.hidden = true;
       el.dupRefStatus.textContent = tr("dup.keepOriginal");
 
-      const refResp = await apiFetch(`/admin/voices/${encodeURIComponent(sourceName)}/ref-audio`);
+      const refResp = await apiFetch(`admin/voices/${encodeURIComponent(sourceName)}/ref-audio`);
       const refBlob = await refResp.blob();
       state.dupAudioBlob = refBlob;
       state.dupPreviewUrl = URL.createObjectURL(refBlob);
@@ -2446,7 +2469,7 @@ async function handleAutoTranscribe() {
 
     if (!audioBlob && el.vfName.value.trim()) {
       const refResp = await apiFetch(
-        `/admin/voices/${encodeURIComponent(el.vfName.value.trim())}/ref-audio`
+        `admin/voices/${encodeURIComponent(el.vfName.value.trim())}/ref-audio`
       );
       audioBlob = await refResp.blob();
     }
@@ -2462,7 +2485,7 @@ async function handleAutoTranscribe() {
       fd.append("end_sec", String(Number(el.vfTrimEnd.value)));
     }
 
-    const resp = await apiFetch("/admin/transcribe", { method: "POST", body: fd });
+    const resp = await apiFetch("admin/transcribe", { method: "POST", body: fd });
     const data = await resp.json();
     el.vfRefText.value = data.text || "";
     showToast(tr("voiceModal.transcribeDone", { dur: data.duration_sec.toFixed(1) }));
@@ -2531,7 +2554,7 @@ async function handleSaveVoice(e) {
         : null);
 
     if (state.editingVoiceName) {
-      await apiFetch(`/admin/voices/${encodeURIComponent(state.editingVoiceName)}`, {
+      await apiFetch(`admin/voices/${encodeURIComponent(state.editingVoiceName)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -2545,7 +2568,7 @@ async function handleSaveVoice(e) {
           fd.append("start_sec", String(Number(el.vfTrimStart.value)));
           fd.append("end_sec", String(Number(el.vfTrimEnd.value)));
         }
-        const upResp = await apiFetch(`/admin/voices/${encodeURIComponent(name)}/ref-audio`, {
+        const upResp = await apiFetch(`admin/voices/${encodeURIComponent(name)}/ref-audio`, {
           method: "POST",
           body: fd,
         });
@@ -2553,7 +2576,7 @@ async function handleSaveVoice(e) {
         payload.ref_audio = upData.ref_audio;
       }
 
-      await apiFetch("/admin/voices", {
+      await apiFetch("admin/voices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -2563,12 +2586,12 @@ async function handleSaveVoice(e) {
     if (state.pendingAvatarFile) {
       const avFd = new FormData();
       avFd.append("file", state.pendingAvatarFile, state.pendingAvatarFile.name);
-      await apiFetch(`/admin/voices/${encodeURIComponent(name)}/avatar`, {
+      await apiFetch(`admin/voices/${encodeURIComponent(name)}/avatar`, {
         method: "POST",
         body: avFd,
       });
     } else if (state.pendingAvatarRemove) {
-      await apiFetch(`/admin/voices/${encodeURIComponent(name)}/avatar`, {
+      await apiFetch(`admin/voices/${encodeURIComponent(name)}/avatar`, {
         method: "DELETE",
       }).catch(() => {});
     }
@@ -2602,7 +2625,7 @@ el.deleteDialog.addEventListener("close", async () => {
 
   if (action !== "confirm" || !target) return;
   try {
-    await apiFetch(`/admin/voices/${encodeURIComponent(target)}`, {
+    await apiFetch(`admin/voices/${encodeURIComponent(target)}`, {
       method: "DELETE",
     });
     showToast(tr("delete.done", { name: target }));
@@ -2614,13 +2637,13 @@ el.deleteDialog.addEventListener("close", async () => {
 
 /* ---------- Tab Switching & Studio Collapse ---------- */
 const TAB_PATHS = {
-  studio: "/",
-  api: "/api",
-  settings: "/settings",
+  studio: "",
+  api: "api",
+  settings: "settings",
 };
 
 function tabFromLocation() {
-  const path = location.pathname.replace(/\/+$/, "") || "/";
+  const path = getRelativeAppPath(location.pathname);
   if (path === "/api") return "api";
   if (path === "/settings") return "settings";
   if (path === "/studio" || path === "/") {
@@ -2650,7 +2673,7 @@ function switchTab(tabName, { push = true } = {}) {
     panel.hidden = !active;
   }
 
-  const targetPath = TAB_PATHS[valid];
+  const targetPath = appUrl(TAB_PATHS[valid]);
   if (push && location.pathname !== targetPath) {
     history.pushState({ tab: valid }, "", targetPath);
   } else if (!push && (location.pathname !== targetPath || location.hash)) {
@@ -2701,7 +2724,7 @@ function setResultDrawerOpen(open) {
 /* ---------- Studio Persistent History ---------- */
 async function loadHistory() {
   try {
-    const resp = await apiFetch("/admin/history");
+    const resp = await apiFetch("admin/history");
     const data = await resp.json();
     state.history = Array.isArray(data.items) ? data.items : [];
     renderHistoryList();
@@ -2758,7 +2781,7 @@ async function selectHistoryItem(item, { autoplay = true } = {}) {
 
     if (item.has_timings) {
       try {
-        const tResp = await apiFetch(`/admin/history/${encodeURIComponent(item.id)}/timings`);
+        const tResp = await apiFetch(`admin/history/${encodeURIComponent(item.id)}/timings`);
         const tData = await tResp.json();
         state.lastTimingsPayload = tData;
         el.btnDownloadTimings.hidden = false;
@@ -2793,7 +2816,7 @@ async function selectHistoryItem(item, { autoplay = true } = {}) {
 
 async function deleteHistoryItem(itemId) {
   try {
-    await apiFetch(`/admin/history/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+    await apiFetch(`admin/history/${encodeURIComponent(itemId)}`, { method: "DELETE" });
     if (state.activeHistoryId === itemId) state.activeHistoryId = null;
     await loadHistory();
   } catch (err) {
@@ -2804,7 +2827,7 @@ async function deleteHistoryItem(itemId) {
 async function clearAllHistory() {
   if (!state.history.length) return;
   try {
-    await apiFetch("/admin/history", { method: "DELETE" });
+    await apiFetch("admin/history", { method: "DELETE" });
     state.activeHistoryId = null;
     await loadHistory();
     showToast(tr("history.cleared"));
@@ -2871,7 +2894,7 @@ function renderHistoryList() {
 
     const linkDownload = document.createElement("a");
     linkDownload.className = "btn btn-secondary btn-icon";
-    linkDownload.href = item.audio_url;
+    linkDownload.href = appUrl(item.audio_url);
     linkDownload.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
     linkDownload.innerHTML = ICONS.fileAudio;
     linkDownload.dataset.tooltip = tr("result.downloadAudio");
@@ -2886,7 +2909,7 @@ function renderHistoryList() {
       });
       btnDownTimings.addEventListener("click", async () => {
         try {
-          const resp = await apiFetch(`/admin/history/${encodeURIComponent(item.id)}/timings`);
+          const resp = await apiFetch(`admin/history/${encodeURIComponent(item.id)}/timings`);
           const tData = await resp.json();
           const blob = new Blob([JSON.stringify(tData, null, 2)], { type: "application/json" });
           const url = URL.createObjectURL(blob);
@@ -2945,7 +2968,7 @@ function getApiBaseUrl() {
     const port = location.port || "8880";
     return `http://host.docker.internal:${port}`;
   }
-  return location.origin;
+  return `${location.origin}${getBasePath()}`;
 }
 
 function buildCatalogQueryString({ includeForceReload = false } = {}) {
@@ -2996,7 +3019,7 @@ curl -sS -X POST "${baseUrl}/v1/unload" \\
   updateCatalogCurlSnippet();
   const qs = buildCatalogQueryString({ includeForceReload: forceReload });
   try {
-    const resp = await apiFetch(`/v1/voices${qs}`);
+    const resp = await apiFetch(`v1/voices${qs}`);
     const data = await resp.json();
     el.apiCatalogJson.textContent = JSON.stringify(data, null, 2);
   } catch (err) {
@@ -3163,7 +3186,7 @@ function applyRuntimeSettingsData(data, { syncPlaygroundLang = false } = {}) {
 
 async function loadRuntimeSettings({ syncPlaygroundLang = false } = {}) {
   try {
-    const resp = await apiFetch("/admin/settings");
+    const resp = await apiFetch("admin/settings");
     const data = await resp.json();
     applyRuntimeSettingsData(data, { syncPlaygroundLang });
   } catch (err) {
@@ -3175,7 +3198,7 @@ async function switchDataRoot(targetPath, { copyExisting = false } = {}) {
   el.btnSwitchDataRoot.disabled = true;
   el.btnResetDataRoot.disabled = true;
   try {
-    const resp = await apiFetch("/admin/storage/switch", {
+    const resp = await apiFetch("admin/storage/switch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -3231,7 +3254,7 @@ async function handleSaveRuntimeSettings(e) {
       idle_timeout_seconds: Number(el.setIdleTimeout.value),
       history_max_items: Number(el.setHistoryMax.value),
     };
-    const resp = await apiFetch("/admin/settings", {
+    const resp = await apiFetch("admin/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -3253,7 +3276,7 @@ async function saveModelCacheDir(value) {
   el.btnSaveModelCache.disabled = true;
   el.btnResetModelCache.disabled = true;
   try {
-    const resp = await apiFetch("/admin/settings", {
+    const resp = await apiFetch("admin/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model_cache_dir: String(value || "").trim() }),
@@ -3273,7 +3296,7 @@ async function saveModelCacheDir(value) {
 /* ---------- Presets Management ---------- */
 async function loadPresets() {
   try {
-    const resp = await apiFetch("/admin/presets");
+    const resp = await apiFetch("admin/presets");
     const data = await resp.json();
     state.presets = {
       scripts: Array.isArray(data.scripts) ? data.scripts : [],
@@ -3570,7 +3593,7 @@ async function handleSavePreset(e) {
   e.preventDefault();
   const kind = el.pfKind.value || "scripts";
   const endpoint =
-    kind === "scripts" ? "/admin/presets/scripts" : "/admin/presets/voice-designs";
+    kind === "scripts" ? "admin/presets/scripts" : "admin/presets/voice-designs";
   const body =
     kind === "scripts"
       ? {
@@ -3611,8 +3634,8 @@ async function handleSavePreset(e) {
 async function handleDeletePreset(kind, id) {
   const endpoint =
     kind === "scripts"
-      ? `/admin/presets/scripts/${encodeURIComponent(id)}`
-      : `/admin/presets/voice-designs/${encodeURIComponent(id)}`;
+      ? `admin/presets/scripts/${encodeURIComponent(id)}`
+      : `admin/presets/voice-designs/${encodeURIComponent(id)}`;
   try {
     const resp = await apiFetch(endpoint, { method: "DELETE" });
     if (!resp.ok) {
@@ -3825,7 +3848,7 @@ async function init() {
 
   el.btnUnload.addEventListener("click", async () => {
     try {
-      const resp = await apiFetch("/admin/unload", { method: "POST" });
+      const resp = await apiFetch("admin/unload", { method: "POST" });
       const data = await resp.json();
       showToast(data.unloaded ? tr("status.unloaded") : tr("status.noModelLoaded"));
       refreshHealth();
@@ -4577,7 +4600,7 @@ async function handleSubmitDuplicate(e) {
   }
 
   try {
-    const resp = await apiFetch(`/admin/voices/${encodeURIComponent(src.name)}/duplicate`, {
+    const resp = await apiFetch(`admin/voices/${encodeURIComponent(src.name)}/duplicate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -4643,7 +4666,7 @@ function setupDuplicateDialog() {
       if (state.dupSourceVoice.language) fd.append("language", state.dupSourceVoice.language);
       fd.append("start_sec", String(Number(el.dupTrimStart.value)));
       fd.append("end_sec", String(Number(el.dupTrimEnd.value)));
-      const resp = await apiFetch("/admin/transcribe", { method: "POST", body: fd });
+      const resp = await apiFetch("admin/transcribe", { method: "POST", body: fd });
       const data = await resp.json();
       el.dupRefText.value = data.text || "";
       showToast(tr("voiceModal.transcribeDone", { dur: data.duration_sec.toFixed(1) }));
@@ -4774,7 +4797,7 @@ async function handleSubmitSaveClone(e) {
       fd.append("auto_transcribe", "false");
     }
 
-    const upResp = await apiFetch(`/admin/voices/${encodeURIComponent(name)}/ref-audio`, {
+    const upResp = await apiFetch(`admin/voices/${encodeURIComponent(name)}/ref-audio`, {
       method: "POST",
       body: fd,
     });
@@ -4806,7 +4829,7 @@ async function handleSubmitSaveClone(e) {
       avatar: null,
     };
 
-    await apiFetch("/admin/voices", {
+    await apiFetch("admin/voices", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -4869,7 +4892,7 @@ function setupSaveCloneDialog() {
       if (state.scMeta.language) fd.append("language", state.scMeta.language);
       fd.append("start_sec", String(Number(el.scTrimStart.value)));
       fd.append("end_sec", String(Number(el.scTrimEnd.value)));
-      const resp = await apiFetch("/admin/transcribe", { method: "POST", body: fd });
+      const resp = await apiFetch("admin/transcribe", { method: "POST", body: fd });
       const data = await resp.json();
       el.scRefText.value = data.text || "";
       showToast(tr("voiceModal.transcribeDone", { dur: data.duration_sec.toFixed(1) }));
