@@ -82,6 +82,7 @@ const state = {
     voice_designs: [],
   },
   isGenerating: false,
+  lastActivityLogKey: null,
 };
 
 const el = {
@@ -550,7 +551,7 @@ function renderProgressPanel(data) {
     el.progressPct.hidden = true;
   }
 
-  const sModel = ["downloading_tts", "loading_tts", "unloading"].includes(stage);
+  const sModel = ["preparing", "downloading_tts", "loading_tts", "unloading"].includes(stage);
   const sSynth = ["synthesizing", "encoding"].includes(stage);
   const sWhisper = ["downloading_whisper", "aligning_whisper", "transcribing"].includes(stage);
 
@@ -578,6 +579,13 @@ function renderCacheBadges(cached) {
 
 function renderActivityLogs(logs) {
   if (!Array.isArray(logs)) return;
+  const key =
+    logs.length === 0
+      ? "empty"
+      : `${logs.length}|${logs[0].time}|${logs[logs.length - 1].time}|${logs[logs.length - 1].message}`;
+  if (key === state.lastActivityLogKey) return;
+  state.lastActivityLogKey = key;
+
   el.activityLogList.textContent = "";
   if (logs.length === 0) {
     const empty = document.createElement("div");
@@ -586,7 +594,7 @@ function renderActivityLogs(logs) {
     el.activityLogList.appendChild(empty);
     return;
   }
-  for (const entry of [...logs].reverse()) {
+  for (const entry of logs) {
     const row = document.createElement("div");
     row.className = "activity-row";
     const t = document.createElement("span");
@@ -598,6 +606,10 @@ function renderActivityLogs(logs) {
     row.appendChild(msg);
     el.activityLogList.appendChild(row);
   }
+  el.activityLogList.scrollTop = el.activityLogList.scrollHeight;
+  requestAnimationFrame(() => {
+    el.activityLogList.scrollTop = el.activityLogList.scrollHeight;
+  });
 }
 
 function scheduleNextPoll(delayMs) {
@@ -2906,6 +2918,11 @@ function syncLogPanel() {
   const label = state.logOpen ? tr("log.collapse") : tr("log.expand");
   el.btnToggleLog.dataset.tooltip = label;
   el.btnToggleLog.setAttribute("aria-label", label);
+  if (state.logOpen) {
+    requestAnimationFrame(() => {
+      el.activityLogList.scrollTop = el.activityLogList.scrollHeight;
+    });
+  }
 }
 
 function setResultDrawerOpen(open) {
@@ -3981,6 +3998,7 @@ async function initI18nUI() {
       applyRuntimeSettingsData(state.runtimeSettings);
     }
     updateBrowserStorageBadge();
+    if (state.lastActivityLogKey === "empty") state.lastActivityLogKey = null;
     refreshHealth();
     refreshActivity();
   });

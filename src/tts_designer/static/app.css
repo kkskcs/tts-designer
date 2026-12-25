@@ -162,6 +162,7 @@ body {
 
 .dot.is-busy {
   background: var(--warn);
+  animation: stagePulse 1.4s ease-in-out infinite;
 }
 
 .dot.is-err {
@@ -1535,6 +1536,9 @@ select:user-invalid {
 }
 
 .stage-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 600;
   padding: 3px 9px;
@@ -1543,17 +1547,38 @@ select:user-invalid {
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--fg-muted);
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
 }
 
 .stage-step.is-active {
   background: var(--accent-solid);
   border-color: var(--accent-solid);
   color: #ffffff;
+  animation: stagePulse 1.6s ease-in-out infinite;
+}
+
+.stage-step.is-active::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  animation: tts-spin 0.75s linear infinite;
+  flex-shrink: 0;
 }
 
 .stage-step.is-done {
   border-color: var(--ok);
   color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, var(--surface));
+}
+
+.stage-step.is-done::before {
+  content: "✓";
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 1;
 }
 
 .progress-detail-row {
@@ -1563,17 +1588,102 @@ select:user-invalid {
   gap: 8px;
 }
 
+.progress-detail-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.progress-spinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent-solid) 25%, transparent);
+  border-top-color: var(--accent-solid);
+  animation: tts-spin 0.75s linear infinite;
+}
+
 .progress-detail {
   font-size: 13px;
   font-weight: 600;
   color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .progress-panel progress {
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
   height: 8px;
+  border: 0;
   border-radius: 999px;
-  accent-color: var(--accent);
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent-solid) 16%, var(--surface));
+  accent-color: var(--accent-solid);
+}
+
+.progress-panel progress::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--accent-solid) 16%, var(--surface));
+  border-radius: 999px;
+}
+
+.progress-panel progress::-webkit-progress-value {
+  background: var(--accent-solid);
+  border-radius: 999px;
+  transition: width 220ms ease;
+}
+
+.progress-panel progress::-moz-progress-bar {
+  background: var(--accent-solid);
+  border-radius: 999px;
+  transition: width 220ms ease;
+}
+
+.progress-panel progress:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 0%,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 30%,
+    var(--accent-solid) 50%,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 70%,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 100%
+  );
+  background-size: 220% 100%;
+  animation: progressIndeterminate 1.35s ease-in-out infinite;
+}
+
+.progress-panel progress:indeterminate::-moz-progress-bar {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 0%,
+    var(--accent-solid) 50%,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 100%
+  );
+  background-size: 220% 100%;
+  animation: progressIndeterminate 1.35s ease-in-out infinite;
+}
+
+@keyframes stagePulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-solid) 42%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent-solid) 0%, transparent);
+  }
+}
+
+@keyframes progressIndeterminate {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
 }
 
 /* Activity Log & Cache Badges */

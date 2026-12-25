@@ -1,6 +1,6 @@
 # tts-designer
 
-Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호환 TTS 서버입니다. Qwen3-TTS (`mlx-audio`)로 즉석 Voice Design, 기본 스피커(`CustomVoice`), 보이스 클로닝(`Base`) 음성을 생성하고, `mlx-whisper`로 단어별 타임스탬프까지 함께 추출합니다.
+Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호환 TTS 서버입니다. Qwen3-TTS (`mlx-audio`)로 즉석 Voice Design, 기본 스피커(`CustomVoice`), 클론 보이스(`Base`) 음성을 생성하고, `mlx-whisper`로 단어별 타임스탬프까지 함께 추출합니다.
 
 ![Platform: macOS Apple Silicon](https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1E293B?style=flat)
 ![Engine: Qwen3-TTS + mlx-whisper](https://img.shields.io/badge/Engine-Qwen3--TTS%20%2B%20mlx--whisper-0F766E?style=flat)
@@ -13,19 +13,20 @@ Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호�
 
 ## 핵심 특징
 
-`tts-designer`는 무료 로컬 Voice Studio와 OpenAI 호환 TTS 서버를 함께 제공해, 일상적인 음성 제작부터 영상 자동화·에이전트 연동까지 무거운 데스크톱 앱 없이 바로 활용할 수 있습니다.
-- **브라우저에서 완결되는 보이스 제작**: 자연어 지시문(`VoiceDesign`)으로 새 목소리를 설계하거나 마이크 녹음·오디오 업로드 후 듀얼 핸들 파형 트리밍과 `mlx-whisper` 대본 인식을 거쳐 클로닝 프로필로 바로 저장할 수 있습니다.
-- **편리한 TTS 플레이그라운드 & 라이브러리**: 단어별 클릭 재생이 가능한 타임스탬프, 생성 기록 관리, 검색·필터·태그, `.zip` 내보내기/가져오기를 한 화면에서 제공합니다.
-- **자동화용 HTTP API & 배포 잠금**: 자막 싱크·영상 파이프라인용 음성 + 단어 타임스탬프 일체형 API(`POST /v1/audio/speech-with-timings`), OpenAI 호환 `POST /v1/audio/speech`, 검증 후 잠근 보이스만 노출하는 카탈로그(`GET /v1/voices?published=true&ready=true`)를 지원합니다.
-- **16GB Apple Silicon RAM 제어 & 투명한 로컬 구성**: 단일 TTS 모델 슬롯, `IDLE_TIMEOUT_SECONDS` 자동 해제, 새 요청 시 취소되는 `POST /v1/unload` (`mode="if_idle"`) 지연 언로드, 파일 기반 `DATA_ROOT`, 에이전트용 `/openapi.json` · `/llms.txt`를 제공합니다.
+`tts-designer`는 로컬 Voice Studio와 OpenAI 호환 TTS 서버를 함께 제공해, 일상적인 대본 읽기부터 영상 자동화·에이전트 연동까지 무거운 데스크톱 앱 없이 내 Mac에서 바로 쓸 수 있습니다.
+
+- 자연어 지시문으로 새 목소리를 오디션(`Voice Design : 새 목소리 오디션`)하거나, 마이크 녹음·오디오 업로드 후 듀얼 핸들 파형 트리밍과 `mlx-whisper` 대본 인식을 거쳐 클론 보이스 프로필로 저장할 수 있습니다.
+- 저장한 보이스로 대본을 읽히고(`Profile Voice : 대본 읽기`), 단어별 클릭 재생, 생성 기록 관리, 검색·필터·태그, `.zip` 내보내기/가져오기를 한 화면에서 처리합니다.
+- 자막 싱크와 영상 파이프라인에는 음성 + 단어 타임스탬프 API(`POST /v1/audio/speech-with-timings`)와 OpenAI 호환 `POST /v1/audio/speech`를 쓰고, 외부 앱에는 배포 잠금된 보이스(`GET /v1/voices?published=true&ready=true`)만 노출합니다.
+- 16GB Apple Silicon 환경에 맞춰 단일 TTS 모델 슬롯, `IDLE_TIMEOUT_SECONDS` 자동 해제, 새 요청 시 취소되는 `POST /v1/unload` (`mode="if_idle"`) 지연 언로드, 파일 기반 `DATA_ROOT`, 에이전트용 `/openapi.json`과 `/llms.txt`를 제공합니다.
 
 ## 주요 기능
 
-내장 Voice Studio 웹 UI(`/`)에서 보이스 제작과 테스트를 처리합니다.
-- 자연어 지시문(`instructions`)으로 새 목소리를 즉석 설계하거나, 저장된 보이스 프로필로 음성과 클릭 가능한 단어 타임스탬프를 생성합니다.
-- 보이스 프로필 생성, 편집, 복제, 삭제, 즐겨찾기, 배포(`published`) 잠금, 아바타 이미지, 샘플 재생, 검색·필터·정렬·페이징을 지원합니다.
+내장 Voice Studio 웹 UI(`/`)에서 보이스 오디션, 프로필 관리, 대본 읽기를 처리합니다.
+- 자연어 지시문(`instructions`)으로 새 목소리를 오디션(`Voice Design : 새 목소리 오디션`)하거나, 저장된 보이스 프로필로 대본을 읽어(`Profile Voice : 대본 읽기`) 음성과 클릭 가능한 단어 타임스탬프를 생성합니다.
+- 보이스 프로필 생성, 편집, 복제, 삭제, 즐겨찾기, 배포(`published`) 잠금, 드래그앤드롭 아바타 이미지(자동 256×256 정사각형 크롭), 샘플 재생, 검색·필터·정렬·페이징을 지원합니다.
 - 브라우저 마이크 녹음이나 오디오 업로드 후 듀얼 핸들 파형으로 구간을 자르고 `mlx-whisper`로 대본을 자동 인식합니다.
-- 보이스 프로필을 `.zip`으로 내보내고 가져올 수 있으며, 생성 기록(`history`) 관리와 클로닝 보이스 저장을 지원합니다.
+- 보이스 프로필을 `.zip`으로 내보내고 가져올 수 있으며, 생성 기록(`history`) 관리와 클론 보이스 저장을 지원합니다.
 - UI 언어는 영어가 기본이며 한국어가 함께 들어 있고, JSON 언어 팩을 추가할 수 있습니다.
 
 ![생성 결과, 단어 타임스탬프 및 생성 기록](./docs/images/result-ko.png)
@@ -84,8 +85,8 @@ uv run tts-designer serve --host 127.0.0.1 --port 8880
 
 ### 3. 웹 UI 3단계 시작 가이드
 
-1. Voice Studio(`/`)에서 `저장된 보이스 프로필`의 기본 프로필(`English Standard`, `Calm Narrator`, `Korean Standard`)을 바로 눌러 테스트하거나, `Voice Design · 새 목소리 설계`에서 언어와 예시를 골라 음성 생성을 누릅니다. 처음 쓰는 모델은 이 시점에 자동으로 다운로드됩니다.
-2. 마음에 드는 톤을 고정해 계속 쓰고 싶다면 오른쪽 `결과 · 기록` 드로어를 열어 `클로닝 보이스로 저장`(구간 자르기 지원)을 누르거나, 보이스 프로필의 추가 버튼으로 5~15초 레퍼런스 음성을 녹음·업로드합니다.
+1. Voice Studio(`/`)에서 `Profile Voice : 대본 읽기`의 기본 프로필(`English Standard`, `Calm Narrator`, `Korean Standard`)을 바로 눌러 테스트하거나, `Voice Design : 새 목소리 오디션`에서 언어와 예시를 골라 음성 생성을 누릅니다. 처음 쓰는 모델은 이 시점에 자동으로 다운로드됩니다.
+2. 마음에 드는 톤을 고정해 계속 쓰고 싶다면 오른쪽 `결과 · 기록` 드로어를 열어 `클론 보이스로 저장`(구간 자르기 지원)을 누르거나, 보이스 프로필의 추가 버튼으로 5~15초 레퍼런스 음성을 녹음·업로드합니다.
 3. 외부 앱에서 쓸 보이스가 준비되면 카드 메뉴에서 배포하기를 눌러 편집·삭제를 잠그고 `GET /v1/voices?published=true&ready=true`로 노출합니다. TTS API 탭에서 해당 보이스용 `curl`과 Python 예제를 바로 복사할 수 있습니다.
 
 ### 4. CLI로 테스트
@@ -108,13 +109,13 @@ uv run tts-designer speak "안녕하세요, 로컬 TTS 테스트입니다." --vo
 | 모델 | 용도 | 권장 기본값 | 고속 / 경량 옵션 |
 |---|---|---|---|
 | `CustomVoice` | 내장 스피커(`Vivian`, `Sohee`, `Ryan` 등)를 사용하며 요청마다 `instructions`로 감정·톤 조절 가능 | `Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` | `Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit` |
-| `Base` (클로닝) | 5~15초 레퍼런스 음성 샘플의 톤을 그대로 복제(`instructions` 미적용, 일관된 고정 톤에 적합) | `Qwen3-TTS-12Hz-1.7B-Base-8bit` | `Qwen3-TTS-12Hz-0.6B-Base-8bit` |
-| `VoiceDesign` | 자연어 지시문(`instructions`)으로 새 가상 목소리를 설계해 들어본 뒤 클로닝 프로필로 저장할 때 사용 | `Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit` | 없음 (1.7B 단일) |
+| `Base` (클론 보이스) | 5~15초 레퍼런스 음성 샘플의 톤을 그대로 복제(`instructions` 미적용, 일관된 고정 톤에 적합) | `Qwen3-TTS-12Hz-1.7B-Base-8bit` | `Qwen3-TTS-12Hz-0.6B-Base-8bit` |
+| `VoiceDesign` | 자연어 지시문(`instructions`)으로 새 목소리를 오디션해 들어본 뒤 클론 보이스 프로필로 저장할 때 사용 | `Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit` | 없음 (1.7B 단일) |
 | `Whisper` | 생성 음성의 단어별 타임스탬프(`words`) 추출 및 레퍼런스 음성 대본 자동 인식 | `whisper-large-v3-turbo-q4` | `whisper-small-mlx` |
 
 ## 설정 및 UI 언어 팩
 
-### 주요 설정
+### 설정 항목
 
 서버 바인딩과 저장 경로는 `.env`(`./scripts/setup.sh`로 생성)에서 설정하며, 합성 및 모델 정책은 웹 UI 설정 탭에서 재시작 없이 바로 바꿀 수 있습니다.
 
@@ -124,7 +125,7 @@ uv run tts-designer speak "안녕하세요, 로컬 TTS 테스트입니다." --vo
 | `TTS_PORT` | `8880` | `.env`, CLI | HTTP 서버 포트입니다. |
 | `TTS_ROOT_PATH` | `""` (빈 값) | `.env`, CLI (`--root-path`) | 서브패스 리버스 프록시(예: `/tts`) 뒤에서 서비스할 때 사용하는 선택형 URL prefix입니다. `X-Forwarded-Prefix` / `X-Script-Name` 헤더도 자동 인식합니다. |
 | `DEFAULT_LANGUAGE` | `English` | `.env`, 설정 탭 | 요청에 `language`를 생략했을 때 사용할 기본 합성 언어(`English`, `Korean`, `Japanese`, `Chinese`, `Auto`)입니다. |
-| `TTS_CUSTOM_VOICE_MODEL`, `TTS_BASE_MODEL`, `TTS_VOICE_DESIGN_MODEL`, `WHISPER_MODEL` | 8-bit / 4-bit MLX | `.env`, 설정 탭 | CustomVoice, 보이스 클로닝, VoiceDesign, Whisper에 사용할 Hugging Face 모델 ID입니다. 설정 탭에서 모델을 바꾸면 현재 RAM 모델을 내리고 다음 요청 시 새 모델을 받습니다. |
+| `TTS_CUSTOM_VOICE_MODEL`, `TTS_BASE_MODEL`, `TTS_VOICE_DESIGN_MODEL`, `WHISPER_MODEL` | 8-bit / 4-bit MLX | `.env`, 설정 탭 | CustomVoice, 클론 보이스, VoiceDesign, Whisper에 사용할 Hugging Face 모델 ID입니다. 설정 탭에서 모델을 바꾸면 현재 RAM 모델을 내리고 다음 요청 시 새 모델을 받습니다. |
 | `IDLE_TIMEOUT_SECONDS` | `300` | `.env`, 설정 탭 | 마지막 요청 이후 모델이 유휴 상태일 때 RAM에서 자동 해제할 대기 시간(초)입니다(`0`이면 자동 해제 안 함). |
 | `HISTORY_MAX_ITEMS` | `30` | 설정 탭 | 생성 기록 최대 보관 개수입니다. |
 | `DATA_ROOT` | `./data` | `.env`, 설정 탭 | `voices/`와 `history/`가 저장되는 루트 폴더입니다. 설정 탭에서 경로를 바꾸면 재시작 없이 즉시 리로드됩니다. |

@@ -13,17 +13,18 @@
 
 ## Why tts-designer
 
-`tts-designer` pairs an interactive local Voice Studio with an OpenAI-compatible TTS server—zero cloud fees, no desktop-app bloat, and ready for both everyday speech generation and automated pipelines:
-- **End-to-end voice creation in the browser**: design new voices from natural-language prompts (`VoiceDesign`), record or upload audio, trim segments with dual waveform handles, auto-transcribe with `mlx-whisper`, and save reusable clone profiles.
-- **Practical TTS playground & voice library**: audition speech with clickable word-level playback, browse generation history, search/filter/tag profiles, and share portable `.zip` voice packs.
-- **Automation-ready HTTP API & publish lock**: single-call speech + word timestamps (`POST /v1/audio/speech-with-timings`), OpenAI-compatible `POST /v1/audio/speech`, and publish-locked profiles (`GET /v1/voices?published=true&ready=true`) so external apps only see vetted voices.
-- **16GB Apple Silicon RAM control & transparent local setup**: one active TTS model slot, `IDLE_TIMEOUT_SECONDS` auto-unload, deferred `POST /v1/unload` (`mode="if_idle"`), file-based `DATA_ROOT`, and `/openapi.json` + `/llms.txt` for AI agents.
+`tts-designer` pairs a local Voice Studio with an OpenAI-compatible TTS server on your Mac, with no cloud fees or desktop-app overhead.
+
+- Audition new voices from natural-language prompts (`Voice Design : New Voice Audition`), or record/upload audio, trim segments with dual waveform handles, auto-transcribe with `mlx-whisper`, and save reusable clone profiles.
+- Have any saved voice read your script (`Profile Voice : Read Script`) with clickable word-level playback, generation history, tag/gender/language filters, and portable `.zip` voice packs.
+- Call `POST /v1/audio/speech-with-timings` for audio plus word timestamps, `POST /v1/audio/speech` for OpenAI-compatible streams, and `GET /v1/voices?published=true&ready=true` so external apps only use publish-locked voices.
+- Run on 16GB Apple Silicon Macs using one active TTS model slot, `IDLE_TIMEOUT_SECONDS` auto-unload, deferred `POST /v1/unload` (`mode="if_idle"`), file-based `DATA_ROOT`, and `/openapi.json` plus `/llms.txt` for AI agents.
 
 ## Features
 
-The built-in Voice Studio web UI (`/`) covers voice creation and testing:
-- Design new voices from natural-language instructions (`instructions`) or generate speech and clickable word timestamps from any saved profile.
-- Create, edit, duplicate, delete, favorite, and publish-lock (`published`) profiles, upload avatars, preview reference audio, and search, filter, sort, or paginate the list.
+The built-in Voice Studio web UI (`/`) covers voice auditioning, profile management, and script reading:
+- Audition new voices from natural-language `instructions` (`Voice Design : New Voice Audition`), or read scripts with saved profiles (`Profile Voice : Read Script`) and clickable word timestamps.
+- Create, edit, duplicate, delete, favorite, and publish-lock (`published`) profiles, drag and drop avatars (auto-cropped and resized to 256×256 square), preview reference audio, and search, filter, sort, or paginate the list.
 - Record from a microphone or upload audio, trim segments with dual waveform handles, and auto-transcribe with `mlx-whisper`.
 - Export and import profiles as portable `.zip` archives, inspect generation history, and save generated audio directly as a clone voice.
 - Switch UI languages at runtime (English by default, Korean included, and custom JSON packs supported).
@@ -84,7 +85,7 @@ To stop the server:
 
 ### 3. Try Voice Studio in the browser
 
-1. Open Voice Studio (`/`). Pick a starter voice (`English Standard`, `Calm Narrator`, `Korean Standard`) under Saved Voice Profile, or stay in `Voice Design · New Voice`, choose a language and example chips, and click Generate Speech. The required model downloads automatically on the first run.
+1. Open Voice Studio (`/`). Pick a starter voice (`English Standard`, `Calm Narrator`, `Korean Standard`) under `Profile Voice : Read Script`, or stay in `Voice Design : New Voice Audition`, choose a language and example chips, and click Generate Speech. The required model downloads automatically on the first run.
 2. To keep a generated voice with a fixed tone, open Result · History on the right rail and click Save as clone voice (with optional waveform trimming). You can also click Add in Voice Profiles to record from your microphone or upload a 5-15s reference audio clip.
 3. When a profile is ready for external apps, open its card menu and click Publish to lock editing and deletion and expose it at `GET /v1/voices?published=true&ready=true`. Ready-to-use `curl` and Python snippets appear in the TTS API tab.
 
@@ -114,7 +115,7 @@ By default, `tts-designer` uses the recommended 1.7B 8-bit Qwen3-TTS models and 
 
 ## Configuration and localization
 
-### Key settings
+### Settings
 
 Server binding and storage paths can be configured in `.env` (created by `./scripts/setup.sh`), and runtime synthesis settings can be updated live in the Settings tab.
 
