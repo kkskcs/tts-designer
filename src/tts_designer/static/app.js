@@ -688,12 +688,12 @@ async function refreshHealth() {
 }
 
 /* ---------- Voice Profiles ---------- */
-async function loadVoices({ forceReload = false, notify = false } = {}) {
+async function loadVoices({ forceReload = false, notify = false, prefetched = null } = {}) {
   try {
     const url = forceReload
       ? "v1/voices?all=true&force_reload=true"
       : "v1/voices?all=true";
-    const resp = await apiFetch(url);
+    const resp = await (prefetched || apiFetch(url));
     const data = await resp.json();
     state.voices = (data.voices || []).map((v, i) => ({ ...v, _idx: i }));
     renderVoiceSelect();
@@ -701,11 +701,14 @@ async function loadVoices({ forceReload = false, notify = false } = {}) {
     renderDynamicFilterPopovers();
     renderVoicesList();
     renderApiSnippets();
-    loadCatalogPreview();
+    if (state.activeTab === "api") {
+      loadCatalogPreview();
+    }
     if (notify) {
       showToast(tr("voices.reloaded", { count: state.voices.length }));
     }
   } catch (err) {
+    el.voicesList?.removeAttribute("aria-busy");
     showToast(err.message, true);
   }
 }
@@ -1442,6 +1445,7 @@ function renderVoicesList() {
   if (state.page < 1) state.page = 1;
 
   syncFilterUI(filtered.length, state.voices.length);
+  el.voicesList.removeAttribute("aria-busy");
   el.voicesList.textContent = "";
 
   if (filtered.length === 0) {
@@ -2941,9 +2945,9 @@ function setResultDrawerOpen(open) {
 }
 
 /* ---------- Studio Persistent History ---------- */
-async function loadHistory() {
+async function loadHistory({ prefetched = null } = {}) {
   try {
-    const resp = await apiFetch("admin/history");
+    const resp = await (prefetched || apiFetch("admin/history"));
     const data = await resp.json();
     state.history = Array.isArray(data.items) ? data.items : [];
     renderHistoryList();
@@ -3474,9 +3478,9 @@ function applyRuntimeSettingsData(data, { syncPlaygroundLang = false } = {}) {
   renderStorageInfo(data.storage);
 }
 
-async function loadRuntimeSettings({ syncPlaygroundLang = false } = {}) {
+async function loadRuntimeSettings({ syncPlaygroundLang = false, prefetched = null } = {}) {
   try {
-    const resp = await apiFetch("admin/settings");
+    const resp = await (prefetched || apiFetch("admin/settings"));
     const data = await resp.json();
     applyRuntimeSettingsData(data, { syncPlaygroundLang });
   } catch (err) {
@@ -3655,9 +3659,9 @@ async function saveModelCacheDir(value) {
 }
 
 /* ---------- Presets Management ---------- */
-async function loadPresets() {
+async function loadPresets({ prefetched = null } = {}) {
   try {
-    const resp = await apiFetch("admin/presets");
+    const resp = await (prefetched || apiFetch("admin/presets"));
     const data = await resp.json();
     state.presets = {
       scripts: Array.isArray(data.scripts) ? data.scripts : [],
@@ -4118,24 +4122,26 @@ function setupGlobalTooltips() {
 /* ---------- Event Wiring ---------- */
 async function initI18nUI() {
   if (!window.i18n) return;
-  await window.i18n.init();
   const sel = el.setUiLang;
-  if (!sel) return;
+  if (sel) {
+    window.i18n.getAvailableLocales().then((locales) => {
+      sel.textContent = "";
+      for (const loc of locales) {
+        const opt = document.createElement("option");
+        opt.value = loc.code;
+        opt.textContent = loc.name;
+        sel.appendChild(opt);
+      }
+      sel.value = window.i18n.getResolvedLang();
+    });
 
-  const locales = await window.i18n.getAvailableLocales();
-  sel.textContent = "";
-  for (const loc of locales) {
-    const opt = document.createElement("option");
-    opt.value = loc.code;
-    opt.textContent = loc.name;
-    sel.appendChild(opt);
+    sel.addEventListener("change", async () => {
+      await window.i18n.setLang(sel.value);
+      updateBrowserStorageBadge();
+    });
   }
-  sel.value = window.i18n.getResolvedLang();
 
-  sel.addEventListener("change", async () => {
-    await window.i18n.setLang(sel.value);
-    updateBrowserStorageBadge();
-  });
+  await window.i18n.init();
 
   window.addEventListener("i18n:change", () => {
     syncStudioPanels();
@@ -4160,7 +4166,17 @@ async function initI18nUI() {
 }
 
 async function init() {
-  await initI18nUI();
+  switchTab(tabFromLocation(), { push: false });
+  const voicesReq = apiFetch("v1/voices?all=true");
+  const settingsReq = apiFetch("admin/settings");
+  const presetsReq = apiFetch("admin/presets");
+  const historyReq = apiFetch("admin/history");
+  voicesReq.catch(() => {});
+  settingsReq.catch(() => {});
+  presetsReq.catch(() => {});
+  historyReq.catch(() => {});
+
+  const i18nReady = initI18nUI();
   setupThemeToggle();
   setupDialogFallbacks();
   setupGlobalTooltips();
@@ -4547,14 +4563,15 @@ async function init() {
   window.addEventListener("popstate", () => {
     switchTab(tabFromLocation(), { push: false });
   });
-  switchTab(tabFromLocation(), { push: false });
   updateBrowserStorageBadge();
-  await loadRuntimeSettings({ syncPlaygroundLang: !state.hasSavedLanguage });
+
+  await i18nReady;
+  loadVoices({ prefetched: voicesReq });
+  loadRuntimeSettings({ syncPlaygroundLang: !state.hasSavedLanguage, prefetched: settingsReq });
+  loadPresets({ prefetched: presetsReq });
+  loadHistory({ prefetched: historyReq });
   refreshHealth();
   refreshActivity();
-  loadVoices();
-  loadPresets();
-  loadHistory();
 }
 
 /* ---------- Shared Waveform Helpers & Inline Trimmers ---------- */

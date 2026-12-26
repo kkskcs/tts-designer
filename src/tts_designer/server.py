@@ -349,6 +349,32 @@ def create_app(
             f'<meta name="app-route" content="{escaped_route}">',
             1,
         )
+        active_tab = (
+            "api"
+            if route_path == "/api"
+            else ("settings" if route_path == "/settings" else "studio")
+        )
+        if active_tab != "studio":
+            raw_html = raw_html.replace(
+                'id="tab-btn-studio" aria-selected="true"',
+                'id="tab-btn-studio" aria-selected="false"',
+                1,
+            )
+            raw_html = raw_html.replace(
+                f'id="tab-btn-{active_tab}" aria-selected="false"',
+                f'id="tab-btn-{active_tab}" aria-selected="true"',
+                1,
+            )
+            raw_html = raw_html.replace(
+                'id="panel-studio" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-studio" data-drawer="closed"',
+                'id="panel-studio" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-studio" data-drawer="closed" hidden',
+                1,
+            )
+            raw_html = raw_html.replace(
+                f'id="panel-{active_tab}" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-{active_tab}" hidden',
+                f'id="panel-{active_tab}" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-{active_tab}"',
+                1,
+            )
         return HTMLResponse(content=raw_html)
 
     @application.get("/docs", include_in_schema=False)

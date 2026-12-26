@@ -2150,6 +2150,75 @@ select:user-invalid {
   background: var(--accent-soft);
 }
 
+.voice-card-skeleton {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.voice-card-skeleton .skel-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.voice-card-skeleton .skel-box {
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-muted) 25%,
+    color-mix(in srgb, var(--surface-muted) 65%, var(--border)) 50%,
+    var(--surface-muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: skel-shimmer 1.3s ease-in-out infinite;
+}
+
+.voice-card-skeleton .skel-avatar {
+  width: 68px;
+  height: 68px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.voice-card-skeleton .skel-title {
+  height: 15px;
+  width: 48%;
+}
+
+.voice-card-skeleton .skel-meta {
+  height: 12px;
+  width: 72%;
+}
+
+.voice-card-skeleton .skel-badges {
+  display: flex;
+  gap: 6px;
+}
+
+.voice-card-skeleton .skel-pill {
+  height: 18px;
+  width: 46px;
+  border-radius: 999px;
+}
+
+@keyframes skel-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-card-skeleton .skel-box {
+    animation: none;
+  }
+}
+
 .voice-card-layout {
   display: flex;
   align-items: stretch;

@@ -13,7 +13,7 @@
 
   async function fetchLocale(code) {
     try {
-      const res = await fetch(toAppUrl(`static/locales/${encodeURIComponent(code)}.json?_t=${Date.now()}`));
+      const res = await fetch(toAppUrl(`static/locales/${encodeURIComponent(code)}.json`));
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -55,12 +55,17 @@
   }
 
   async function loadAndApply() {
-    if (Object.keys(fallbackMessages).length === 0) {
-      fallbackMessages = (await fetchLocale("en")) || {};
-    }
     const resolved = getResolvedLang();
+    const needFallback = Object.keys(fallbackMessages).length === 0;
     if (resolved === "en") {
+      if (needFallback) {
+        fallbackMessages = (await fetchLocale("en")) || {};
+      }
       messages = fallbackMessages;
+    } else if (needFallback) {
+      const [enJson, target] = await Promise.all([fetchLocale("en"), fetchLocale(resolved)]);
+      fallbackMessages = enJson || {};
+      messages = target ? { ...fallbackMessages, ...target } : fallbackMessages;
     } else {
       const target = await fetchLocale(resolved);
       messages = target ? { ...fallbackMessages, ...target } : fallbackMessages;

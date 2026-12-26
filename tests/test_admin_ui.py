@@ -157,6 +157,19 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert 'class="voice-select"' in r.text
         assert "<selectedcontent></selectedcontent>" in r.text
         assert "vf-avatar-drop-hint" in r.text
+        assert "voice-card-skeleton" in r.text
+        assert 'id="tab-btn-studio" aria-selected="true"' in r.text
+        assert 'id="panel-api" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-api" hidden' in r.text
+
+        r_api = client.get("/api")
+        assert r_api.status_code == 200
+        assert 'id="tab-btn-api" aria-selected="true"' in r_api.text
+        assert 'id="panel-studio" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-studio" data-drawer="closed" hidden' in r_api.text
+
+        r_settings = client.get("/settings")
+        assert r_settings.status_code == 200
+        assert 'id="tab-btn-settings" aria-selected="true"' in r_settings.text
+        assert 'id="panel-studio" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-studio" data-drawer="closed" hidden' in r_settings.text
 
         from tts_designer.presets import PresetsFile
         import yaml
