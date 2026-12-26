@@ -1,20 +1,73 @@
 /* Lightweight client-side i18n loader (English default, extensible via static/locales/*.json) */
 (() => {
   const STORAGE_KEY = "tts-designer:lang";
+  const CACHE_PREFIX = "tts-designer:locale-cache:";
   const toAppUrl = (p) => (typeof window.appUrl === "function" ? window.appUrl(p) : p);
-  let currentLang = localStorage.getItem(STORAGE_KEY) || "en";
+  let currentLang = "auto";
+  try {
+    currentLang = localStorage.getItem(STORAGE_KEY) || "auto";
+  } catch (_) {}
   let messages = {};
   let fallbackMessages = {};
+  let hydratedLang = null;
+  let hydratedVersion = null;
+
+  function getAssetVersion() {
+    return document.querySelector('meta[name="app-asset-version"]')?.content || "";
+  }
+
+  function revealDocument() {
+    delete document.documentElement.dataset.i18nPending;
+  }
+
+  function readCachedLocale(code) {
+    try {
+      const raw = localStorage.getItem(`${CACHE_PREFIX}${code}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.v !== getAssetVersion() || !parsed.data) return null;
+      return parsed.data;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeCachedLocale(code, data) {
+    try {
+      localStorage.setItem(
+        `${CACHE_PREFIX}${code}`,
+        JSON.stringify({ v: getAssetVersion(), data })
+      );
+    } catch (_) {}
+  }
+
+  function clearLocaleCaches() {
+    try {
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(CACHE_PREFIX)) toRemove.push(k);
+      }
+      toRemove.forEach((k) => localStorage.removeItem(k));
+    } catch (_) {}
+  }
 
   function getResolvedLang() {
-    if (!currentLang || currentLang === "auto") return "en";
-    return currentLang;
+    if (currentLang && currentLang !== "auto") return currentLang;
+    const nav = (navigator.language || "en").slice(0, 2).toLowerCase();
+    return /^[a-z]{2}$/.test(nav) ? nav : "en";
+  }
+
+  function syncLangSelect() {
+    const sel = document.getElementById("set-ui-lang");
+    if (sel && sel.querySelector(`option[value="${currentLang}"]`)) {
+      sel.value = currentLang;
+    }
   }
 
   async function fetchLocale(code) {
     try {
-      const assetVer =
-        document.querySelector('meta[name="app-asset-version"]')?.content || "";
+      const assetVer = getAssetVersion();
       const suffix = assetVer ? `?v=${encodeURIComponent(assetVer)}` : "";
       const res = await fetch(
         toAppUrl(`static/locales/${encodeURIComponent(code)}.json${suffix}`),
@@ -61,28 +114,87 @@
   }
 
   async function loadAndApply() {
-    const resolved = getResolvedLang();
-    const needFallback = Object.keys(fallbackMessages).length === 0;
-    if (resolved === "en") {
-      if (needFallback) {
-        fallbackMessages = (await fetchLocale("en")) || {};
+    try {
+      const resolved = getResolvedLang();
+      const assetVer = getAssetVersion();
+      if (
+        hydratedLang === resolved &&
+        hydratedVersion === assetVer &&
+        Object.keys(messages).length > 0
+      ) {
+        document.documentElement.lang = resolved;
+        return;
       }
-      messages = fallbackMessages;
-    } else if (needFallback) {
-      const [enJson, target] = await Promise.all([fetchLocale("en"), fetchLocale(resolved)]);
-      fallbackMessages = enJson || {};
-      messages = target ? { ...fallbackMessages, ...target } : fallbackMessages;
-    } else {
-      const target = await fetchLocale(resolved);
-      messages = target ? { ...fallbackMessages, ...target } : fallbackMessages;
+      const needFallback = Object.keys(fallbackMessages).length === 0;
+      let effectiveLang = resolved;
+      if (resolved === "en") {
+        if (needFallback) {
+          fallbackMessages = (await fetchLocale("en")) || {};
+        }
+        messages = fallbackMessages;
+      } else if (needFallback) {
+        const [enJson, target] = await Promise.all([
+          fetchLocale("en"),
+          fetchLocale(resolved),
+        ]);
+        fallbackMessages = enJson || {};
+        if (target) {
+          const merged = { ...fallbackMessages, ...target };
+          writeCachedLocale(resolved, merged);
+          messages = merged;
+        } else {
+          messages = fallbackMessages;
+          effectiveLang = "en";
+        }
+      } else {
+        const target = await fetchLocale(resolved);
+        if (target) {
+          const merged = { ...fallbackMessages, ...target };
+          writeCachedLocale(resolved, merged);
+          messages = merged;
+        } else {
+          messages = fallbackMessages;
+          effectiveLang = "en";
+        }
+      }
+      hydratedLang = resolved;
+      hydratedVersion = assetVer;
+      document.documentElement.lang = effectiveLang;
+      apply(document);
+      syncLangSelect();
+    } finally {
+      revealDocument();
     }
-    document.documentElement.lang = resolved;
-    apply(document);
+  }
+
+  function hydrateFromCache() {
+    const resolved = getResolvedLang();
+    if (resolved === "en") {
+      syncLangSelect();
+      revealDocument();
+      return;
+    }
+    const cached = readCachedLocale(resolved);
+    if (cached) {
+      messages = cached;
+      hydratedLang = resolved;
+      hydratedVersion = getAssetVersion();
+      document.documentElement.lang = resolved;
+      apply(document);
+      syncLangSelect();
+      revealDocument();
+    }
   }
 
   async function setLang(lang) {
-    currentLang = lang && lang !== "auto" ? lang : "en";
-    localStorage.setItem(STORAGE_KEY, currentLang);
+    currentLang = lang || "auto";
+    try {
+      if (currentLang === "auto") {
+        localStorage.removeItem(STORAGE_KEY);
+      } else {
+        localStorage.setItem(STORAGE_KEY, currentLang);
+      }
+    } catch (_) {}
     await loadAndApply();
     window.dispatchEvent(
       new CustomEvent("i18n:change", {
@@ -108,7 +220,10 @@
   }
 
   async function resetLang() {
-    currentLang = "en";
+    currentLang = "auto";
+    hydratedLang = null;
+    hydratedVersion = null;
+    clearLocaleCaches();
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch (_) {}
@@ -119,6 +234,8 @@
       })
     );
   }
+
+  hydrateFromCache();
 
   window.t = t;
   window.i18n = {

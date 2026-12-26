@@ -461,7 +461,7 @@ def create_app(
                 f'id="panel-{active_tab}" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-{active_tab}"',
                 1,
             )
-        return HTMLResponse(content=raw_html)
+        return HTMLResponse(content=raw_html, headers={"Cache-Control": "no-cache"})
 
     @application.get("/docs", include_in_schema=False)
     async def custom_swagger_ui_html(request: Request) -> HTMLResponse:

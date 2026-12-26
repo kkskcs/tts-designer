@@ -866,7 +866,12 @@ function getAppStorageKeys() {
   try {
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
-      if (k && (k === "color-scheme" || k.startsWith("tts-designer:"))) {
+      if (
+        k &&
+        (k === "color-scheme" ||
+          (k.startsWith("tts-designer:") &&
+            !k.startsWith("tts-designer:locale-cache:")))
+      ) {
         keys.push(k);
       }
     }
@@ -1046,7 +1051,7 @@ async function resetBrowserLocalStorage() {
   if (window.i18n?.resetLang) {
     await window.i18n.resetLang();
     if (el.setUiLang) {
-      el.setUiLang.value = window.i18n.getResolvedLang();
+      el.setUiLang.value = window.i18n.getLang();
     }
   }
 
@@ -4319,15 +4324,21 @@ async function initI18nUI() {
   if (!window.i18n) return;
   const sel = el.setUiLang;
   if (sel) {
+    sel.value = window.i18n.getLang();
     window.i18n.getAvailableLocales().then((locales) => {
       sel.textContent = "";
+      const autoOpt = document.createElement("option");
+      autoOpt.value = "auto";
+      autoOpt.setAttribute("data-i18n", "settings.uiLangAuto");
+      autoOpt.textContent = tr("settings.uiLangAuto");
+      sel.appendChild(autoOpt);
       for (const loc of locales) {
         const opt = document.createElement("option");
         opt.value = loc.code;
         opt.textContent = loc.name;
         sel.appendChild(opt);
       }
-      sel.value = window.i18n.getResolvedLang();
+      sel.value = window.i18n.getLang();
     });
 
     sel.addEventListener("change", async () => {
@@ -4772,6 +4783,13 @@ async function init() {
   updateBrowserStorageBadge();
 
   await i18nReady;
+  if (el.setUiLang && window.i18n) {
+    el.setUiLang.value = window.i18n.getLang();
+  }
+  syncStudioPanels();
+  syncLogPanel();
+  setResultDrawerOpen(state.resultDrawerOpen);
+  updateBrowserStorageBadge();
   loadVoices({ prefetched: voicesReq });
   loadRuntimeSettings({ syncPlaygroundLang: !state.hasSavedLanguage, prefetched: settingsReq });
   loadPresets({ prefetched: presetsReq });

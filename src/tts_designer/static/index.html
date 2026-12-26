@@ -60,6 +60,28 @@
       }
     } catch (_) {}
   </script>
+  <style>
+    html[data-i18n-pending="1"] body {
+      visibility: hidden;
+    }
+  </style>
+  <script>
+    try {
+      var storedLang = localStorage.getItem("tts-designer:lang") || "auto";
+      var resolvedLang = storedLang;
+      if (!resolvedLang || resolvedLang === "auto") {
+        var navLang = String(navigator.language || "en").slice(0, 2).toLowerCase();
+        resolvedLang = /^[a-z]{2}$/.test(navLang) ? navLang : "en";
+      }
+      if (resolvedLang && resolvedLang !== "en") {
+        document.documentElement.lang = resolvedLang;
+        document.documentElement.dataset.i18nPending = "1";
+        setTimeout(function () {
+          delete document.documentElement.dataset.i18nPending;
+        }, 1500);
+      }
+    } catch (_) {}
+  </script>
   <title>tts-designer · Voice Studio &amp; TTS API</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23dc2626'%3E%3Crect width='24' height='24' rx='6'/%3E%3Cpath d='M12 5a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0v-5A2.5 2.5 0 0 0 12 5Z' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="static/app.css">
@@ -89,9 +111,9 @@
           <span class="dot" id="health-dot" aria-hidden="true"></span>
           <span id="health-text" data-i18n="status.connecting">Connecting...</span>
         </span>
-        <span class="pill pill-mono" id="tts-model-pill">TTS: Idle</span>
-        <span class="pill pill-mono" id="whisper-pill">Whisper: Idle</span>
-        <span class="pill pill-mono" id="idle-pill">Idle: -</span>
+        <span class="pill pill-mono" id="tts-model-pill" data-i18n="status.ttsIdleInitial">TTS: Idle</span>
+        <span class="pill pill-mono" id="whisper-pill" data-i18n="status.whisperIdleInitial">Whisper: Idle</span>
+        <span class="pill pill-mono" id="idle-pill" data-i18n="status.idleInitial">Idle: -</span>
       </div>
 
       <div class="topbar-actions">
@@ -190,7 +212,7 @@
                 </button>
               </div>
               <select id="tts-clone-preset" name="sampling_preset">
-                <option value="" id="tts-clone-preset-inherit">Parent (0.9)</option>
+                <option value="" id="tts-clone-preset-inherit" data-i18n="pg.clonePresetInheritDefault">Parent (0.9)</option>
                 <option value="expressive" data-i18n="settings.clonePresetExpressive">Expressive (1.15)</option>
                 <option value="native" data-i18n="settings.clonePresetNative">Original (0.9, Default)</option>
                 <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
@@ -206,7 +228,7 @@
                 </button>
               </div>
               <select id="tts-pause-preset" name="pause_preset">
-                <option value="" id="tts-pause-preset-inherit">Parent (1000/2000)</option>
+                <option value="" id="tts-pause-preset-inherit" data-i18n="pg.pausePresetInheritDefault">Parent (1000/2000)</option>
                 <option value="4xs" data-i18n="settings.pausePreset4xs">4XS (100/200)</option>
                 <option value="3xs" data-i18n="settings.pausePreset3xs">3XS (200/400)</option>
                 <option value="2xs" data-i18n="settings.pausePreset2xs">2XS (400/800)</option>
@@ -231,7 +253,7 @@
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 </button>
               </div>
-              <input id="tts-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" placeholder="Parent (-16)">
+              <input id="tts-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" placeholder="Parent (-16)" data-i18n-placeholder="pg.targetLufsInheritDefault">
             </div>
           </div>
 
@@ -888,7 +910,11 @@
             <div class="browser-settings-row">
               <div class="field">
                 <label for="set-ui-lang" data-i18n="settings.uiLang">UI Language</label>
-                <select id="set-ui-lang"></select>
+                <select id="set-ui-lang">
+                  <option value="auto" data-i18n="settings.uiLangAuto">Auto (Browser)</option>
+                  <option value="en">English</option>
+                  <option value="ko">한국어</option>
+                </select>
               </div>
               <div class="field">
                 <div class="label-row">
@@ -1064,7 +1090,7 @@
                           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                         </button>
                       </div>
-                      <input id="set-chunk-max-batch-size" name="chunk_max_batch_size" type="number" inputmode="numeric" min="1" max="32" step="1" placeholder="Auto (8)">
+                      <input id="set-chunk-max-batch-size" name="chunk_max_batch_size" type="number" inputmode="numeric" min="1" max="32" step="1" placeholder="Auto (8)" data-i18n-placeholder="settings.chunkMaxBatchSizeAutoDefault">
                     </div>
                   </div>
                 </div>
