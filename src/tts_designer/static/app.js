@@ -4179,7 +4179,20 @@ function setupGlobalTooltips() {
   });
 
   document.addEventListener("focusout", hideTooltip);
-  document.addEventListener("pointerdown", hideTooltip, true);
+  document.addEventListener("pointerdown", (ev) => {
+    const helpBtn = ev.target instanceof Element ? ev.target.closest(".help-tip-btn") : null;
+    if (helpBtn && helpBtn === activeTarget) return;
+    hideTooltip();
+  }, true);
+  document.addEventListener("click", (ev) => {
+    const helpBtn = ev.target instanceof Element ? ev.target.closest(".help-tip-btn[data-tooltip]") : null;
+    if (!helpBtn) return;
+    if (activeTarget === helpBtn && tip.classList.contains("is-visible")) {
+      hideTooltip();
+    } else {
+      showTooltip(helpBtn);
+    }
+  });
   window.addEventListener("scroll", hideTooltip, true);
   window.addEventListener("resize", hideTooltip);
 }
@@ -4314,6 +4327,7 @@ async function init() {
   el.tabBtnSettings.addEventListener("click", () => switchTab("settings"));
 
   el.btnToggleDrawer.addEventListener("click", () => setResultDrawerOpen(!state.resultDrawerOpen));
+  document.getElementById("btn-mobile-drawer-close")?.addEventListener("click", () => setResultDrawerOpen(false));
   el.btnReloadVoices.addEventListener("click", async () => {
     el.btnReloadVoices.disabled = true;
     try {

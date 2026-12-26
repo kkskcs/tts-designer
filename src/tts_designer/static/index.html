@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="app-root-path" content="">
   <meta name="app-route" content="">
@@ -209,7 +209,7 @@
             </div>
             <div class="field">
               <label for="tts-speed" data-i18n="pg.speed">Speed</label>
-              <input id="tts-speed" name="speed" type="number" min="0.5" max="2.0" step="0.05" value="1.0">
+              <input id="tts-speed" name="speed" type="number" inputmode="decimal" min="0.5" max="2.0" step="0.05" value="1.0">
             </div>
             <div class="field">
               <div class="label-with-help">
@@ -218,7 +218,7 @@
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 </button>
               </div>
-              <input id="tts-target-lufs" name="target_lufs" type="number" min="-36" max="-6" step="0.5" placeholder="Off">
+              <input id="tts-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" placeholder="Off">
             </div>
           </div>
 
@@ -525,6 +525,12 @@
             <section class="drawer-result-pane" aria-labelledby="drawer-heading">
               <div class="drawer-section-header">
                 <h2 id="drawer-heading" class="panel-title" data-i18n="result.title">Generation Result</h2>
+                <button type="button" class="btn btn-ghost btn-icon drawer-mobile-close" id="btn-mobile-drawer-close" data-tooltip="Close" data-i18n-tooltip="common.close" aria-label="Close" data-i18n-aria-label="common.close">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <line x1="18" y1="6" x2="6" y2="18"/>
+                    <line x1="6" y1="6" x2="18" y2="18"/>
+                  </svg>
+                </button>
               </div>
               <div class="drawer-result-scroll">
                 <div id="progress-panel" class="progress-panel" hidden aria-live="polite">
@@ -782,11 +788,11 @@
             <div class="api-cat-row">
               <div class="field">
                 <label for="api-cat-limit">limit</label>
-                <input id="api-cat-limit" type="number" min="1" max="200" value="5">
+                <input id="api-cat-limit" type="number" inputmode="numeric" min="1" max="200" value="5">
               </div>
               <div class="field">
                 <label for="api-cat-offset">offset</label>
-                <input id="api-cat-offset" type="number" min="0" value="0">
+                <input id="api-cat-offset" type="number" inputmode="numeric" min="0" value="0">
               </div>
               <div class="field">
                 <label for="api-cat-sort">sort</label>
@@ -910,11 +916,11 @@
                 </div>
                 <div class="field">
                   <label for="set-idle-timeout" data-i18n="settings.idleTimeout">Idle Auto-Unload (sec)</label>
-                  <input id="set-idle-timeout" name="idle_timeout_seconds" type="number" min="0" max="86400" step="1" value="300">
+                  <input id="set-idle-timeout" name="idle_timeout_seconds" type="number" inputmode="numeric" min="0" max="86400" step="1" value="300">
                 </div>
                 <div class="field">
                   <label for="set-history-max" data-i18n="settings.historyMax">Max History Items</label>
-                  <input id="set-history-max" name="history_max_items" type="number" min="1" max="10000" step="1" value="30">
+                  <input id="set-history-max" name="history_max_items" type="number" inputmode="numeric" min="1" max="10000" step="1" value="30">
                 </div>
               </div>
 
@@ -975,7 +981,7 @@
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                       </button>
                     </div>
-                    <input id="set-clone-temperature" name="temperature" type="number" min="0.05" max="2.0" step="0.01" value="0.9">
+                    <input id="set-clone-temperature" name="temperature" type="number" inputmode="decimal" min="0.05" max="2.0" step="0.01" value="0.9">
                   </div>
                   <div class="field">
                     <div class="label-with-help">
@@ -984,7 +990,7 @@
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                       </button>
                     </div>
-                    <input id="set-clone-top-p" name="top_p" type="number" min="0.1" max="1.0" step="0.01" value="1.0">
+                    <input id="set-clone-top-p" name="top_p" type="number" inputmode="decimal" min="0.1" max="1.0" step="0.01" value="1.0">
                   </div>
                   <div class="field">
                     <div class="label-with-help">
@@ -993,7 +999,7 @@
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                       </button>
                     </div>
-                    <input id="set-clone-rep-penalty" name="repetition_penalty" type="number" min="1.0" max="2.0" step="0.01" value="1.05">
+                    <input id="set-clone-rep-penalty" name="repetition_penalty" type="number" inputmode="decimal" min="1.0" max="2.0" step="0.01" value="1.05">
                   </div>
                 </div>
               </div>
@@ -1051,7 +1057,7 @@
                         <option value="-23" data-i18n="settings.lufsPresetBroadcast">Broadcast (-23 LUFS)</option>
                         <option value="custom" data-i18n="settings.clonePresetCustom" disabled>Custom</option>
                       </select>
-                      <input id="set-target-lufs" name="target_lufs" type="number" min="-36" max="-6" step="0.5" value="-16">
+                      <input id="set-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" value="-16">
                     </div>
                   </div>
                 </div>
@@ -1368,9 +1374,9 @@
                   </svg>
                 </button>
                 <label class="trim-num-label" for="vf-trim-start" data-i18n="trim.start">Start</label>
-                <input id="vf-trim-start" type="number" step="0.1" min="0" value="0.0">
+                <input id="vf-trim-start" type="number" inputmode="decimal" step="0.1" min="0" value="0.0">
                 <label class="trim-num-label" for="vf-trim-end" data-i18n="trim.end">End</label>
-                <input id="vf-trim-end" type="number" step="0.1" min="0.5" value="10.0">
+                <input id="vf-trim-end" type="number" inputmode="decimal" step="0.1" min="0.5" value="10.0">
                 <span class="mono-badge" id="vf-trim-duration">0.0s</span>
               </div>
             </div>
@@ -1407,7 +1413,7 @@
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               </button>
             </div>
-            <input id="vf-target-lufs" name="target_lufs" type="number" min="-36" max="-6" step="0.5" placeholder="Follow parent" data-i18n-placeholder="voiceModal.targetLufsPlaceholder">
+            <input id="vf-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" placeholder="Follow parent" data-i18n-placeholder="voiceModal.targetLufsPlaceholder">
           </div>
         </div>
 
@@ -1489,9 +1495,9 @@
                   </svg>
                 </button>
                 <label class="trim-num-label" for="dup-trim-start" data-i18n="trim.start">Start</label>
-                <input id="dup-trim-start" type="number" step="0.1" min="0" value="0.0">
+                <input id="dup-trim-start" type="number" inputmode="decimal" step="0.1" min="0" value="0.0">
                 <label class="trim-num-label" for="dup-trim-end" data-i18n="trim.end">End</label>
-                <input id="dup-trim-end" type="number" step="0.1" min="0.5" value="10.0">
+                <input id="dup-trim-end" type="number" inputmode="decimal" step="0.1" min="0.5" value="10.0">
                 <span class="mono-badge" id="dup-trim-duration">0.0s</span>
               </div>
               <label class="dup-check-row" for="dup-auto-transcribe">
@@ -1618,9 +1624,9 @@
                 </svg>
               </button>
               <label class="trim-num-label" for="sc-trim-start" data-i18n="trim.start">Start</label>
-              <input id="sc-trim-start" type="number" step="0.1" min="0" value="0.0">
+              <input id="sc-trim-start" type="number" inputmode="decimal" step="0.1" min="0" value="0.0">
               <label class="trim-num-label" for="sc-trim-end" data-i18n="trim.end">End</label>
-              <input id="sc-trim-end" type="number" step="0.1" min="0.5" value="10.0">
+              <input id="sc-trim-end" type="number" inputmode="decimal" step="0.1" min="0.5" value="10.0">
               <span class="mono-badge" id="sc-trim-duration">0.0s</span>
             </div>
             <label class="dup-check-row" for="sc-auto-transcribe">
