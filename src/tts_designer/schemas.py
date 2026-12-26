@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from tts_designer.audio import AudioFormat
 from tts_designer.history import HistoryItem
-from tts_designer.voices import SamplingPreset, VoiceGender, VoiceMode
+from tts_designer.voices import PausePreset, SamplingPreset, VoiceGender, VoiceMode
 
 
 class SpeechRequest(BaseModel):
@@ -31,6 +31,15 @@ class SpeechRequest(BaseModel):
     trim_silence: bool | None = None
     normalize_loudness: bool | None = None
     target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
+    auto_chunk: bool | None = None
+    dynamic_batch: bool | None = None
+    chunk_max_words: int | None = Field(default=None, ge=5, le=200)
+    chunk_batch_size: int | None = Field(default=None, ge=1, le=16)
+    chunk_max_batch_size: int | None = Field(default=None, ge=1, le=32)
+    crossfade_ms: int | None = Field(default=None, ge=0, le=500)
+    pause_preset: PausePreset | None = None
+    sentence_pause_ms: int | None = Field(default=None, ge=0, le=5000)
+    paragraph_pause_ms: int | None = Field(default=None, ge=0, le=8000)
 
 
 class WordTiming(BaseModel):
@@ -60,6 +69,41 @@ class SpeechWithTimingsResponse(BaseModel):
     words: list[WordTiming]
     history_id: str | None = None
     speaker_similarity: float | None = None
+    chunk_count: int = 1
+
+
+class SpeechJobRequest(SpeechWithTimingsRequest):
+    """Async speech synthesis job payload (avoids proxy request timeouts)."""
+
+    with_timings: bool = False
+
+
+class SpeechJobResult(BaseModel):
+    """Completed async speech job metadata and optional word timestamps."""
+
+    voice: str
+    language: str
+    format: AudioFormat
+    sample_rate: int
+    duration_sec: float
+    text: str
+    history_id: str | None = None
+    audio_url: str | None = None
+    speaker_similarity: float | None = None
+    chunk_count: int = 1
+    words: list[WordTiming] | None = None
+
+
+class SpeechJobStatusResponse(BaseModel):
+    """Status and result payload for an async speech job."""
+
+    job_id: str
+    status: Literal["queued", "running", "done", "error"]
+    error: str | None = None
+    error_status: int | None = None
+    created_at: str
+    finished_at: str | None = None
+    result: SpeechJobResult | None = None
 
 
 class HealthResponse(BaseModel):
@@ -129,6 +173,7 @@ class VoiceInfo(BaseModel):
     favorite: bool = False
     published: bool = False
     sampling_preset: SamplingPreset | None = None
+    pause_preset: PausePreset | None = None
     target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
     created_at: str | None = None
 
@@ -158,6 +203,7 @@ class VoiceUpsertRequest(BaseModel):
     avatar: str | None = None
     model: str | None = None
     sampling_preset: SamplingPreset | None = None
+    pause_preset: PausePreset | None = None
     target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
     description: str = ""
     tags: list[str] = Field(default_factory=list)
@@ -284,6 +330,15 @@ class RuntimeSettingsUpdateRequest(BaseModel):
     trim_silence: bool | None = None
     normalize_loudness: bool | None = None
     target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
+    auto_chunk: bool | None = None
+    dynamic_batch: bool | None = None
+    chunk_max_words: int | None = Field(default=None, ge=5, le=200)
+    chunk_batch_size: int | None = Field(default=None, ge=1, le=16)
+    chunk_max_batch_size: int | None = Field(default=None, ge=0, le=32)
+    crossfade_ms: int | None = Field(default=None, ge=0, le=500)
+    pause_preset: PausePreset | None = None
+    sentence_pause_ms: int | None = Field(default=None, ge=0, le=5000)
+    paragraph_pause_ms: int | None = Field(default=None, ge=0, le=8000)
 
 
 class StorageInfo(BaseModel):
@@ -328,8 +383,17 @@ class RuntimeSettingsResponse(BaseModel):
     top_p: float = 1.0
     repetition_penalty: float = 1.05
     trim_silence: bool = False
-    normalize_loudness: bool = False
+    normalize_loudness: bool = True
     target_lufs: float = -16.0
+    auto_chunk: bool = True
+    dynamic_batch: bool = True
+    chunk_max_words: int = 25
+    chunk_batch_size: int = 4
+    chunk_max_batch_size: int | None = None
+    recommended_max_batch_size: int = 8
+    crossfade_ms: int = 50
+    sentence_pause_ms: int = 1000
+    paragraph_pause_ms: int = 2000
     environment: dict[str, str]
     model_presets: dict[str, list[dict[str, str]]]
     storage: StorageInfo

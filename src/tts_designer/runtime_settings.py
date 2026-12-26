@@ -18,6 +18,28 @@ from tts_designer.config import Settings
 from tts_designer.db import AppDatabase, database_size_bytes
 
 
+def detect_total_memory_gb() -> float | None:
+    """Return physical system memory in GiB, or None if unavailable."""
+    try:
+        page_size = int(os.sysconf("SC_PAGE_SIZE"))
+        phys_pages = int(os.sysconf("SC_PHYS_PAGES"))
+    except (ValueError, OSError, AttributeError):
+        return None
+    if page_size <= 0 or phys_pages <= 0:
+        return None
+    return round((page_size * phys_pages) / (1024**3), 1)
+
+
+def recommended_max_batch_size(total_memory_gb: float | None = None) -> int:
+    """Return a safe dynamic batch upper cap based on host unified/system RAM."""
+    mem_gb = detect_total_memory_gb() if total_memory_gb is None else total_memory_gb
+    if mem_gb is None or mem_gb <= 18.0:
+        return 8
+    if mem_gb <= 36.0:
+        return 12
+    return 16
+
+
 def detect_runtime_environment() -> dict[str, str]:
     """Detect OS, CPU architecture, and available acceleration backend."""
     sys_name = platform.system()
@@ -213,6 +235,14 @@ class RuntimeSettingsPayload(BaseModel):
     trim_silence: bool | None = None
     normalize_loudness: bool | None = None
     target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
+    auto_chunk: bool | None = None
+    dynamic_batch: bool | None = None
+    chunk_max_words: int | None = Field(default=None, ge=5, le=200)
+    chunk_batch_size: int | None = Field(default=None, ge=1, le=16)
+    chunk_max_batch_size: int | None = Field(default=None, ge=1, le=32)
+    crossfade_ms: int | None = Field(default=None, ge=0, le=500)
+    sentence_pause_ms: int | None = Field(default=None, ge=0, le=5000)
+    paragraph_pause_ms: int | None = Field(default=None, ge=0, le=8000)
 
 
 class RuntimeSettingsStore:
@@ -272,6 +302,15 @@ class RuntimeSettingsStore:
             prev_cache_dir = cfg.resolve_model_cache_dir()
             current = self._read_locked().model_dump(exclude_none=True)
             for k, v in updates.items():
+                if k == "chunk_max_batch_size":
+                    if v is None or int(v) <= 0:
+                        current.pop(k, None)
+                        setattr(cfg, k, None)
+                    else:
+                        iv = int(v)
+                        current[k] = iv
+                        setattr(cfg, k, iv)
+                    continue
                 if v is None:
                     continue
                 if k == "model_cache_dir":

@@ -16,17 +16,19 @@ Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호�
 `tts-designer`는 로컬 Voice Studio와 OpenAI 호환 TTS 서버를 함께 제공해, 일상적인 대본 읽기부터 영상 자동화·에이전트 연동까지 무거운 데스크톱 앱 없이 내 Mac에서 바로 쓸 수 있습니다.
 
 - 자연어 지시문으로 새 목소리를 오디션(`Voice Design : 새 목소리 오디션`)하거나, 마이크 녹음·오디오 업로드 후 듀얼 핸들 파형 트리밍과 `mlx-whisper` 대본 인식을 거쳐 클론 보이스 프로필로 저장할 수 있습니다.
-- 저장한 보이스로 대본을 읽히고(`Profile Voice : 대본 읽기`), 단어별 클릭 재생, 생성 기록 관리, 검색·필터·태그, `.zip` 내보내기/가져오기를 한 화면에서 처리합니다.
+- 저장한 보이스로 대본을 읽히고(`Profile Voice : 대본 읽기`), 단어별 클릭 재생, 생성 기록 관리, 검색·필터·태그, 샘플링 프리셋, `.zip` 내보내기/가져오기를 한 화면에서 처리합니다.
 - 자막 싱크와 영상 파이프라인에는 음성 + 단어 타임스탬프 API(`POST /v1/audio/speech-with-timings`)와 OpenAI 호환 `POST /v1/audio/speech`를 쓰고, 외부 앱에는 배포 잠금된 보이스(`GET /v1/voices?published=true&ready=true`)만 노출합니다.
-- 16GB Apple Silicon 환경에 맞춰 단일 TTS 모델 슬롯, `IDLE_TIMEOUT_SECONDS` 자동 해제, 새 요청 시 취소되는 `POST /v1/unload` (`mode="if_idle"`) 지연 언로드, 파일 기반 `DATA_ROOT`, 에이전트용 `/openapi.json`과 `/llms.txt`를 제공합니다.
+- 16GB Apple Silicon 환경에 맞춰 단일 TTS 모델 슬롯, `IDLE_TIMEOUT_SECONDS` 자동 해제, 새 요청 시 취소되는 `POST /v1/unload` (`mode="if_idle"`) 지연 언로드, `DATA_ROOT` 기반 SQLite DB(`tts_designer.db` WAL + FTS5 trigram) + 미디어 폴더 구조, 에이전트용 `/openapi.json`과 `/llms.txt`를 제공합니다.
 
 ## 주요 기능
 
 내장 Voice Studio 웹 UI(`/`)에서 보이스 오디션, 프로필 관리, 대본 읽기를 처리합니다.
-- 자연어 지시문(`instructions`)으로 새 목소리를 오디션(`Voice Design : 새 목소리 오디션`)하거나, 저장된 보이스 프로필로 대본을 읽어(`Profile Voice : 대본 읽기`) 음성과 클릭 가능한 단어 타임스탬프를 생성합니다.
+- 자연어 지시문(`instructions`)으로 새 목소리를 오디션(`Voice Design : 새 목소리 오디션`, 40어절 이하 제한 — 장문은 클론 프로필로 저장해 사용)하거나, 저장된 보이스 프로필로 대본을 읽어(`Profile Voice : 대본 읽기`) 음성과 클릭 가능한 단어 타임스탬프를 생성합니다.
 - 보이스 프로필 생성, 편집, 복제, 삭제, 즐겨찾기, 배포(`published`) 잠금, 드래그앤드롭 아바타 이미지(자동 256×256 정사각형 크롭), 샘플 재생, 검색·필터·정렬·페이징을 지원합니다.
 - 브라우저 마이크 녹음이나 오디오 업로드 후 듀얼 핸들 파형으로 구간을 자르고 `mlx-whisper`로 대본을 자동 인식합니다.
-- 보이스 프로필을 `.zip`으로 내보내고 가져올 수 있으며, 생성 기록(`history`) 관리와 클론 보이스 저장을 지원합니다.
+- 샘플링 프리셋(`표현형`, `원본`, `균형형`, `안정형`, `기계적`), 입력 텍스트 정규화, 선택형 `ffmpeg` 후처리(앞뒤 무음 트리밍 + EBU R128 라우드니스 정규화, `target_lufs` 요청 > 프로필 > 전역 설정 계단식 오버라이드)를 지원하며, 클론 결과에 화자 유사도(`X-Speaker-Similarity` / `speaker_similarity`)를 함께 제공합니다.
+- 긴 대본은 문장·어절(일본어/중국어는 `budoux` 문절) 기준으로 자동 분할하고, `clone`·`custom_voice`는 `batch_generate` GPU 배치로 병렬 합성한 뒤 크로스페이드와 문장/문단 휴지로 이어붙입니다. 웹 스튜디오는 비동기 Job 폴링으로 동작해 Cloudflare 등 프록시 환경에서도 100초 타임아웃 없이 장문을 생성합니다.
+- 보이스 프로필을 `.zip`으로 내보내고 가져올 수 있으며, 생성 기록(`history`, 스튜디오 재테스트 포함) 관리와 클론 보이스 저장을 지원합니다.
 - UI 언어는 영어가 기본이며 한국어가 함께 들어 있고, JSON 언어 팩을 추가할 수 있습니다.
 
 ![생성 결과, 단어 타임스탬프 및 생성 기록](./docs/images/result-ko.png)
@@ -128,7 +130,10 @@ uv run tts-designer speak "안녕하세요, 로컬 TTS 테스트입니다." --vo
 | `TTS_CUSTOM_VOICE_MODEL`, `TTS_BASE_MODEL`, `TTS_VOICE_DESIGN_MODEL`, `WHISPER_MODEL` | 8-bit / 4-bit MLX | `.env`, 설정 탭 | CustomVoice, 클론 보이스, VoiceDesign, Whisper에 사용할 Hugging Face 모델 ID입니다. 설정 탭에서 모델을 바꾸면 현재 RAM 모델을 내리고 다음 요청 시 새 모델을 받습니다. |
 | `IDLE_TIMEOUT_SECONDS` | `300` | `.env`, 설정 탭 | 마지막 요청 이후 모델이 유휴 상태일 때 RAM에서 자동 해제할 대기 시간(초)입니다(`0`이면 자동 해제 안 함). |
 | `HISTORY_MAX_ITEMS` | `30` | 설정 탭 | 생성 기록 최대 보관 개수입니다. |
-| `DATA_ROOT` | `./data` | `.env`, 설정 탭 | `voices/`와 `history/`가 저장되는 루트 폴더입니다. 설정 탭에서 경로를 바꾸면 재시작 없이 즉시 리로드됩니다. |
+| `NORMALIZE_TEXT`, `TEMPERATURE`, `TOP_P`, `REPETITION_PENALTY` | `true`, `0.9`, `1.0`, `1.05` | `.env`, 설정 탭 | 기본 입력 텍스트 정규화 및 샘플링 파라미터입니다(샘플링 프리셋·프로필·요청별 값으로 오버라이드 가능). |
+| `TRIM_SILENCE`, `NORMALIZE_LOUDNESS`, `TARGET_LUFS` | `false`, `true`, `-16.0` | `.env`, 설정 탭 | 선택형 `ffmpeg` 앞뒤 무음 트리밍과 EBU R128 라우드니스 정규화(`-36 ~ -6 LUFS`, 요청 > 프로필 > 전역 순 적용) 설정입니다. |
+| `AUTO_CHUNK`, `DYNAMIC_BATCH`, `CHUNK_MAX_WORDS`, `CHUNK_BATCH_SIZE`, `CHUNK_MAX_BATCH_SIZE`, `CROSSFADE_MS`, `SENTENCE_PAUSE_MS`, `PARAGRAPH_PAUSE_MS` | `true`, `true`, `25`, `4`, `auto`, `50`, `1000`, `2000` | `.env`, 설정 탭 | 문장 단위 분할, 길이 기반 동적 GPU 배치(RAM 기준 자동 또는 수동 상한), 경계 크로스페이드 및 문장/문단 간 휴지 설정입니다(요청 > `pause_preset` > 프로필 > 전역 순 적용). |
+| `DATA_ROOT` | `./data` | `.env`, 설정 탭 | `tts_designer.db`, `voices/`, `history/`가 저장되는 루트 폴더입니다. 설정 탭에서 경로를 바꾸면 재시작 없이 즉시 리로드됩니다. |
 | `MODEL_CACHE_DIR` | OS 기본값 (`~/.cache/huggingface/hub`) | `.env`, 설정 탭 | Hugging Face 모델 다운로드 및 캐시 경로입니다. `{data_root}/models` 표기를 지원합니다. |
 
 UI 언어, 테마, 플레이그라운드 선택값, 보이스 필터, 패널 배치는 브라우저 `localStorage`에 자동 저장되며, 설정 탭의 브라우저 저장 설정에서 한 번에 초기화할 수 있습니다.
@@ -209,7 +214,7 @@ httpx.post(f"{base}/v1/unload", json={"mode": "if_idle", "grace_seconds": 5.0})
 
 ## 데이터 및 모델 저장 위치
 
-기본 데이터 폴더는 프로젝트 내 `./data/`이며, `voices/profiles.yaml`, `voices/<id>/`, `voices/presets.yaml`, `voices/runtime.yaml`, `history/` 구조로 관리됩니다(`.gitignore` 포함). 외부 경로를 쓰려면 `.env`에 `DATA_ROOT=/원하는/경로`를 설정하거나 웹 UI 설정 탭의 데이터 폴더에서 경로를 바꾸면 서버 재시작 없이 즉시 리로드됩니다.
+기본 데이터 폴더는 프로젝트 내 `./data/`이며, `tts_designer.db`(프로필·프리셋·설정·생성 기록 및 타임스탬프를 관리하는 SQLite WAL + FTS5 trigram DB)와 바이너리 미디어(`voices/<id>/`, `history/`) 구조로 관리됩니다(`.gitignore` 포함). 외부 경로를 쓰려면 `.env`에 `DATA_ROOT=/원하는/경로`를 설정하거나 웹 UI 설정 탭의 데이터 폴더에서 경로를 바꾸면 서버 재시작 없이 즉시 리로드됩니다.
 
 모델 가중치는 설치 단계에서 미리 내려받지 않고, 각 모델을 사용하는 첫 음성 합성 또는 대본 인식 요청 시 Hugging Face에서 자동으로 다운로드됩니다. `MODEL_CACHE_DIR`를 비워두면 OS 기본 캐시(`~/.cache/huggingface/hub`)를 쓰며, `{data_root}/models`로 지정하면 데이터 폴더 안에 모델 가중치를 함께 보관할 수 있습니다. 설정 탭의 로컬 모델 캐시 카드에서 모델별 캐시 여부도 바로 확인할 수 있습니다.
 
@@ -221,10 +226,7 @@ httpx.post(f"{base}/v1/unload", json={"mode": "if_idle", "grace_seconds": 5.0})
 
 ## 로드맵
 
-- 긴 대본을 문장 단위로 나누어 합성하고 크로스페이드로 이어 붙이는 자동 청킹
 - 에이전트에서 배포된 보이스를 바로 호출하는 경량 MCP 서버 (`tts-designer mcp`)
-- 선택형 `ffmpeg` 후처리 (앞뒤 무음 트리밍 및 라우드니스 정규화)
-- 대규모 보이스 라이브러리와 생성 기록의 빠른 검색·필터·페이징을 위한 SQLite DB 도입
 
 ## 라이선스 및 서드파티 고지
 
@@ -232,4 +234,5 @@ httpx.post(f"{base}/v1/unload", json={"mode": "if_idle", "grace_seconds": 5.0})
 - Qwen3-TTS (`CustomVoice`, `Base`, `VoiceDesign` 및 MLX 양자화 체크포인트): Apache-2.0
 - Whisper (`whisper-large-v3-turbo-q4`, `whisper-small-mlx`): MIT
 - MLX, `mlx-audio`, `mlx-whisper`: MIT
+- `budoux`: Apache-2.0
 - `ffmpeg`: LGPL / GPL (사용자 환경에 별도 설치 후 외부 프로세스로 호출)

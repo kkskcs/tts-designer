@@ -121,9 +121,13 @@ const el = {
   pgClonePresetField: document.getElementById("pg-clone-preset-field"),
   ttsClonePreset: document.getElementById("tts-clone-preset"),
   ttsClonePresetInherit: document.getElementById("tts-clone-preset-inherit"),
+  pgPausePresetField: document.getElementById("pg-pause-preset-field"),
+  ttsPausePreset: document.getElementById("tts-pause-preset"),
+  ttsPausePresetInherit: document.getElementById("tts-pause-preset-inherit"),
   ttsFormat: document.getElementById("tts-format"),
   ttsLanguage: document.getElementById("tts-language"),
   ttsSpeed: document.getElementById("tts-speed"),
+  pgTargetLufsField: document.getElementById("pg-target-lufs-field"),
   ttsTargetLufs: document.getElementById("tts-target-lufs"),
   ttsInstructionsField: document.getElementById("tts-instructions-field"),
   ttsInstructionsLabel: document.getElementById("tts-instructions-label"),
@@ -186,6 +190,7 @@ const el = {
   envDeviceBadge: document.getElementById("env-device-badge"),
   envBackendBadge: document.getElementById("env-backend-badge"),
   settingsForm: document.getElementById("settings-form"),
+  synthSettingsForm: document.getElementById("synth-settings-form"),
   setUiLang: document.getElementById("set-ui-lang"),
   setDefaultLanguage: document.getElementById("set-default-language"),
   setBackend: document.getElementById("set-backend"),
@@ -203,10 +208,24 @@ const el = {
   btnResetCloneStability: document.getElementById("btn-reset-clone-stability"),
   setTrimSilence: document.getElementById("set-trim-silence"),
   setNormalizeLoudness: document.getElementById("set-normalize-loudness"),
+  setLufsGroupBox: document.getElementById("set-lufs-group-box"),
   setLufsPreset: document.getElementById("set-lufs-preset"),
   setTargetLufs: document.getElementById("set-target-lufs"),
   btnResetPostprocess: document.getElementById("btn-reset-postprocess"),
+  setAutoChunk: document.getElementById("set-auto-chunk"),
+  setBatchGroupBox: document.getElementById("set-batch-group-box"),
+  setDynamicBatch: document.getElementById("set-dynamic-batch"),
+  setChunkMaxWords: document.getElementById("set-chunk-max-words"),
+  setChunkBatchSizeLabel: document.getElementById("set-chunk-batch-size-label"),
+  setChunkBatchSize: document.getElementById("set-chunk-batch-size"),
+  setChunkMaxBatchSize: document.getElementById("set-chunk-max-batch-size"),
+  setCrossfadeMs: document.getElementById("set-crossfade-ms"),
+  setSentencePauseMs: document.getElementById("set-sentence-pause-ms"),
+  setParagraphPauseMs: document.getElementById("set-paragraph-pause-ms"),
+  setPausePreset: document.getElementById("set-pause-preset"),
+  btnResetChunking: document.getElementById("btn-reset-chunking"),
   btnSaveSettings: document.getElementById("btn-save-settings"),
+  btnSaveSynthSettings: document.getElementById("btn-save-synth-settings"),
   storageRootModeBadge: document.getElementById("storage-root-mode-badge"),
   storageTotalBadge: document.getElementById("storage-total-badge"),
   storageSwitchForm: document.getElementById("storage-switch-form"),
@@ -310,6 +329,8 @@ const el = {
   vfRefPreview: document.getElementById("vf-ref-preview"),
   vfRefText: document.getElementById("vf-ref-text"),
   vfClonePreset: document.getElementById("vf-clone-preset"),
+  vfPausePreset: document.getElementById("vf-pause-preset"),
+  vfTargetLufsField: document.getElementById("vf-target-lufs-field"),
   vfTargetLufs: document.getElementById("vf-target-lufs"),
   vfRefAudioPath: document.getElementById("vf-ref-audio-path"),
   btnRecordToggle: document.getElementById("btn-record-toggle"),
@@ -1889,29 +1910,57 @@ function syncPlaygroundClonePresetHint() {
   el.ttsClonePresetInherit.textContent = tr("pg.clonePresetInherit", { temp: tempStr });
 }
 
+function syncPlaygroundPausePresetHint() {
+  if (!el.ttsPausePresetInherit) return;
+  const chosen =
+    state.playgroundMode === "profile"
+      ? state.voices.find((v) => v.name === el.ttsVoice.value)
+      : null;
+  const profilePause =
+    chosen?.pause_preset && PAUSE_PRESETS[chosen.pause_preset]
+      ? PAUSE_PRESETS[chosen.pause_preset]
+      : null;
+  const sent = profilePause
+    ? profilePause.sentence_pause_ms
+    : Number(state.runtimeSettings?.sentence_pause_ms ?? 1000);
+  const para = profilePause
+    ? profilePause.paragraph_pause_ms
+    : Number(state.runtimeSettings?.paragraph_pause_ms ?? 2000);
+  el.ttsPausePresetInherit.textContent = tr("pg.pausePresetInherit", {
+    sent: Number.isFinite(sent) ? sent : 1000,
+    para: Number.isFinite(para) ? para : 2000,
+  });
+}
+
 function syncPlaygroundLufsHint() {
   if (!el.ttsTargetLufs) return;
   const chosen =
     state.playgroundMode === "profile"
       ? state.voices.find((v) => v.name === el.ttsVoice.value)
       : null;
-  if (chosen?.target_lufs != null) {
-    el.ttsTargetLufs.placeholder = String(chosen.target_lufs);
-  } else if (state.runtimeSettings?.normalize_loudness) {
-    el.ttsTargetLufs.placeholder = String(state.runtimeSettings.target_lufs ?? -16);
-  } else {
-    el.ttsTargetLufs.placeholder = tr("pg.targetLufsOff");
-  }
+  const val =
+    chosen?.target_lufs != null
+      ? String(chosen.target_lufs)
+      : String(state.runtimeSettings?.target_lufs ?? -16);
+  el.ttsTargetLufs.placeholder = tr("pg.targetLufsInherit", { val });
 }
 
 function syncInstructionsAvailability() {
+  const isDesign = state.playgroundMode === "design";
   const chosen =
     state.playgroundMode === "profile"
       ? state.voices.find((v) => v.name === el.ttsVoice.value)
       : null;
   const isClone = Boolean(chosen && chosen.mode === "clone");
   syncPlaygroundClonePresetHint();
+  syncPlaygroundPausePresetHint();
   syncPlaygroundLufsHint();
+  if (el.ttsPausePreset) {
+    el.ttsPausePreset.disabled = isDesign;
+  }
+  if (el.pgPausePresetField) {
+    el.pgPausePresetField.classList.toggle("is-disabled-field", isDesign);
+  }
   el.ttsInstructions.disabled = isClone;
   el.ttsInstructions.required = state.playgroundMode === "design";
   el.ttsInstructions.placeholder = isClone
@@ -1998,7 +2047,8 @@ async function handleGenerateSubmit(e) {
   const fmt = el.ttsFormat.value;
   const rawSpeed = Number(el.ttsSpeed.value);
   const speed = Number.isFinite(rawSpeed) ? Math.min(2.0, Math.max(0.5, rawSpeed)) : 1.0;
-  const rawLufs = el.ttsTargetLufs?.value?.trim();
+  const rawLufs =
+    el.ttsTargetLufs && !el.ttsTargetLufs.disabled ? el.ttsTargetLufs.value.trim() : "";
   const parsedLufs = rawLufs ? Number(rawLufs) : null;
   const targetLufs = parsedLufs !== null && Number.isFinite(parsedLufs) ? parsedLufs : null;
   const payload = isDesign
@@ -2024,6 +2074,7 @@ async function handleGenerateSubmit(e) {
         instructions: el.ttsInstructions.disabled ? null : el.ttsInstructions.value.trim() || null,
         language: el.ttsLanguage.value || null,
         sampling_preset: el.ttsClonePreset?.value || null,
+        pause_preset: el.ttsPausePreset?.value || null,
         target_lufs: targetLufs,
         save_history: true,
       };
@@ -2046,95 +2097,77 @@ async function handleGenerateSubmit(e) {
   scheduleNextPoll(500);
 
   try {
+    const startResp = await apiFetch("admin/jobs/speech", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, with_timings: withTimings }),
+    });
+    let job = await startResp.json();
+    let consecutivePollErrors = 0;
+
+    while (job.status === "queued" || job.status === "running") {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      try {
+        const pollResp = await apiFetch(`admin/jobs/${encodeURIComponent(job.job_id)}`);
+        job = await pollResp.json();
+        consecutivePollErrors = 0;
+      } catch (pollErr) {
+        consecutivePollErrors += 1;
+        if (consecutivePollErrors > 5) throw pollErr;
+      }
+    }
+
+    if (job.status === "error" || !job.result) {
+      throw new Error(job.error || tr("common.requestFailed", { status: job.error_status || 500 }));
+    }
+
+    const res = job.result;
+    const audioResp = await apiFetch(`admin/jobs/${encodeURIComponent(job.job_id)}/audio`);
+    const blob = await audioResp.blob();
+
+    state.lastAudioUrl = URL.createObjectURL(blob);
+    state.lastGeneratedBlob = blob;
+    state.lastGeneratedText = payload.input;
+    state.lastGeneratedLanguage = res.language || payload.language || "Korean";
+    state.lastGeneratedGender = isDesign
+      ? el.pgDesignGender.value || ""
+      : state.voices.find((v) => v.name === res.voice)?.gender || "";
+    state.lastGeneratedFormat = fmt;
+    state.lastGeneratedInstructions = payload.instructions || "";
+    state.lastGeneratedSourceLabel = isDesign
+      ? "VoiceDesign"
+      : state.voices.find((v) => v.name === res.voice)?.display_name || res.voice;
+    state.activeHistoryId = res.history_id || null;
+
     if (withTimings) {
-      const resp = await apiFetch("v1/audio/speech-with-timings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await resp.json();
-      const rawBin = atob(data.audio_base64);
-      const bytes = new Uint8Array(rawBin.length);
-      for (let i = 0; i < rawBin.length; i++) bytes[i] = rawBin.charCodeAt(i);
-      const blob = new Blob([bytes], { type: `audio/${fmt === "mp3" ? "mpeg" : fmt}` });
-
-      state.lastAudioUrl = URL.createObjectURL(blob);
-      state.lastGeneratedBlob = blob;
-      state.lastGeneratedText = payload.input;
-      state.lastGeneratedLanguage = data.language || payload.language || "Korean";
-      state.lastGeneratedGender = isDesign
-        ? el.pgDesignGender.value || ""
-        : state.voices.find((v) => v.name === data.voice)?.gender || "";
-      state.lastGeneratedFormat = fmt;
-      state.lastGeneratedInstructions = payload.instructions || "";
-      state.lastGeneratedSourceLabel = isDesign
-        ? "VoiceDesign"
-        : state.voices.find((v) => v.name === data.voice)?.display_name || data.voice;
-      state.activeHistoryId = data.history_id || null;
       state.lastTimingsPayload = {
-        voice: data.voice,
-        language: data.language,
-        duration_sec: data.duration_sec,
-        sample_rate: data.sample_rate,
-        text: data.text,
-        words: data.words,
+        voice: res.voice,
+        language: res.language,
+        duration_sec: res.duration_sec,
+        sample_rate: res.sample_rate,
+        text: res.text,
+        words: res.words || [],
       };
-
-      el.audioPlayer.src = state.lastAudioUrl;
-      el.btnDownloadAudio.href = state.lastAudioUrl;
-      el.btnDownloadAudio.download = `tts-${data.voice}.${fmt}`;
-      el.btnSaveAsClone.hidden = false;
       el.btnDownloadTimings.hidden = false;
       el.timingsSection.hidden = false;
-      renderResultMeta([
-        `voice: ${data.voice}`,
-        `${data.duration_sec.toFixed(2)}s`,
-        `${data.sample_rate} Hz`,
-        fmt.toUpperCase(),
-        buildSimilarityBadge(data.speaker_similarity),
-      ]);
-      renderWordTokens(data.words || []);
+      renderWordTokens(res.words || []);
     } else {
-      const resp = await apiFetch("v1/audio/speech", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const blob = await resp.blob();
-      const dur = resp.headers.get("X-Audio-Duration") || "?";
-      const sr = resp.headers.get("X-Audio-Sample-Rate") || "24000";
-      const resolved = resp.headers.get("X-Resolved-Voice") || payload.voice;
-      const simHeader = resp.headers.get("X-Speaker-Similarity");
-
-      state.lastAudioUrl = URL.createObjectURL(blob);
-      state.lastGeneratedBlob = blob;
-      state.lastGeneratedText = payload.input;
-      state.lastGeneratedLanguage = payload.language || "Korean";
-      state.lastGeneratedGender = isDesign
-        ? el.pgDesignGender.value || ""
-        : state.voices.find((v) => v.name === resolved)?.gender || "";
-      state.lastGeneratedFormat = fmt;
-      state.lastGeneratedInstructions = payload.instructions || "";
-      state.lastGeneratedSourceLabel = isDesign
-        ? "VoiceDesign"
-        : state.voices.find((v) => v.name === resolved)?.display_name || resolved;
-      state.activeHistoryId = resp.headers.get("X-History-Id") || null;
       state.lastTimingsPayload = null;
-
-      el.audioPlayer.src = state.lastAudioUrl;
-      el.btnDownloadAudio.href = state.lastAudioUrl;
-      el.btnDownloadAudio.download = `tts-${resolved}.${fmt}`;
-      el.btnSaveAsClone.hidden = false;
       el.btnDownloadTimings.hidden = true;
       el.timingsSection.hidden = true;
-      renderResultMeta([
-        `voice: ${resolved}`,
-        `${dur}s`,
-        `${sr} Hz`,
-        fmt.toUpperCase(),
-        buildSimilarityBadge(simHeader),
-      ]);
     }
+
+    el.audioPlayer.src = state.lastAudioUrl;
+    el.btnDownloadAudio.href = state.lastAudioUrl;
+    el.btnDownloadAudio.download = `tts-${res.voice}.${fmt}`;
+    el.btnSaveAsClone.hidden = false;
+    renderResultMeta([
+      `voice: ${res.voice}`,
+      `${Number(res.duration_sec).toFixed(2)}s`,
+      `${res.sample_rate} Hz`,
+      fmt.toUpperCase(),
+      buildSimilarityBadge(res.speaker_similarity),
+    ]);
 
     el.resultCard.hidden = false;
     el.resultEmpty.hidden = true;
@@ -2383,6 +2416,9 @@ async function openVoiceDialog(editName = null) {
       if (el.vfClonePreset) {
         el.vfClonePreset.value = v.sampling_preset || "";
       }
+      if (el.vfPausePreset) {
+        el.vfPausePreset.value = v.pause_preset || "";
+      }
       if (el.vfTargetLufs) {
         el.vfTargetLufs.value = v.target_lufs != null ? String(v.target_lufs) : "";
       }
@@ -2411,6 +2447,7 @@ async function openVoiceDialog(editName = null) {
     el.vfLanguage.value = state.defaultLanguage || "English";
     el.vfSpeaker.value = "Sohee";
     if (el.vfClonePreset) el.vfClonePreset.value = "";
+    if (el.vfPausePreset) el.vfPausePreset.value = "";
     if (el.vfTargetLufs) el.vfTargetLufs.value = "";
     el.vfRefAudioPath.value = "";
     el.vfAvatarPath.value = "";
@@ -2419,6 +2456,7 @@ async function openVoiceDialog(editName = null) {
   }
 
   syncVoiceModeSections();
+  syncLoudnessInputsState();
   el.voiceDialog.showModal();
 }
 
@@ -2781,6 +2819,7 @@ async function handleSaveVoice(e) {
       ref_audio: usesRefAudio ? refAudioPath : null,
       ref_text: usesRefAudio ? el.vfRefText.value.trim() || null : null,
       sampling_preset: el.vfClonePreset?.value || null,
+      pause_preset: el.vfPausePreset?.value || null,
       target_lufs: parsedVfLufs !== null && Number.isFinite(parsedVfLufs) ? parsedVfLufs : null,
       avatar: state.pendingAvatarRemove ? null : el.vfAvatarPath.value.trim() || null,
     };
@@ -3498,11 +3537,25 @@ function applyRuntimeSettingsData(data, { syncPlaygroundLang = false } = {}) {
   if (el.setCloneRepPenalty) el.setCloneRepPenalty.value = String(data.repetition_penalty ?? 1.05);
   syncClonePresetSelect();
   syncPlaygroundClonePresetHint();
+  syncPlaygroundPausePresetHint();
   syncPlaygroundLufsHint();
   if (el.setTrimSilence) el.setTrimSilence.checked = Boolean(data.trim_silence);
   if (el.setNormalizeLoudness) el.setNormalizeLoudness.checked = Boolean(data.normalize_loudness);
   if (el.setTargetLufs) el.setTargetLufs.value = String(data.target_lufs ?? -16);
   syncLufsPresetSelect();
+  if (el.setAutoChunk) el.setAutoChunk.checked = data.auto_chunk !== false;
+  if (el.setDynamicBatch) el.setDynamicBatch.checked = data.dynamic_batch !== false;
+  if (el.setChunkMaxWords) el.setChunkMaxWords.value = String(data.chunk_max_words ?? 25);
+  if (el.setChunkBatchSize) el.setChunkBatchSize.value = String(data.chunk_batch_size ?? 4);
+  if (el.setChunkMaxBatchSize) {
+    el.setChunkMaxBatchSize.value = data.chunk_max_batch_size != null ? String(data.chunk_max_batch_size) : "";
+  }
+  if (el.setCrossfadeMs) el.setCrossfadeMs.value = String(data.crossfade_ms ?? 50);
+  if (el.setSentencePauseMs) el.setSentencePauseMs.value = String(data.sentence_pause_ms ?? 1000);
+  if (el.setParagraphPauseMs) el.setParagraphPauseMs.value = String(data.paragraph_pause_ms ?? 2000);
+  syncPausePresetSelect();
+  syncChunkingInputsState();
+  syncLoudnessInputsState();
   renderStorageInfo(data.storage);
 }
 
@@ -3631,7 +3684,7 @@ async function handleResetCloneStability() {
 
 const POSTPROCESS_DEFAULTS = {
   trim_silence: false,
-  normalize_loudness: false,
+  normalize_loudness: true,
   target_lufs: -16.0,
 };
 
@@ -3663,6 +3716,105 @@ async function handleResetPostprocess() {
   }
 }
 
+const PAUSE_PRESETS = {
+  "4xs": { sentence_pause_ms: 100, paragraph_pause_ms: 200 },
+  "3xs": { sentence_pause_ms: 200, paragraph_pause_ms: 400 },
+  "2xs": { sentence_pause_ms: 400, paragraph_pause_ms: 800 },
+  xs: { sentence_pause_ms: 600, paragraph_pause_ms: 1200 },
+  s: { sentence_pause_ms: 800, paragraph_pause_ms: 1600 },
+  m: { sentence_pause_ms: 1000, paragraph_pause_ms: 2000 },
+  l: { sentence_pause_ms: 1200, paragraph_pause_ms: 2400 },
+  xl: { sentence_pause_ms: 1500, paragraph_pause_ms: 3000 },
+  "2xl": { sentence_pause_ms: 1800, paragraph_pause_ms: 3600 },
+  "3xl": { sentence_pause_ms: 2100, paragraph_pause_ms: 4200 },
+  "4xl": { sentence_pause_ms: 2400, paragraph_pause_ms: 4800 },
+};
+
+const CHUNKING_DEFAULTS = {
+  auto_chunk: true,
+  dynamic_batch: true,
+  chunk_max_words: 25,
+  chunk_batch_size: 4,
+  chunk_max_batch_size: null,
+  crossfade_ms: 50,
+  sentence_pause_ms: 1000,
+  paragraph_pause_ms: 2000,
+};
+
+function syncPausePresetSelect() {
+  if (!el.setPausePreset || !el.setSentencePauseMs || !el.setParagraphPauseMs) return;
+  const sent = Number(el.setSentencePauseMs.value);
+  const para = Number(el.setParagraphPauseMs.value);
+  const matched = Object.entries(PAUSE_PRESETS).find(([, preset]) => (
+    Math.abs(sent - preset.sentence_pause_ms) < 1e-6 &&
+    Math.abs(para - preset.paragraph_pause_ms) < 1e-6
+  ));
+  el.setPausePreset.value = matched ? matched[0] : "custom";
+}
+
+function applyPausePreset(key) {
+  const preset = PAUSE_PRESETS[key];
+  if (!preset) return;
+  if (el.setSentencePauseMs) el.setSentencePauseMs.value = String(preset.sentence_pause_ms);
+  if (el.setParagraphPauseMs) el.setParagraphPauseMs.value = String(preset.paragraph_pause_ms);
+  syncPausePresetSelect();
+}
+
+function syncLoudnessInputsState() {
+  const settingsOff = Boolean(el.setNormalizeLoudness && !el.setNormalizeLoudness.checked);
+  if (el.setLufsPreset) el.setLufsPreset.disabled = settingsOff;
+  if (el.setTargetLufs) el.setTargetLufs.disabled = settingsOff;
+  el.setLufsGroupBox?.classList.toggle("is-disabled-group", settingsOff);
+
+  const globalOff = !Boolean(state.runtimeSettings?.normalize_loudness);
+  if (el.ttsTargetLufs) el.ttsTargetLufs.disabled = globalOff;
+  el.pgTargetLufsField?.classList.toggle("is-disabled-field", globalOff);
+  if (el.vfTargetLufs) el.vfTargetLufs.disabled = globalOff;
+  el.vfTargetLufsField?.classList.toggle("is-disabled-field", globalOff);
+}
+
+function syncChunkingInputsState() {
+  const autoOff = Boolean(el.setAutoChunk && !el.setAutoChunk.checked);
+  const dynOn = Boolean(!el.setDynamicBatch || el.setDynamicBatch.checked);
+  if (el.setDynamicBatch) el.setDynamicBatch.disabled = autoOff;
+  if (el.setChunkMaxWords) el.setChunkMaxWords.disabled = autoOff;
+  if (el.setChunkBatchSize) el.setChunkBatchSize.disabled = autoOff;
+  if (el.setChunkMaxBatchSize) {
+    el.setChunkMaxBatchSize.disabled = autoOff || !dynOn;
+    const recMax = state.runtimeSettings?.recommended_max_batch_size ?? 8;
+    el.setChunkMaxBatchSize.placeholder = tr("settings.chunkMaxBatchSizeAuto", { n: recMax });
+  }
+  el.setBatchGroupBox?.classList.toggle("is-disabled-group", autoOff);
+  if (el.setChunkBatchSizeLabel) {
+    el.setChunkBatchSizeLabel.textContent = dynOn
+      ? tr("settings.chunkBatchSizeBase")
+      : tr("settings.chunkBatchSizeFixed");
+  }
+  if (el.setCrossfadeMs) el.setCrossfadeMs.disabled = autoOff;
+  if (el.setPausePreset) el.setPausePreset.disabled = autoOff;
+  if (el.setSentencePauseMs) el.setSentencePauseMs.disabled = autoOff;
+  if (el.setParagraphPauseMs) el.setParagraphPauseMs.disabled = autoOff;
+}
+
+async function handleResetChunking() {
+  if (!el.btnResetChunking) return;
+  el.btnResetChunking.disabled = true;
+  try {
+    const resp = await apiFetch("admin/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(CHUNKING_DEFAULTS),
+    });
+    const data = await resp.json();
+    applyRuntimeSettingsData(data);
+    showToast(tr("settings.resetChunkingDone"));
+  } catch (err) {
+    showToast(tr("settings.saveFailed", { msg: err.message }), true);
+  } finally {
+    el.btnResetChunking.disabled = false;
+  }
+}
+
 async function handleSaveRuntimeSettings(e) {
   e.preventDefault();
   el.btnSaveSettings.disabled = true;
@@ -3676,13 +3828,6 @@ async function handleSaveRuntimeSettings(e) {
       whisper_model: el.setWhisperModel.value,
       idle_timeout_seconds: Number(el.setIdleTimeout.value),
       history_max_items: Number(el.setHistoryMax.value),
-      normalize_text: el.setNormalizeText ? Boolean(el.setNormalizeText.checked) : undefined,
-      temperature: el.setCloneTemperature ? Number(el.setCloneTemperature.value) : undefined,
-      top_p: el.setCloneTopP ? Number(el.setCloneTopP.value) : undefined,
-      repetition_penalty: el.setCloneRepPenalty ? Number(el.setCloneRepPenalty.value) : undefined,
-      trim_silence: el.setTrimSilence ? Boolean(el.setTrimSilence.checked) : undefined,
-      normalize_loudness: el.setNormalizeLoudness ? Boolean(el.setNormalizeLoudness.checked) : undefined,
-      target_lufs: el.setTargetLufs ? Number(el.setTargetLufs.value) : undefined,
     };
     const resp = await apiFetch("admin/settings", {
       method: "PUT",
@@ -3699,6 +3844,44 @@ async function handleSaveRuntimeSettings(e) {
     showToast(tr("settings.saveFailed", { msg: err.message }), true);
   } finally {
     el.btnSaveSettings.disabled = false;
+  }
+}
+
+async function handleSaveSynthSettings(e) {
+  e.preventDefault();
+  if (el.btnSaveSynthSettings) el.btnSaveSynthSettings.disabled = true;
+  try {
+    const payload = {
+      normalize_text: el.setNormalizeText ? Boolean(el.setNormalizeText.checked) : undefined,
+      temperature: el.setCloneTemperature ? Number(el.setCloneTemperature.value) : undefined,
+      top_p: el.setCloneTopP ? Number(el.setCloneTopP.value) : undefined,
+      repetition_penalty: el.setCloneRepPenalty ? Number(el.setCloneRepPenalty.value) : undefined,
+      trim_silence: el.setTrimSilence ? Boolean(el.setTrimSilence.checked) : undefined,
+      normalize_loudness: el.setNormalizeLoudness ? Boolean(el.setNormalizeLoudness.checked) : undefined,
+      target_lufs: el.setTargetLufs ? Number(el.setTargetLufs.value) : undefined,
+      auto_chunk: el.setAutoChunk ? Boolean(el.setAutoChunk.checked) : undefined,
+      dynamic_batch: el.setDynamicBatch ? Boolean(el.setDynamicBatch.checked) : undefined,
+      chunk_max_words: el.setChunkMaxWords ? Number(el.setChunkMaxWords.value) : undefined,
+      chunk_batch_size: el.setChunkBatchSize ? Number(el.setChunkBatchSize.value) : undefined,
+      chunk_max_batch_size: el.setChunkMaxBatchSize
+        ? (el.setChunkMaxBatchSize.value.trim() === "" ? null : Number(el.setChunkMaxBatchSize.value))
+        : undefined,
+      crossfade_ms: el.setCrossfadeMs ? Number(el.setCrossfadeMs.value) : undefined,
+      sentence_pause_ms: el.setSentencePauseMs ? Number(el.setSentencePauseMs.value) : undefined,
+      paragraph_pause_ms: el.setParagraphPauseMs ? Number(el.setParagraphPauseMs.value) : undefined,
+    };
+    const resp = await apiFetch("admin/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json();
+    applyRuntimeSettingsData(data);
+    showToast(tr("settings.saved"));
+  } catch (err) {
+    showToast(tr("settings.saveFailed", { msg: err.message }), true);
+  } finally {
+    if (el.btnSaveSynthSettings) el.btnSaveSynthSettings.disabled = false;
   }
 }
 
@@ -4232,6 +4415,7 @@ async function initI18nUI() {
     renderHistoryList();
     renderPresetChips();
     syncPlaygroundClonePresetHint();
+    syncPlaygroundPausePresetHint();
     syncPlaygroundLufsHint();
     renderApiSnippets();
     if (state.runtimeSettings) {
@@ -4386,8 +4570,20 @@ async function init() {
   }
 
   el.settingsForm.addEventListener("submit", handleSaveRuntimeSettings);
+  el.synthSettingsForm?.addEventListener("submit", handleSaveSynthSettings);
   el.btnResetCloneStability?.addEventListener("click", handleResetCloneStability);
   el.btnResetPostprocess?.addEventListener("click", handleResetPostprocess);
+  el.btnResetChunking?.addEventListener("click", handleResetChunking);
+  el.setAutoChunk?.addEventListener("change", syncChunkingInputsState);
+  el.setDynamicBatch?.addEventListener("change", syncChunkingInputsState);
+  el.setNormalizeLoudness?.addEventListener("change", syncLoudnessInputsState);
+  el.setPausePreset?.addEventListener("change", () => {
+    applyPausePreset(el.setPausePreset.value);
+  });
+  for (const ctrl of [el.setSentencePauseMs, el.setParagraphPauseMs]) {
+    ctrl?.addEventListener("change", syncPausePresetSelect);
+    ctrl?.addEventListener("input", syncPausePresetSelect);
+  }
   el.setLufsPreset?.addEventListener("change", () => {
     const chosen = Number(el.setLufsPreset.value);
     if (Number.isFinite(chosen) && el.setTargetLufs) {

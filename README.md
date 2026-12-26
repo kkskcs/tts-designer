@@ -16,17 +16,19 @@
 `tts-designer` pairs a local Voice Studio with an OpenAI-compatible TTS server on your Mac, with no cloud fees or desktop-app overhead.
 
 - Audition new voices from natural-language prompts (`Voice Design : New Voice Audition`), or record/upload audio, trim segments with dual waveform handles, auto-transcribe with `mlx-whisper`, and save reusable clone profiles.
-- Have any saved voice read your script (`Profile Voice : Read Script`) with clickable word-level playback, generation history, tag/gender/language filters, and portable `.zip` voice packs.
+- Have any saved voice read your script (`Profile Voice : Read Script`) with clickable word-level playback, generation history, tag/gender/language filters, sampling presets, and portable `.zip` voice packs.
 - Call `POST /v1/audio/speech-with-timings` for audio plus word timestamps, `POST /v1/audio/speech` for OpenAI-compatible streams, and `GET /v1/voices?published=true&ready=true` so external apps only use publish-locked voices.
-- Run on 16GB Apple Silicon Macs using one active TTS model slot, `IDLE_TIMEOUT_SECONDS` auto-unload, deferred `POST /v1/unload` (`mode="if_idle"`), file-based `DATA_ROOT`, and `/openapi.json` plus `/llms.txt` for AI agents.
+- Run on 16GB Apple Silicon Macs using one active TTS model slot, `IDLE_TIMEOUT_SECONDS` auto-unload, deferred `POST /v1/unload` (`mode="if_idle"`), SQLite (`tts_designer.db` WAL + FTS5 trigram) + media folders under `DATA_ROOT`, and `/openapi.json` plus `/llms.txt` for AI agents.
 
 ## Features
 
 The built-in Voice Studio web UI (`/`) covers voice auditioning, profile management, and script reading:
-- Audition new voices from natural-language `instructions` (`Voice Design : New Voice Audition`), or read scripts with saved profiles (`Profile Voice : Read Script`) and clickable word timestamps.
+- Audition new voices from natural-language `instructions` (`Voice Design : New Voice Audition`, capped at 40 words; save as a clone profile for long scripts), or read scripts with saved profiles (`Profile Voice : Read Script`) and clickable word timestamps.
 - Create, edit, duplicate, delete, favorite, and publish-lock (`published`) profiles, drag and drop avatars (auto-cropped and resized to 256×256 square), preview reference audio, and search, filter, sort, or paginate the list.
 - Record from a microphone or upload audio, trim segments with dual waveform handles, and auto-transcribe with `mlx-whisper`.
-- Export and import profiles as portable `.zip` archives, inspect generation history, and save generated audio directly as a clone voice.
+- Tune sampling presets (`Expressive`, `Original`, `Balanced`, `Stable`, `Mechanical`), input text normalization, and optional `ffmpeg` post-processing (edge silence trimming + EBU R128 loudness normalization with cascading `target_lufs`: request > profile > global Settings), and inspect `X-Speaker-Similarity` / `speaker_similarity` on clone outputs.
+- Synthesize long scripts automatically with sentence-first, word/phrase-counted chunking (`budoux` phrase segmentation for unspaced Japanese/Chinese), `batch_generate` GPU batching for `clone` and `custom_voice`, configurable crossfade and sentence/paragraph pauses, and async studio job polling so long runs do not time out behind reverse proxies such as Cloudflare.
+- Export and import profiles as portable `.zip` archives, inspect generation history (with one-click retest in Studio), and save generated audio directly as a clone voice.
 - Switch UI languages at runtime (English by default, Korean included, and custom JSON packs supported).
 
 ![Generation Result, Word Timestamps, and History](./docs/images/result-en.png)
@@ -128,7 +130,10 @@ Server binding and storage paths can be configured in `.env` (created by `./scri
 | `TTS_CUSTOM_VOICE_MODEL`, `TTS_BASE_MODEL`, `TTS_VOICE_DESIGN_MODEL`, `WHISPER_MODEL` | 8-bit / 4-bit MLX | `.env`, Settings | Hugging Face model IDs for CustomVoice, Voice Cloning, VoiceDesign, and Whisper. Changing a model in Settings unloads the active RAM model so the new one downloads on the next request. |
 | `IDLE_TIMEOUT_SECONDS` | `300` | `.env`, Settings | Seconds of inactivity before cached models unload from RAM (`0` disables auto-unload). |
 | `HISTORY_MAX_ITEMS` | `30` | Settings | Maximum number of saved generation history entries. |
-| `DATA_ROOT` | `./data` | `.env`, Settings | Root folder for `voices/` and `history/`. Switching folders in Settings reloads data immediately without restarting. |
+| `NORMALIZE_TEXT`, `TEMPERATURE`, `TOP_P`, `REPETITION_PENALTY` | `true`, `0.9`, `1.0`, `1.05` | `.env`, Settings | Default input text normalization and sampling parameters (overridable via sampling presets, profile settings, or per-request fields). |
+| `TRIM_SILENCE`, `NORMALIZE_LOUDNESS`, `TARGET_LUFS` | `false`, `true`, `-16.0` | `.env`, Settings | Optional `ffmpeg` leading/trailing silence trimming and EBU R128 loudness normalization (`-36` to `-6` LUFS; cascades request > profile > global). |
+| `AUTO_CHUNK`, `DYNAMIC_BATCH`, `CHUNK_MAX_WORDS`, `CHUNK_BATCH_SIZE`, `CHUNK_MAX_BATCH_SIZE`, `CROSSFADE_MS`, `SENTENCE_PAUSE_MS`, `PARAGRAPH_PAUSE_MS` | `true`, `true`, `25`, `4`, `auto`, `50`, `1000`, `2000` | `.env`, Settings | Sentence-per-chunk splitting, optional length-budgeted dynamic GPU batching (with RAM-aware or manual max cap), boundary crossfade, and inter-sentence/paragraph pauses (cascades request > `pause_preset` > profile > global). |
+| `DATA_ROOT` | `./data` | `.env`, Settings | Root folder for `tts_designer.db`, `voices/`, and `history/`. Switching folders in Settings reloads data immediately without restarting. |
 | `MODEL_CACHE_DIR` | OS default (`~/.cache/huggingface/hub`) | `.env`, Settings | Custom Hugging Face download and cache directory. Supports `{data_root}/models`. |
 
 UI language, theme, playground selections, voice filters, and panel layout are saved in browser `localStorage` and can be cleared anytime in Settings under Browser Preferences.
@@ -209,7 +214,7 @@ httpx.post(f"{base}/v1/unload", json={"mode": "if_idle", "grace_seconds": 5.0})
 
 ## Data and model storage
 
-By default, voice profiles and generation history are stored under `./data/` inside the project directory (`voices/profiles.yaml`, `voices/<id>/`, `voices/presets.yaml`, `voices/runtime.yaml`, and `history/`, all gitignored). To keep data in another location, set `DATA_ROOT=/path/to/data` in `.env` or switch folders live in Settings under Data Folder.
+By default, voice profiles, presets, runtime settings, and generation history metadata/timings are stored in `./data/tts_designer.db` (SQLite WAL + FTS5 trigram search), alongside binary media under `./data/voices/<id>/` and `./data/history/` (all gitignored). To keep data in another location, set `DATA_ROOT=/path/to/data` in `.env` or switch folders live in Settings under Data Folder.
 
 Model weights are not pre-downloaded during setup. On the first synthesis or transcription request that uses a model, it is downloaded automatically from Hugging Face into `MODEL_CACHE_DIR` (or `~/.cache/huggingface/hub` when `MODEL_CACHE_DIR` is blank). Setting `MODEL_CACHE_DIR={data_root}/models` keeps downloaded weights together with your voice data, and the Local Model Cache card in Settings shows which models are cached or not yet downloaded.
 
@@ -221,10 +226,7 @@ Model weights are not pre-downloaded during setup. On the first synthesis or tra
 
 ## Roadmap
 
-- Automatic sentence chunking and crossfade for long-form scripts
 - Lightweight MCP server wrapper (`tts-designer mcp`) for direct agent tool calls
-- Optional `ffmpeg` post-processing (leading/trailing silence trim and loudness normalization)
-- Optional SQLite database index for fast filtering, sorting, and pagination across large voice libraries and history
 
 ## License and third-party notices
 
@@ -232,4 +234,5 @@ The `tts-designer` source code is licensed under the [MIT License](LICENSE). Mod
 - Qwen3-TTS (`CustomVoice`, `Base`, `VoiceDesign`, and MLX quantized checkpoints): Apache-2.0
 - Whisper (`whisper-large-v3-turbo-q4`, `whisper-small-mlx`): MIT
 - MLX, `mlx-audio`, and `mlx-whisper`: MIT
+- `budoux`: Apache-2.0
 - `ffmpeg`: LGPL / GPL (installed separately by the user and invoked as a subprocess)

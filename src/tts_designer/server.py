@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import hashlib
 import html
 import io
 import json
 import re
 import shutil
+import uuid
 import zipfile
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -38,6 +42,7 @@ from tts_designer.runtime_settings import (
     StorageStateStore,
     build_storage_info,
     detect_runtime_environment,
+    recommended_max_batch_size,
 )
 from tts_designer.schemas import (
     ActivityLogItem,
@@ -50,6 +55,9 @@ from tts_designer.schemas import (
     RefAudioUploadResponse,
     RuntimeSettingsResponse,
     RuntimeSettingsUpdateRequest,
+    SpeechJobRequest,
+    SpeechJobResult,
+    SpeechJobStatusResponse,
     SpeechRequest,
     SpeechWithTimingsRequest,
     SpeechWithTimingsResponse,
@@ -68,6 +76,7 @@ from tts_designer.schemas import (
 )
 from tts_designer.voices import (
     AVATAR_MEDIA_TYPES,
+    PAUSE_PRESET_VALUES,
     SAMPLING_PRESET_VALUES,
     VoiceConfigurationError,
     VoiceGender,
@@ -193,6 +202,14 @@ def create_app(
         "trim_silence": cfg.trim_silence,
         "normalize_loudness": cfg.normalize_loudness,
         "target_lufs": cfg.target_lufs,
+        "auto_chunk": cfg.auto_chunk,
+        "dynamic_batch": cfg.dynamic_batch,
+        "chunk_max_words": cfg.chunk_max_words,
+        "chunk_batch_size": cfg.chunk_batch_size,
+        "chunk_max_batch_size": cfg.chunk_max_batch_size,
+        "crossfade_ms": cfg.crossfade_ms,
+        "sentence_pause_ms": cfg.sentence_pause_ms,
+        "paragraph_pause_ms": cfg.paragraph_pause_ms,
     }
     storage_state = StorageStateStore(cfg.storage_state_path, cfg.project_root)
     initial_env_data_root = storage_state.apply_to(cfg)
@@ -216,12 +233,35 @@ def create_app(
     mgr.set_model_cache_dir(cfg.resolve_model_cache_dir())
     eng = engine or TTSEngine(cfg, mgr, reg)
 
+    @dataclass
+    class _SpeechJob:
+        job_id: str
+        status: Literal["queued", "running", "done", "error"]
+        created_at: str
+        finished_at: str | None = None
+        error: str | None = None
+        error_status: int | None = None
+        result: SpeechJobResult | None = None
+        audio_bytes: bytes | None = None
+        task: asyncio.Task[None] | None = None
+
+    speech_jobs: dict[str, _SpeechJob] = {}
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         mgr.start_idle_reaper()
         try:
             yield
         finally:
+            pending_tasks = [
+                job.task
+                for job in speech_jobs.values()
+                if job.task is not None and not job.task.done()
+            ]
+            for task in pending_tasks:
+                task.cancel()
+            if pending_tasks:
+                await asyncio.gather(*pending_tasks, return_exceptions=True)
             await mgr.shutdown()
             if registry is None:
                 db.close()
@@ -255,6 +295,7 @@ def create_app(
             "X-Resolved-Voice",
             "X-History-Id",
             "X-Speaker-Similarity",
+            "X-Chunk-Count",
         ],
     )
     application.add_middleware(
@@ -262,9 +303,28 @@ def create_app(
         default_root_path=cfg.tts_root_path,
     )
 
+    class _NoCacheStaticFiles(StaticFiles):
+        async def get_response(self, path: str, scope) -> Response:
+            resp = await super().get_response(path, scope)
+            resp.headers["Cache-Control"] = "no-cache"
+            return resp
+
     static_dir = Path(__file__).resolve().parent / "static"
     static_dir.mkdir(parents=True, exist_ok=True)
-    application.mount("/static", StaticFiles(directory=static_dir), name="static")
+    application.mount("/static", _NoCacheStaticFiles(directory=static_dir), name="static")
+
+    def _static_asset_version() -> str:
+        digest = hashlib.sha1()
+        for entry in sorted(static_dir.rglob("*")):
+            if not entry.is_file() or entry.name.startswith("."):
+                continue
+            try:
+                st = entry.stat()
+            except OSError:
+                continue
+            rel = entry.relative_to(static_dir).as_posix()
+            digest.update(f"{rel}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
+        return digest.hexdigest()[:10]
 
     import yaml
 
@@ -306,6 +366,7 @@ def create_app(
             favorite=profile.favorite,
             published=profile.published,
             sampling_preset=profile.sampling_preset,
+            pause_preset=profile.pause_preset,
             target_lufs=profile.target_lufs,
             created_at=profile.created_at,
             instruct=profile.instruct,
@@ -351,6 +412,27 @@ def create_app(
         raw_html = raw_html.replace(
             '<meta name="app-route" content="">',
             f'<meta name="app-route" content="{escaped_route}">',
+            1,
+        )
+        asset_ver = _static_asset_version()
+        raw_html = raw_html.replace(
+            '<meta name="app-asset-version" content="">',
+            f'<meta name="app-asset-version" content="{asset_ver}">',
+            1,
+        )
+        raw_html = raw_html.replace(
+            'href="static/app.css"',
+            f'href="static/app.css?v={asset_ver}"',
+            1,
+        )
+        raw_html = raw_html.replace(
+            'src="static/i18n.js"',
+            f'src="static/i18n.js?v={asset_ver}"',
+            1,
+        )
+        raw_html = raw_html.replace(
+            'src="static/app.js"',
+            f'src="static/app.js?v={asset_ver}"',
             1,
         )
         active_tab = (
@@ -558,6 +640,7 @@ def create_app(
             favorite=profile.favorite,
             published=profile.published,
             sampling_preset=profile.sampling_preset,
+            pause_preset=profile.pause_preset,
             target_lufs=profile.target_lufs,
             created_at=profile.created_at,
         )
@@ -729,6 +812,7 @@ def create_app(
             "X-Audio-Duration": f"{result.duration_sec:.3f}",
             "X-Audio-Sample-Rate": str(result.sample_rate),
             "X-Resolved-Voice": result.voice,
+            "X-Chunk-Count": str(result.chunk_count),
         }
         if hist_id:
             headers["X-History-Id"] = hist_id
@@ -784,6 +868,341 @@ def create_app(
             )
             return resp.model_copy(update={"history_id": hist_id})
         return resp
+
+    def _prune_finished_jobs() -> None:
+        finished = [
+            jid
+            for jid, job in speech_jobs.items()
+            if job.status in ("done", "error")
+        ]
+        while len(finished) > 32:
+            oldest = finished.pop(0)
+            speech_jobs.pop(oldest, None)
+
+    def _job_to_response(job: _SpeechJob, root_path: str = "") -> SpeechJobStatusResponse:
+        res = job.result
+        if res is not None and root_path and res.audio_url:
+            res = res.model_copy(update={"audio_url": f"{root_path}{res.audio_url}"})
+        return SpeechJobStatusResponse(
+            job_id=job.job_id,
+            status=job.status,
+            error=job.error,
+            error_status=job.error_status,
+            created_at=job.created_at,
+            finished_at=job.finished_at,
+            result=res,
+        )
+
+    async def _run_speech_job(job: _SpeechJob, req: SpeechJobRequest) -> None:
+        job.status = "running"
+        try:
+            if req.with_timings:
+                resp = await eng.synthesize_with_timings(req)
+                audio_bytes = base64.b64decode(resp.audio_base64)
+                timings_payload = {
+                    "voice": resp.voice,
+                    "language": resp.language,
+                    "duration_sec": resp.duration_sec,
+                    "sample_rate": resp.sample_rate,
+                    "text": resp.text,
+                    "words": [w.model_dump() for w in resp.words],
+                }
+                hist_id = _record_history(
+                    req,
+                    voice=resp.voice,
+                    audio_bytes=audio_bytes,
+                    audio_format=resp.format,
+                    duration_sec=resp.duration_sec,
+                    sample_rate=resp.sample_rate,
+                    language=resp.language,
+                    timings_payload=timings_payload,
+                    speaker_similarity=resp.speaker_similarity,
+                )
+                job.audio_bytes = None if hist_id else audio_bytes
+                job.result = SpeechJobResult(
+                    voice=resp.voice,
+                    language=resp.language,
+                    format=resp.format,
+                    sample_rate=resp.sample_rate,
+                    duration_sec=resp.duration_sec,
+                    text=resp.text,
+                    history_id=hist_id,
+                    audio_url=f"/admin/jobs/{job.job_id}/audio",
+                    speaker_similarity=resp.speaker_similarity,
+                    chunk_count=resp.chunk_count,
+                    words=resp.words,
+                )
+            else:
+                synth = await eng.synthesize(req)
+                hist_id = _record_history(
+                    req,
+                    voice=synth.voice,
+                    audio_bytes=synth.encoded_bytes,
+                    audio_format=synth.audio_format,
+                    duration_sec=synth.duration_sec,
+                    sample_rate=synth.sample_rate,
+                    language=synth.language,
+                    speaker_similarity=synth.speaker_similarity,
+                )
+                job.audio_bytes = None if hist_id else synth.encoded_bytes
+                job.result = SpeechJobResult(
+                    voice=synth.voice,
+                    language=synth.language,
+                    format=synth.audio_format,
+                    sample_rate=synth.sample_rate,
+                    duration_sec=synth.duration_sec,
+                    text=req.input,
+                    history_id=hist_id,
+                    audio_url=f"/admin/jobs/{job.job_id}/audio",
+                    speaker_similarity=synth.speaker_similarity,
+                    chunk_count=synth.chunk_count,
+                )
+            job.status = "done"
+        except VoiceNotFoundError as exc:
+            job.status = "error"
+            job.error = str(exc)
+            job.error_status = status.HTTP_404_NOT_FOUND
+        except VoiceConfigurationError as exc:
+            job.status = "error"
+            job.error = str(exc)
+            job.error_status = status.HTTP_400_BAD_REQUEST
+        except AudioProcessingError as exc:
+            job.status = "error"
+            job.error = str(exc)
+            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
+        except Exception as exc:
+            job.status = "error"
+            job.error = str(exc) or "Speech synthesis failed."
+            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
+        finally:
+            job.finished_at = datetime.now(timezone.utc).isoformat()
+            _prune_finished_jobs()
+
+    @application.post(
+        "/admin/jobs/speech",
+        status_code=status.HTTP_202_ACCEPTED,
+        response_model=SpeechJobStatusResponse,
+        include_in_schema=False,
+    )
+    async def admin_create_speech_job(
+        request: Request,
+        payload: SpeechJobRequest,
+    ) -> SpeechJobStatusResponse:
+        job_id = uuid.uuid4().hex[:16]
+        job = _SpeechJob(
+            job_id=job_id,
+            status="queued",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        speech_jobs[job_id] = job
+        job.task = asyncio.create_task(_run_speech_job(job, payload))
+        return _job_to_response(job, root_path=_request_root_path(request))
+
+    @application.get(
+        "/admin/jobs/{job_id}",
+        response_model=SpeechJobStatusResponse,
+        include_in_schema=False,
+    )
+    async def admin_get_speech_job(
+        request: Request,
+        job_id: str,
+    ) -> SpeechJobStatusResponse:
+        job = speech_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+        return _job_to_response(job, root_path=_request_root_path(request))
+
+    @application.get(
+        "/admin/jobs/{job_id}/audio",
+        include_in_schema=False,
+    )
+    async def admin_get_speech_job_audio(job_id: str):
+        job = speech_jobs.get(job_id)
+        if job is None or job.status != "done" or job.result is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.")
+        if job.audio_bytes is not None:
+            return Response(
+                content=job.audio_bytes,
+                media_type=MEDIA_TYPES[job.result.format],
+                headers={"Cache-Control": "no-cache"},
+            )
+        if job.result.history_id:
+            audio_path = hist_store.get_audio_path(job.result.history_id)
+            if audio_path is not None:
+                return FileResponse(
+                    audio_path,
+                    media_type=MEDIA_TYPES[job.result.format],
+                    headers={"Cache-Control": "no-cache"},
+                )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.").model_copy(update={"history_id": hist_id})
+        return resp
+
+    def _prune_finished_jobs() -> None:
+        finished = [
+            jid
+            for jid, job in speech_jobs.items()
+            if job.status in ("done", "error")
+        ]
+        while len(finished) > 32:
+            oldest = finished.pop(0)
+            speech_jobs.pop(oldest, None)
+
+    def _job_to_response(job: _SpeechJob, root_path: str = "") -> SpeechJobStatusResponse:
+        res = job.result
+        if res is not None and root_path and res.audio_url:
+            res = res.model_copy(update={"audio_url": f"{root_path}{res.audio_url}"})
+        return SpeechJobStatusResponse(
+            job_id=job.job_id,
+            status=job.status,
+            error=job.error,
+            error_status=job.error_status,
+            created_at=job.created_at,
+            finished_at=job.finished_at,
+            result=res,
+        )
+
+    async def _run_speech_job(job: _SpeechJob, req: SpeechJobRequest) -> None:
+        job.status = "running"
+        try:
+            if req.with_timings:
+                resp = await eng.synthesize_with_timings(req)
+                audio_bytes = base64.b64decode(resp.audio_base64)
+                timings_payload = {
+                    "voice": resp.voice,
+                    "language": resp.language,
+                    "duration_sec": resp.duration_sec,
+                    "sample_rate": resp.sample_rate,
+                    "text": resp.text,
+                    "words": [w.model_dump() for w in resp.words],
+                }
+                hist_id = _record_history(
+                    req,
+                    voice=resp.voice,
+                    audio_bytes=audio_bytes,
+                    audio_format=resp.format,
+                    duration_sec=resp.duration_sec,
+                    sample_rate=resp.sample_rate,
+                    language=resp.language,
+                    timings_payload=timings_payload,
+                    speaker_similarity=resp.speaker_similarity,
+                )
+                job.audio_bytes = None if hist_id else audio_bytes
+                job.result = SpeechJobResult(
+                    voice=resp.voice,
+                    language=resp.language,
+                    format=resp.format,
+                    sample_rate=resp.sample_rate,
+                    duration_sec=resp.duration_sec,
+                    text=resp.text,
+                    history_id=hist_id,
+                    audio_url=f"/admin/jobs/{job.job_id}/audio",
+                    speaker_similarity=resp.speaker_similarity,
+                    chunk_count=resp.chunk_count,
+                    words=resp.words,
+                )
+            else:
+                synth = await eng.synthesize(req)
+                hist_id = _record_history(
+                    req,
+                    voice=synth.voice,
+                    audio_bytes=synth.encoded_bytes,
+                    audio_format=synth.audio_format,
+                    duration_sec=synth.duration_sec,
+                    sample_rate=synth.sample_rate,
+                    language=synth.language,
+                    speaker_similarity=synth.speaker_similarity,
+                )
+                job.audio_bytes = None if hist_id else synth.encoded_bytes
+                job.result = SpeechJobResult(
+                    voice=synth.voice,
+                    language=synth.language,
+                    format=synth.audio_format,
+                    sample_rate=synth.sample_rate,
+                    duration_sec=synth.duration_sec,
+                    text=req.input,
+                    history_id=hist_id,
+                    audio_url=f"/admin/jobs/{job.job_id}/audio",
+                    speaker_similarity=synth.speaker_similarity,
+                    chunk_count=synth.chunk_count,
+                )
+            job.status = "done"
+        except VoiceNotFoundError as exc:
+            job.status = "error"
+            job.error = str(exc)
+            job.error_status = status.HTTP_404_NOT_FOUND
+        except VoiceConfigurationError as exc:
+            job.status = "error"
+            job.error = str(exc)
+            job.error_status = status.HTTP_400_BAD_REQUEST
+        except AudioProcessingError as exc:
+            job.status = "error"
+            job.error = str(exc)
+            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
+        except Exception as exc:
+            job.status = "error"
+            job.error = str(exc) or "Speech synthesis failed."
+            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
+        finally:
+            job.finished_at = datetime.now(timezone.utc).isoformat()
+            _prune_finished_jobs()
+
+    @application.post(
+        "/admin/jobs/speech",
+        status_code=status.HTTP_202_ACCEPTED,
+        response_model=SpeechJobStatusResponse,
+        include_in_schema=False,
+    )
+    async def admin_create_speech_job(
+        request: Request,
+        payload: SpeechJobRequest,
+    ) -> SpeechJobStatusResponse:
+        job_id = uuid.uuid4().hex[:16]
+        job = _SpeechJob(
+            job_id=job_id,
+            status="queued",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        speech_jobs[job_id] = job
+        job.task = asyncio.create_task(_run_speech_job(job, payload))
+        return _job_to_response(job, root_path=_request_root_path(request))
+
+    @application.get(
+        "/admin/jobs/{job_id}",
+        response_model=SpeechJobStatusResponse,
+        include_in_schema=False,
+    )
+    async def admin_get_speech_job(
+        request: Request,
+        job_id: str,
+    ) -> SpeechJobStatusResponse:
+        job = speech_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+        return _job_to_response(job, root_path=_request_root_path(request))
+
+    @application.get(
+        "/admin/jobs/{job_id}/audio",
+        include_in_schema=False,
+    )
+    async def admin_get_speech_job_audio(job_id: str):
+        job = speech_jobs.get(job_id)
+        if job is None or job.status != "done" or job.result is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.")
+        if job.audio_bytes is not None:
+            return Response(
+                content=job.audio_bytes,
+                media_type=MEDIA_TYPES[job.result.format],
+                headers={"Cache-Control": "no-cache"},
+            )
+        if job.result.history_id:
+            audio_path = hist_store.get_audio_path(job.result.history_id)
+            if audio_path is not None:
+                return FileResponse(
+                    audio_path,
+                    media_type=MEDIA_TYPES[job.result.format],
+                    headers={"Cache-Control": "no-cache"},
+                )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.")
 
     @application.post(
         "/v1/unload",
@@ -897,6 +1316,7 @@ def create_app(
             avatar=raw_avatar.strip() if raw_avatar and raw_avatar.strip() else None,
             model=payload.model.strip() if payload.model and payload.model.strip() else None,
             sampling_preset=payload.sampling_preset,
+            pause_preset=payload.pause_preset,
             target_lufs=payload.target_lufs,
             description=payload.description.strip(),
             tags=_clean_tags(payload.tags),
@@ -1293,6 +1713,11 @@ def create_app(
             sampling_preset=(
                 manifest.get("sampling_preset")
                 if manifest.get("sampling_preset") in SAMPLING_PRESET_VALUES
+                else None
+            ),
+            pause_preset=(
+                manifest.get("pause_preset")
+                if manifest.get("pause_preset") in PAUSE_PRESET_VALUES
                 else None
             ),
             target_lufs=(
@@ -1872,6 +2297,15 @@ def create_app(
             trim_silence=cfg.trim_silence,
             normalize_loudness=cfg.normalize_loudness,
             target_lufs=cfg.target_lufs,
+            auto_chunk=cfg.auto_chunk,
+            dynamic_batch=cfg.dynamic_batch,
+            chunk_max_words=cfg.chunk_max_words,
+            chunk_batch_size=cfg.chunk_batch_size,
+            chunk_max_batch_size=cfg.chunk_max_batch_size,
+            recommended_max_batch_size=recommended_max_batch_size(),
+            crossfade_ms=cfg.crossfade_ms,
+            sentence_pause_ms=cfg.sentence_pause_ms,
+            paragraph_pause_ms=cfg.paragraph_pause_ms,
             environment=env,
             model_presets=MODEL_PRESETS[preset_key],
             storage=StorageInfo(
@@ -1896,6 +2330,10 @@ def create_app(
         req: RuntimeSettingsUpdateRequest,
     ) -> RuntimeSettingsResponse:
         updates = req.model_dump(exclude_none=True)
+        if "chunk_max_batch_size" in req.model_fields_set and (
+            req.chunk_max_batch_size is None or req.chunk_max_batch_size == 0
+        ):
+            updates["chunk_max_batch_size"] = None
         changed_models = rt_store.update(cfg, updates)
         mgr.set_idle_timeout(cfg.idle_timeout_seconds)
         mgr.set_model_cache_dir(cfg.resolve_model_cache_dir())

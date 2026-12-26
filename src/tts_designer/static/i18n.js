@@ -13,7 +13,13 @@
 
   async function fetchLocale(code) {
     try {
-      const res = await fetch(toAppUrl(`static/locales/${encodeURIComponent(code)}.json`));
+      const assetVer =
+        document.querySelector('meta[name="app-asset-version"]')?.content || "";
+      const suffix = assetVer ? `?v=${encodeURIComponent(assetVer)}` : "";
+      const res = await fetch(
+        toAppUrl(`static/locales/${encodeURIComponent(code)}.json${suffix}`),
+        { cache: "no-cache" }
+      );
       if (!res.ok) return null;
       return await res.json();
     } catch {

@@ -18,7 +18,18 @@ LOG_FILE="$RUN_DIR/server.log"
 
 mkdir -p "$RUN_DIR"
 
+sync_listener_pid() {
+  if command -v lsof >/dev/null 2>&1; then
+    local listen_pid
+    listen_pid="$(lsof -nP -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$listen_pid" ]]; then
+      echo "$listen_pid" >"$PID_FILE"
+    fi
+  fi
+}
+
 if "$ROOT_DIR/scripts/healthcheck.sh" >/dev/null 2>&1; then
+  sync_listener_pid
   echo "tts-designer is already running and healthy on port $PORT."
   exit 0
 fi
@@ -33,7 +44,11 @@ if [[ -f "$PID_FILE" ]]; then
 fi
 
 if [[ ! -f "$PID_FILE" ]]; then
-  nohup uv run tts-designer serve >"$LOG_FILE" 2>&1 &
+  if [[ -x "$ROOT_DIR/.venv/bin/tts-designer" ]]; then
+    nohup "$ROOT_DIR/.venv/bin/tts-designer" serve >"$LOG_FILE" 2>&1 &
+  else
+    nohup uv run tts-designer serve >"$LOG_FILE" 2>&1 &
+  fi
   NEW_PID=$!
   echo "$NEW_PID" >"$PID_FILE"
   echo "Started tts-designer (PID $NEW_PID), waiting for healthcheck on port $PORT..."
@@ -41,6 +56,7 @@ fi
 
 for _ in $(seq 1 30); do
   if "$ROOT_DIR/scripts/healthcheck.sh" >/dev/null 2>&1; then
+    sync_listener_pid
     echo "tts-designer is healthy on http://127.0.0.1:$PORT"
     exit 0
   fi

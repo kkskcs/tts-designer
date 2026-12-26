@@ -137,10 +137,38 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert 'data-profiles="open"' in r.text
         assert "auth-dialog" not in r.text
         assert "tts-designer" in r.text
+        from html.parser import HTMLParser
+        _void_tags = {
+            "area", "base", "br", "col", "embed", "hr", "img",
+            "input", "link", "meta", "param", "source", "track", "wbr",
+        }
+        class _TagChecker(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.stack: list[tuple[str, int]] = []
+                self.errors: list[str] = []
+            def handle_starttag(self, tag: str, attrs) -> None:
+                if tag not in _void_tags:
+                    self.stack.append((tag, self.getpos()[0]))
+            def handle_endtag(self, tag: str) -> None:
+                if tag in _void_tags:
+                    return
+                if not self.stack:
+                    self.errors.append(f"Line {self.getpos()[0]}: unexpected </{tag}>")
+                elif self.stack[-1][0] == tag:
+                    self.stack.pop()
+                else:
+                    self.errors.append(
+                        f"Line {self.getpos()[0]}: expected </{self.stack[-1][0]}> (line {self.stack[-1][1]}), got </{tag}>"
+                    )
+        _checker = _TagChecker()
+        _checker.feed(r.text)
+        assert not _checker.errors, f"HTML tag errors: {_checker.errors}"
+        assert not _checker.stack, f"Unclosed HTML tags: {_checker.stack}"
         assert "https://github.com/kkskcs/tts-designer" in r.text
-        assert 'href="static/app.css"' in r.text
-        assert 'src="static/i18n.js"' in r.text
-        assert 'src="static/app.js"' in r.text
+        assert 'href="static/app.css?v=' in r.text
+        assert 'src="static/i18n.js?v=' in r.text
+        assert 'src="static/app.js?v=' in r.text
         assert 'href="docs"' in r.text
         assert 'href="llms.txt"' in r.text
         assert "/static/" not in r.text
@@ -154,6 +182,9 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "pf-design-language" in r.text
         assert "tts-voice-mode" not in r.text
         assert "tts-clone-preset" in r.text
+        assert "tts-pause-preset" in r.text
+        assert "vf-pause-preset" in r.text
+        assert "set-pause-preset" in r.text
         assert 'class="voice-select"' in r.text
         assert "<selectedcontent></selectedcontent>" in r.text
         assert "vf-avatar-drop-hint" in r.text
@@ -205,6 +236,7 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         ko_loc = client.get("/static/locales/ko.json")
         assert en_loc.status_code == 200
         assert ko_loc.status_code == 200
+        assert ko_loc.headers.get("cache-control") == "no-cache"
         assert set(en_loc.json().keys()) == set(ko_loc.json().keys())
 
         loc_list = client.get("/admin/locales")

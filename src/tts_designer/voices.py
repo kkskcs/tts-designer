@@ -18,6 +18,20 @@ from tts_designer.db import AppDatabase, build_search_clause
 VoiceMode = Literal["custom_voice", "clone", "voice_design"]
 VoiceGender = Literal["male", "female", "neutral"]
 SamplingPreset = Literal["expressive", "native", "balanced", "stable", "strict"]
+PausePreset = Literal["4xs", "3xs", "2xs", "xs", "s", "m", "l", "xl", "2xl", "3xl", "4xl"]
+PAUSE_PRESET_VALUES: dict[str, dict[str, int]] = {
+    "4xs": {"sentence_pause_ms": 100, "paragraph_pause_ms": 200},
+    "3xs": {"sentence_pause_ms": 200, "paragraph_pause_ms": 400},
+    "2xs": {"sentence_pause_ms": 400, "paragraph_pause_ms": 800},
+    "xs": {"sentence_pause_ms": 600, "paragraph_pause_ms": 1200},
+    "s": {"sentence_pause_ms": 800, "paragraph_pause_ms": 1600},
+    "m": {"sentence_pause_ms": 1000, "paragraph_pause_ms": 2000},
+    "l": {"sentence_pause_ms": 1200, "paragraph_pause_ms": 2400},
+    "xl": {"sentence_pause_ms": 1500, "paragraph_pause_ms": 3000},
+    "2xl": {"sentence_pause_ms": 1800, "paragraph_pause_ms": 3600},
+    "3xl": {"sentence_pause_ms": 2100, "paragraph_pause_ms": 4200},
+    "4xl": {"sentence_pause_ms": 2400, "paragraph_pause_ms": 4800},
+}
 SAMPLING_PRESET_VALUES: dict[str, dict[str, Any]] = {
     "expressive": {
         "temperature": 1.15,
@@ -106,6 +120,7 @@ class VoiceProfile(BaseModel):
     avatar: str | None = None
     model: str | None = None
     sampling_preset: SamplingPreset | None = None
+    pause_preset: PausePreset | None = None
     target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
     description: str = ""
     tags: list[str] = Field(default_factory=list)
@@ -147,6 +162,7 @@ def _row_to_profile(row: sqlite3.Row) -> VoiceProfile:
         avatar=row["avatar"],
         model=row["model"],
         sampling_preset=row["sampling_preset"] if row["sampling_preset"] in SAMPLING_PRESET_VALUES else None,
+        pause_preset=row["pause_preset"] if row["pause_preset"] in PAUSE_PRESET_VALUES else None,
         target_lufs=float(row["target_lufs"]) if row["target_lufs"] is not None else None,
         description=row["description"] or "",
         tags=tags,
@@ -219,9 +235,9 @@ class VoiceRegistry:
             """
             INSERT INTO voices (
                 id, name, display_name, mode, gender, language, speaker, instruct,
-                ref_audio, ref_text, avatar, model, sampling_preset, target_lufs, description, tags_json, tags_text,
+                ref_audio, ref_text, avatar, model, sampling_preset, pause_preset, target_lufs, description, tags_json, tags_text,
                 search_text, favorite, published, created_at, sort_order
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 display_name = excluded.display_name,
@@ -235,6 +251,7 @@ class VoiceRegistry:
                 avatar = excluded.avatar,
                 model = excluded.model,
                 sampling_preset = excluded.sampling_preset,
+                pause_preset = excluded.pause_preset,
                 target_lufs = excluded.target_lufs,
                 description = excluded.description,
                 tags_json = excluded.tags_json,
@@ -259,6 +276,7 @@ class VoiceRegistry:
                 profile.avatar,
                 profile.model,
                 profile.sampling_preset,
+                profile.pause_preset,
                 profile.target_lufs,
                 profile.description,
                 tags_json,

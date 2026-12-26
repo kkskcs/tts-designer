@@ -242,7 +242,27 @@ def test_profile_target_lufs_cascade_export_import_and_db_migration(tmp_path: Pa
         assert imp.status_code == 200
         assert imp.json()["target_lufs"] == -14.0
 
-        # Global normalize_loudness=False, but profile target_lufs=-14.0 enables loudnorm
+        # Global normalize_loudness=False preserves profile target_lufs without applying loudnorm
+        assert (
+            client.put("/admin/settings", json={"normalize_loudness": False}).status_code == 200
+        )
+        r_global_off = client.post(
+            "/v1/audio/speech",
+            json={
+                "model": "qwen3-tts",
+                "voice": "sohee-loud",
+                "input": "전역 꺼짐",
+                "response_format": "wav",
+            },
+        )
+        assert r_global_off.status_code == 200
+        arr_global_off, _ = sf.read(io.BytesIO(r_global_off.content), dtype="float32")
+        rms_global_off = float(np.sqrt(np.mean(arr_global_off**2)))
+
+        # Enable global normalize_loudness -> stored profile target_lufs=-14.0 now applies
+        assert (
+            client.put("/admin/settings", json={"normalize_loudness": True}).status_code == 200
+        )
         r_prof = client.post(
             "/v1/audio/speech",
             json={
@@ -255,6 +275,7 @@ def test_profile_target_lufs_cascade_export_import_and_db_migration(tmp_path: Pa
         assert r_prof.status_code == 200
         arr_prof, _ = sf.read(io.BytesIO(r_prof.content), dtype="float32")
         rms_prof = float(np.sqrt(np.mean(arr_prof**2)))
+        assert rms_prof > rms_global_off * 3.0
 
         # Request target_lufs=-23.0 overrides profile -14.0 -> quieter output
         r_req = client.post(

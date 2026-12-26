@@ -122,6 +122,7 @@ class AppDatabase:
                 avatar TEXT,
                 model TEXT,
                 sampling_preset TEXT,
+                pause_preset TEXT,
                 target_lufs REAL,
                 description TEXT NOT NULL DEFAULT '',
                 tags_json TEXT NOT NULL DEFAULT '[]',
@@ -220,6 +221,8 @@ class AppDatabase:
                 conn.execute("ALTER TABLE voices RENAME COLUMN clone_preset TO sampling_preset")
             else:
                 conn.execute("ALTER TABLE voices ADD COLUMN sampling_preset TEXT")
+        if "pause_preset" not in voice_cols:
+            conn.execute("ALTER TABLE voices ADD COLUMN pause_preset TEXT")
         if "target_lufs" not in voice_cols:
             conn.execute("ALTER TABLE voices ADD COLUMN target_lufs REAL")
         history_cols = {

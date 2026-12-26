@@ -56,8 +56,16 @@ class Settings(BaseSettings):
     top_p: float = 1.0
     repetition_penalty: float = 1.05
     trim_silence: bool = False
-    normalize_loudness: bool = False
+    normalize_loudness: bool = True
     target_lufs: float = -16.0
+    auto_chunk: bool = True
+    dynamic_batch: bool = True
+    chunk_max_words: int = 25
+    chunk_batch_size: int = 4
+    chunk_max_batch_size: int | None = None
+    crossfade_ms: int = 50
+    sentence_pause_ms: int = 1000
+    paragraph_pause_ms: int = 2000
     data_root: Path | None = None
     model_cache_dir: str | None = None
     database_path: Path = Path("tts_designer.db")
@@ -82,6 +90,21 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("chunk_max_batch_size", mode="before")
+    @classmethod
+    def _normalize_chunk_max_batch_size(cls, value: object) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return None
+            value = stripped
+        iv = int(value)
+        if iv <= 0:
+            return None
+        return max(1, min(32, iv))
 
     def effective_data_root(self) -> Path:
         """Return resolved data root directory (defaults to project_root/data)."""

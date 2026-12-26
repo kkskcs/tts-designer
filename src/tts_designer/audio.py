@@ -6,6 +6,7 @@ import io
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -169,6 +170,112 @@ def apply_postprocess(
         processed_arr = np.asarray(processed, dtype=np.float32).reshape(-1)
         if processed_arr.size >= 10:
             out = processed_arr
+
+    return normalize_audio(out)
+
+
+def _trim_internal_boundary(
+    audio: np.ndarray,
+    sample_rate: int,
+    *,
+    trim_start: bool,
+    trim_end: bool,
+    threshold_db: float = -50.0,
+    lead_sec: float = 0.03,
+    tail_sec: float = 0.05,
+) -> np.ndarray:
+    """Trim excessive dead air on joined internal edges while keeping outer edges intact."""
+    if not trim_start and not trim_end:
+        return audio
+
+    threshold = 10.0 ** (threshold_db / 20.0)
+    active = np.flatnonzero(np.abs(audio) >= threshold)
+    if active.size == 0:
+        return audio
+
+    start = max(0, int(active[0]) - int(sample_rate * lead_sec)) if trim_start else 0
+    end = min(len(audio), int(active[-1]) + 1 + int(sample_rate * tail_sec)) if trim_end else len(audio)
+    if end <= start or (end - start) < 10:
+        return audio
+
+    out = audio[start:end].copy()
+    if trim_start and start > 0:
+        fade_in = min(int(sample_rate * 0.008), len(out) // 4)
+        if fade_in > 1:
+            out[:fade_in] *= 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade_in, dtype=np.float32)))
+    if trim_end and end < len(audio):
+        fade_out = min(int(sample_rate * 0.008), len(out) // 4)
+        if fade_out > 1:
+            out[-fade_out:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fade_out, dtype=np.float32)))
+    return out
+
+
+def stitch_audio_chunks(
+    chunks: Sequence[np.ndarray],
+    sample_rate: int,
+    *,
+    break_kinds: Sequence[str] | None = None,
+    crossfade_sec: float = 0.05,
+    sentence_pause_sec: float = 1.0,
+    paragraph_pause_sec: float = 2.0,
+    trim_internal_silence: bool = True,
+) -> np.ndarray:
+    """Stitch synthesized audio chunks using equal-power crossfade or natural pauses."""
+    if not chunks:
+        raise AudioProcessingError("No audio chunks to stitch.")
+    if len(chunks) == 1:
+        return normalize_audio(chunks[0])
+
+    n_chunks = len(chunks)
+    prepared: list[np.ndarray] = []
+    for idx, raw in enumerate(chunks):
+        norm = normalize_audio(raw)
+        if trim_internal_silence:
+            norm = _trim_internal_boundary(
+                norm,
+                sample_rate,
+                trim_start=idx > 0,
+                trim_end=idx < n_chunks - 1,
+            )
+        prepared.append(norm)
+
+    xfade = max(0, int(round(sample_rate * max(0.0, float(crossfade_sec)))))
+    out = prepared[0]
+    for idx in range(n_chunks - 1):
+        nxt = prepared[idx + 1]
+        brk = break_kinds[idx] if break_kinds is not None and idx < len(break_kinds) else "sentence"
+        if brk == "paragraph":
+            pause_sec = max(0.0, float(paragraph_pause_sec))
+        elif brk == "sentence":
+            pause_sec = max(0.0, float(sentence_pause_sec))
+        else:
+            pause_sec = 0.0
+
+        if pause_sec <= 0.0:
+            n_xf = min(xfade, len(out) // 3, len(nxt) // 3)
+            if n_xf > 1:
+                t = np.linspace(0.0, np.pi * 0.5, n_xf, dtype=np.float32)
+                blended = (out[-n_xf:] * np.cos(t)) + (nxt[:n_xf] * np.sin(t))
+                out = np.concatenate([out[:-n_xf], blended, nxt[n_xf:]])
+            else:
+                out = np.concatenate([out, nxt])
+        else:
+            left = out
+            right = nxt
+            fade_out = min(xfade, len(left) // 4)
+            if fade_out > 1:
+                left = left.copy()
+                left[-fade_out:] *= 0.5 * (
+                    1.0 + np.cos(np.linspace(0.0, np.pi, fade_out, dtype=np.float32))
+                )
+            fade_in = min(xfade, len(right) // 4)
+            if fade_in > 1:
+                right = right.copy()
+                right[:fade_in] *= 0.5 * (
+                    1.0 - np.cos(np.linspace(0.0, np.pi, fade_in, dtype=np.float32))
+                )
+            gap = np.zeros(int(round(sample_rate * pause_sec)), dtype=np.float32)
+            out = np.concatenate([left, gap, right])
 
     return normalize_audio(out)
 

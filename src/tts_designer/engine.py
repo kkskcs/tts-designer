@@ -20,9 +20,12 @@ from tts_designer.audio import (
     duration_seconds,
     encode_audio,
     normalize_audio,
+    stitch_audio_chunks,
 )
+from tts_designer.chunking import TextChunk, chunk_text, count_words
 from tts_designer.config import Settings
 from tts_designer.manager import ModelManager
+from tts_designer.runtime_settings import recommended_max_batch_size
 from tts_designer.schemas import (
     SpeechRequest,
     SpeechWithTimingsRequest,
@@ -31,11 +34,59 @@ from tts_designer.schemas import (
 )
 from tts_designer.text_norm import normalize_tts_text
 from tts_designer.voices import (
+    PAUSE_PRESET_VALUES,
     SAMPLING_PRESET_VALUES,
     VoiceConfigurationError,
     VoiceProfile,
     VoiceRegistry,
 )
+
+VOICE_DESIGN_MAX_WORDS = 40
+
+
+def _build_chunk_batches(
+    text_chunks: list[TextChunk],
+    *,
+    batch_size: int,
+    max_words: int,
+    dynamic_batch: bool,
+    max_batch_size: int | None = None,
+) -> list[list[tuple[int, TextChunk]]]:
+    """Group length-sorted chunks into fixed or word-budgeted dynamic batches."""
+    ordered = sorted(
+        enumerate(text_chunks),
+        key=lambda pair: (count_words(pair[1].text), pair[0]),
+    )
+    if not dynamic_batch or batch_size <= 1:
+        return [ordered[i : i + batch_size] for i in range(0, len(ordered), batch_size)]
+
+    resolved_max = (
+        int(max_batch_size)
+        if max_batch_size is not None
+        else recommended_max_batch_size()
+    )
+    cap = max(batch_size, resolved_max)
+    word_budget = max(1, batch_size) * max(1, max_words)
+    batches: list[list[tuple[int, TextChunk]]] = []
+    cur: list[tuple[int, TextChunk]] = []
+    cur_max_w = 0
+    for idx, tc in ordered:
+        w = max(1, count_words(tc.text))
+        next_count = len(cur) + 1
+        next_max_w = max(cur_max_w, w)
+        fits = (next_count <= batch_size) or (
+            next_count <= cap and next_count * next_max_w <= word_budget
+        )
+        if cur and not fits:
+            batches.append(cur)
+            cur = [(idx, tc)]
+            cur_max_w = w
+        else:
+            cur.append((idx, tc))
+            cur_max_w = next_max_w
+    if cur:
+        batches.append(cur)
+    return batches
 
 LANGUAGE_TO_WHISPER: dict[str, str | None] = {
     "korean": "ko",
@@ -74,6 +125,7 @@ class SynthesisResult:
     voice: str
     language: str
     speaker_similarity: float | None = None
+    chunk_count: int = 1
 
 
 class TTSEngine:
@@ -186,6 +238,159 @@ class TTSEngine:
         sim = float(max(0.0, raw_cos) ** 20)
         return round(sim, 4)
 
+    def _generate_single_chunk(
+        self,
+        model: Any,
+        profile: VoiceProfile,
+        *,
+        text: str,
+        language: str,
+        instruct: str | None,
+        ref_path: Path | None,
+        temperature: float,
+        top_p: float,
+        repetition_penalty: float,
+    ) -> tuple[np.ndarray, int]:
+        if profile.mode == "custom_voice":
+            results = list(
+                model.generate_custom_voice(
+                    text=text,
+                    speaker=profile.speaker,
+                    language=language,
+                    instruct=instruct,
+                    temperature=temperature,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty,
+                    verbose=False,
+                )
+            )
+        elif profile.mode == "voice_design":
+            results = list(
+                model.generate_voice_design(
+                    text=text,
+                    instruct=instruct or "",
+                    language=language,
+                    temperature=temperature,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty,
+                    verbose=False,
+                )
+            )
+        else:
+            results = list(
+                model.generate(
+                    text=text,
+                    ref_audio=str(ref_path),
+                    ref_text=profile.ref_text,
+                    lang_code=language,
+                    temperature=temperature,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty,
+                    verbose=False,
+                )
+            )
+        if not results:
+            raise RuntimeError("TTS model returned no audio segments.")
+        chunks = [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in results]
+        audio_np = normalize_audio(np.concatenate(chunks) if len(chunks) > 1 else chunks[0])
+        sample_rate = int(
+            getattr(results[0], "sample_rate", None) or getattr(model, "sample_rate", 24000)
+        )
+        return audio_np, sample_rate
+
+    def _can_batch_generate(
+        self,
+        model: Any,
+        profile: VoiceProfile,
+        *,
+        ref_path: Path | None,
+        instruct: str | None,
+    ) -> bool:
+        if profile.mode not in ("clone", "custom_voice"):
+            return False
+        if not callable(getattr(model, "batch_generate", None)):
+            return False
+        checker = getattr(model, "supports_tts_batch", None)
+        if callable(checker):
+            try:
+                if profile.mode == "clone":
+                    return bool(
+                        checker(
+                            stream=False,
+                            ref_audio=str(ref_path) if ref_path else None,
+                            ref_text=profile.ref_text,
+                        )
+                    )
+                return bool(
+                    checker(
+                        stream=False,
+                        voice=profile.speaker,
+                        instruct=instruct,
+                    )
+                )
+            except Exception:
+                return False
+        return True
+
+    def _generate_chunk_batch(
+        self,
+        model: Any,
+        profile: VoiceProfile,
+        *,
+        texts: list[str],
+        language: str,
+        instruct: str | None,
+        ref_path: Path | None,
+        temperature: float,
+        top_p: float,
+        repetition_penalty: float,
+    ) -> tuple[list[np.ndarray], int]:
+        if profile.mode == "clone":
+            results = list(
+                model.batch_generate(
+                    texts=texts,
+                    ref_audio=str(ref_path),
+                    ref_text=profile.ref_text,
+                    lang_code=language,
+                    temperature=temperature,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty,
+                    verbose=False,
+                )
+            )
+        else:
+            results = list(
+                model.batch_generate(
+                    texts=texts,
+                    voices=[profile.speaker] * len(texts),
+                    instructs=[instruct] * len(texts),
+                    lang_code=language,
+                    temperature=temperature,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty,
+                    verbose=False,
+                )
+            )
+        if not results:
+            raise RuntimeError("TTS model returned no batched audio segments.")
+
+        per_seq: list[list[np.ndarray]] = [[] for _ in range(len(texts))]
+        sample_rate = int(getattr(model, "sample_rate", 24000))
+        for fallback_idx, r in enumerate(results):
+            seq_idx = int(getattr(r, "sequence_idx", fallback_idx))
+            if 0 <= seq_idx < len(texts):
+                per_seq[seq_idx].append(np.asarray(r.audio, dtype=np.float32).reshape(-1))
+            sr_val = getattr(r, "sample_rate", None)
+            if sr_val:
+                sample_rate = int(sr_val)
+
+        audios: list[np.ndarray] = []
+        for parts in per_seq:
+            if not parts:
+                raise RuntimeError("TTS model omitted a sequence in batch output.")
+            audios.append(normalize_audio(np.concatenate(parts) if len(parts) > 1 else parts[0]))
+        return audios, sample_rate
+
     def _synthesize_sync(self, request: SpeechRequest, profile: VoiceProfile) -> SynthesisResult:
         model_id = self._select_model_id(profile, request.model)
         language = request.language or profile.language or self._settings.default_language
@@ -210,13 +415,80 @@ class TTSEngine:
         if not ready:
             raise VoiceConfigurationError(reason or f"Voice '{profile.name}' is not ready.")
 
+        if profile.mode == "voice_design":
+            vd_words = count_words(synth_text)
+            if vd_words > VOICE_DESIGN_MAX_WORDS:
+                raise VoiceConfigurationError(
+                    f"Voice Design is limited to {VOICE_DESIGN_MAX_WORDS} words for auditioning (got {vd_words}). "
+                    "For long scripts, save the voice as a Clone profile first."
+                )
+
         model = self._manager.get_tts_model(model_id)
-        self._manager.set_activity(
-            "synthesizing",
-            f"Synthesizing speech ({profile.name} · {profile.mode})",
-            model_id=model_id,
-            log=True,
+
+        eff_auto_chunk = bool(
+            request.auto_chunk if request.auto_chunk is not None else self._settings.auto_chunk
         )
+        eff_dynamic_batch = bool(
+            request.dynamic_batch
+            if request.dynamic_batch is not None
+            else self._settings.dynamic_batch
+        )
+        eff_max_words = int(
+            request.chunk_max_words
+            if request.chunk_max_words is not None
+            else self._settings.chunk_max_words
+        )
+        eff_batch_size = max(
+            1,
+            int(
+                request.chunk_batch_size
+                if request.chunk_batch_size is not None
+                else self._settings.chunk_batch_size
+            ),
+        )
+        raw_max_batch = (
+            request.chunk_max_batch_size
+            if request.chunk_max_batch_size is not None
+            else self._settings.chunk_max_batch_size
+        )
+        eff_max_batch_size = max(
+            eff_batch_size,
+            int(raw_max_batch)
+            if raw_max_batch is not None
+            else recommended_max_batch_size(),
+        )
+        eff_crossfade_sec = float(
+            request.crossfade_ms
+            if request.crossfade_ms is not None
+            else self._settings.crossfade_ms
+        ) / 1000.0
+        request_pause_cfg = PAUSE_PRESET_VALUES.get(request.pause_preset or "")
+        profile_pause_cfg = PAUSE_PRESET_VALUES.get(profile.pause_preset or "")
+
+        def _resolve_pause_ms(request_val: int | None, key: str) -> int:
+            if request_val is not None:
+                return int(request_val)
+            if request_pause_cfg is not None and key in request_pause_cfg:
+                return int(request_pause_cfg[key])
+            if profile_pause_cfg is not None and key in profile_pause_cfg:
+                return int(profile_pause_cfg[key])
+            return int(getattr(self._settings, key))
+
+        eff_sent_ms = _resolve_pause_ms(request.sentence_pause_ms, "sentence_pause_ms")
+        eff_para_ms = _resolve_pause_ms(request.paragraph_pause_ms, "paragraph_pause_ms")
+        eff_sentence_pause_sec = float(eff_sent_ms) / 1000.0
+        eff_paragraph_pause_sec = float(eff_para_ms) / 1000.0
+
+        text_chunks = (
+            chunk_text(
+                synth_text,
+                max_words=eff_max_words,
+            )
+            if (eff_auto_chunk and profile.mode != "voice_design")
+            else [TextChunk(text=synth_text, break_after="none")]
+        )
+        if not text_chunks:
+            text_chunks = [TextChunk(text=synth_text, break_after="none")]
 
         speaker_similarity: float | None = None
         temperature = float(_resolve_opt(request.temperature, "temperature"))
@@ -225,83 +497,181 @@ class TTSEngine:
             _resolve_opt(request.repetition_penalty, "repetition_penalty")
         )
 
+        instruct: str | None = None
+        ref_path: Path | None = None
         if profile.mode == "custom_voice":
             instruct = request.instructions if request.instructions is not None else profile.instruct
-            results = list(
-                model.generate_custom_voice(
-                    text=synth_text,
-                    speaker=profile.speaker,
-                    language=language,
-                    instruct=instruct,
-                    temperature=temperature,
-                    top_p=top_p,
-                    repetition_penalty=repetition_penalty,
-                    verbose=False,
-                )
-            )
-            if not results:
-                raise RuntimeError("TTS model returned no audio segments.")
-            chunks = [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in results]
-            audio_np = normalize_audio(np.concatenate(chunks) if len(chunks) > 1 else chunks[0])
-            sample_rate = int(
-                getattr(results[0], "sample_rate", None) or getattr(model, "sample_rate", 24000)
-            )
         elif profile.mode == "voice_design":
             instruct = (
                 request.instructions.strip()
                 if request.instructions is not None and request.instructions.strip()
                 else (profile.instruct or "")
             )
-            results = list(
-                model.generate_voice_design(
-                    text=synth_text,
-                    instruct=instruct,
-                    language=language,
-                    temperature=temperature,
-                    top_p=top_p,
-                    repetition_penalty=repetition_penalty,
-                    verbose=False,
-                )
-            )
-            if not results:
-                raise RuntimeError("TTS model returned no audio segments.")
-            chunks = [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in results]
-            audio_np = normalize_audio(np.concatenate(chunks) if len(chunks) > 1 else chunks[0])
-            sample_rate = int(
-                getattr(results[0], "sample_rate", None) or getattr(model, "sample_rate", 24000)
-            )
         else:
             ref_path = self._registry.resolve_ref_audio_path(profile.ref_audio or "", profile.name)
 
-            results = list(
-                model.generate(
-                    text=synth_text,
-                    ref_audio=str(ref_path),
-                    ref_text=profile.ref_text,
-                    lang_code=language,
-                    temperature=temperature,
-                    top_p=top_p,
-                    repetition_penalty=repetition_penalty,
-                    verbose=False,
+        total_chunks = len(text_chunks)
+        if total_chunks == 1:
+            self._manager.set_activity(
+                "synthesizing",
+                f"Synthesizing speech ({profile.name} · {profile.mode})",
+                model_id=model_id,
+                log=True,
+            )
+            audio_np, sample_rate = self._generate_single_chunk(
+                model,
+                profile,
+                text=text_chunks[0].text,
+                language=language,
+                instruct=instruct,
+                ref_path=ref_path,
+                temperature=temperature,
+                top_p=top_p,
+                repetition_penalty=repetition_penalty,
+            )
+            if profile.mode == "clone" and ref_path is not None:
+                speaker_similarity = self._compute_clone_similarity(
+                    model, model_id, ref_path, audio_np, sample_rate
                 )
+                if speaker_similarity is not None:
+                    self._manager.log_event(
+                        f"Clone speaker similarity: {speaker_similarity * 100:.1f}%",
+                        stage="synthesizing",
+                    )
+        else:
+            use_batch = eff_batch_size > 1 and self._can_batch_generate(
+                model, profile, ref_path=ref_path, instruct=instruct
             )
-            if not results:
-                raise RuntimeError("TTS model returned no audio segments.")
-            chunks = [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in results]
-            audio_np = normalize_audio(
-                np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
-            )
-            sample_rate = int(
-                getattr(results[0], "sample_rate", None) or getattr(model, "sample_rate", 24000)
-            )
-            speaker_similarity = self._compute_clone_similarity(
-                model, model_id, ref_path, audio_np, sample_rate
-            )
-            if speaker_similarity is not None:
-                self._manager.log_event(
-                    f"Clone speaker similarity: {speaker_similarity * 100:.1f}%",
-                    stage="synthesizing",
+            batches = (
+                _build_chunk_batches(
+                    text_chunks,
+                    batch_size=eff_batch_size,
+                    max_words=eff_max_words,
+                    dynamic_batch=eff_dynamic_batch,
+                    max_batch_size=eff_max_batch_size,
                 )
+                if use_batch
+                else []
+            )
+            batch_note = (
+                f" · {'dynamic batch ≤' + str(eff_max_batch_size) if eff_dynamic_batch else 'fixed batch ' + str(eff_batch_size)} ({len(batches)} runs)"
+                if use_batch
+                else ""
+            )
+            self._manager.log_event(
+                f"Splitting text into {total_chunks} chunks (max {eff_max_words} words, pause {eff_sent_ms}/{eff_para_ms}ms{batch_note})",
+                stage="synthesizing",
+            )
+            audio_parts: list[np.ndarray] = []
+            chunk_sims: list[tuple[float, int]] = []
+            sample_rate = int(getattr(model, "sample_rate", 24000))
+
+            if use_batch:
+                audio_parts_slots: list[np.ndarray | None] = [None] * total_chunks
+                done_chunks = 0
+                for batch_slice in batches:
+                    batch_end = done_chunks + len(batch_slice)
+                    label = (
+                        f"Synthesizing chunk {done_chunks + 1}/{total_chunks}"
+                        if len(batch_slice) == 1
+                        else f"Synthesizing chunks {done_chunks + 1}-{batch_end}/{total_chunks}"
+                    )
+                    self._manager.set_activity(
+                        "synthesizing",
+                        f"{label} ({profile.name} · {profile.mode})",
+                        model_id=model_id,
+                        progress=(done_chunks / total_chunks) * 100.0,
+                    )
+                    if len(batch_slice) == 1:
+                        part_audio, part_sr = self._generate_single_chunk(
+                            model,
+                            profile,
+                            text=batch_slice[0][1].text,
+                            language=language,
+                            instruct=instruct,
+                            ref_path=ref_path,
+                            temperature=temperature,
+                            top_p=top_p,
+                            repetition_penalty=repetition_penalty,
+                        )
+                        batch_audios = [part_audio]
+                    else:
+                        batch_audios, part_sr = self._generate_chunk_batch(
+                            model,
+                            profile,
+                            texts=[tc.text for _, tc in batch_slice],
+                            language=language,
+                            instruct=instruct,
+                            ref_path=ref_path,
+                            temperature=temperature,
+                            top_p=top_p,
+                            repetition_penalty=repetition_penalty,
+                        )
+                    sample_rate = part_sr
+                    for (orig_idx, _tc), part_audio in zip(batch_slice, batch_audios, strict=True):
+                        audio_parts_slots[orig_idx] = part_audio
+                        if profile.mode == "clone" and ref_path is not None:
+                            sim = self._compute_clone_similarity(
+                                model, model_id, ref_path, part_audio, part_sr
+                            )
+                            if sim is not None:
+                                chunk_sims.append((sim, len(part_audio)))
+                    done_chunks = batch_end
+                audio_parts = [p for p in audio_parts_slots if p is not None]
+            else:
+                for idx, tc in enumerate(text_chunks, 1):
+                    self._manager.set_activity(
+                        "synthesizing",
+                        f"Synthesizing chunk {idx}/{total_chunks} ({profile.name} · {profile.mode})",
+                        model_id=model_id,
+                        progress=((idx - 1) / total_chunks) * 100.0,
+                    )
+                    part_audio, part_sr = self._generate_single_chunk(
+                        model,
+                        profile,
+                        text=tc.text,
+                        language=language,
+                        instruct=instruct,
+                        ref_path=ref_path,
+                        temperature=temperature,
+                        top_p=top_p,
+                        repetition_penalty=repetition_penalty,
+                    )
+                    sample_rate = part_sr
+                    audio_parts.append(part_audio)
+                    if profile.mode == "clone" and ref_path is not None:
+                        sim = self._compute_clone_similarity(
+                            model, model_id, ref_path, part_audio, part_sr
+                        )
+                        if sim is not None:
+                            chunk_sims.append((sim, len(part_audio)))
+
+            if chunk_sims:
+                total_weight = sum(w for _, w in chunk_sims)
+                if total_weight > 0:
+                    weighted_avg = sum(s * w for s, w in chunk_sims) / float(total_weight)
+                    speaker_similarity = round(weighted_avg, 4)
+                    min_sim = min(s for s, _ in chunk_sims)
+                    self._manager.log_event(
+                        f"Clone speaker similarity: {speaker_similarity * 100:.1f}% (min {min_sim * 100:.1f}% across {len(chunk_sims)} chunks)",
+                        stage="synthesizing",
+                    )
+
+            self._manager.set_activity(
+                "synthesizing",
+                f"Stitching {total_chunks} audio chunks...",
+                model_id=model_id,
+                progress=100.0,
+                log=True,
+            )
+            audio_np = stitch_audio_chunks(
+                audio_parts,
+                sample_rate,
+                break_kinds=[tc.break_after for tc in text_chunks],
+                crossfade_sec=eff_crossfade_sec,
+                sentence_pause_sec=eff_sentence_pause_sec,
+                paragraph_pause_sec=eff_paragraph_pause_sec,
+            )
 
         if abs(request.speed - 1.0) > 1e-3:
             audio_np = apply_speed(audio_np, sample_rate, request.speed)
@@ -322,7 +692,7 @@ class TTSEngine:
         )
         if request.normalize_loudness is not None:
             eff_loudnorm = bool(request.normalize_loudness)
-        elif request.target_lufs is not None or profile.target_lufs is not None:
+        elif request.target_lufs is not None:
             eff_loudnorm = True
         else:
             eff_loudnorm = bool(self._settings.normalize_loudness)
@@ -367,6 +737,7 @@ class TTSEngine:
             voice=profile.name,
             language=language,
             speaker_similarity=speaker_similarity,
+            chunk_count=total_chunks,
         )
 
     def _align_words_sync(
@@ -495,6 +866,7 @@ class TTSEngine:
             voice=synth.voice,
             words=words,
             speaker_similarity=synth.speaker_similarity,
+            chunk_count=synth.chunk_count,
         )
 
     def _transcribe_wav_sync(self, wav_bytes: bytes, whisper_language: str | None) -> str:
