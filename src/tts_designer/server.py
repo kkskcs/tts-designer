@@ -2308,9 +2308,7 @@ def create_app(
             paragraph_pause_ms=cfg.paragraph_pause_ms,
             environment=env,
             model_presets=MODEL_PRESETS[preset_key],
-            storage=StorageInfo(
-                **build_storage_info(cfg, recent_data_roots=storage_state.recent_roots())
-            ),
+            storage=StorageInfo(**build_storage_info(cfg)),
         )
 
     @application.get(
@@ -2377,27 +2375,7 @@ def create_app(
             new_data_root = None
             new_root = default_data_root
 
-        if req.copy_existing and new_root != old_root:
-            if new_root.is_relative_to(old_root) or old_root.is_relative_to(new_root):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Cannot copy into a parent or child directory of the current data folder.",
-                )
-            if (new_root / cfg.database_path).exists():
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="Target folder already contains voice profiles. Uncheck 'Copy current data' to open it as-is.",
-                )
-
         new_root.mkdir(parents=True, exist_ok=True)
-        if req.copy_existing and new_root != old_root:
-            old_voices = old_root / "voices"
-            if old_voices.is_dir():
-                shutil.copytree(old_voices, new_root / "voices", dirs_exist_ok=True)
-            old_history = old_root / "history"
-            if old_history.is_dir():
-                shutil.copytree(old_history, new_root / "history", dirs_exist_ok=True)
-            db.backup_to(new_root / cfg.database_path)
 
         prev_models = (
             cfg.tts_custom_voice_model,
@@ -2434,8 +2412,6 @@ def create_app(
 
         storage_state.record_switch(
             new_data_root=new_data_root,
-            previous_root=old_root,
-            new_resolved_root=new_root,
             overridden_env=initial_env_data_root,
         )
         mgr.log_event(f"Switched data folder and reloaded: {new_root}", stage="idle")

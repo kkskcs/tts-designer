@@ -23,7 +23,7 @@ Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호�
 ## 주요 기능
 
 내장 Voice Studio 웹 UI(`/`)에서 보이스 오디션, 프로필 관리, 대본 읽기를 처리합니다.
-- 자연어 지시문(`instructions`)으로 새 목소리를 오디션(`Voice Design : 새 목소리 오디션`, 40어절 이하 제한 — 장문은 클론 프로필로 저장해 사용)하거나, 저장된 보이스 프로필로 대본을 읽어(`Profile Voice : 대본 읽기`) 음성과 클릭 가능한 단어 타임스탬프를 생성합니다.
+- 자연어 지시문(`instructions`)으로 새 목소리를 오디션(`Voice Design : 새 목소리 오디션`, 40어절 이하 제한, 장문은 클론 프로필로 저장해 사용)하거나, 저장된 보이스 프로필로 대본을 읽어(`Profile Voice : 대본 읽기`) 음성과 클릭 가능한 단어 타임스탬프를 생성합니다.
 - 보이스 프로필 생성, 편집, 복제, 삭제, 즐겨찾기, 배포(`published`) 잠금, 드래그앤드롭 아바타 이미지(자동 256×256 정사각형 크롭), 샘플 재생, 검색·필터·정렬·페이징을 지원합니다.
 - 브라우저 마이크 녹음이나 오디오 업로드 후 듀얼 핸들 파형으로 구간을 자르고 `mlx-whisper`로 대본을 자동 인식합니다.
 - 샘플링 프리셋(`표현형`, `원본`, `균형형`, `안정형`, `기계적`), 입력 텍스트 정규화, 선택형 `ffmpeg` 후처리(앞뒤 무음 트리밍 + EBU R128 라우드니스 정규화, `target_lufs` 요청 > 프로필 > 전역 설정 계단식 오버라이드)를 지원하며, 클론 결과에 화자 유사도(`X-Speaker-Similarity` / `speaker_similarity`)를 함께 제공합니다.
@@ -136,7 +136,7 @@ uv run tts-designer speak "안녕하세요, 로컬 TTS 테스트입니다." --vo
 | `DATA_ROOT` | `./data` | `.env`, 설정 탭 | `tts_designer.db`, `voices/`, `history/`가 저장되는 루트 폴더입니다. 설정 탭에서 경로를 바꾸면 재시작 없이 즉시 리로드됩니다. |
 | `MODEL_CACHE_DIR` | OS 기본값 (`~/.cache/huggingface/hub`) | `.env`, 설정 탭 | Hugging Face 모델 다운로드 및 캐시 경로입니다. `{data_root}/models` 표기를 지원합니다. |
 
-UI 언어, 테마, 플레이그라운드 선택값, 보이스 필터, 패널 배치는 브라우저 `localStorage`에 자동 저장되며, 설정 탭의 브라우저 저장 설정에서 한 번에 초기화할 수 있습니다.
+UI 언어, 테마, 플레이그라운드 선택값, 보이스 필터, 패널 배치는 브라우저 `localStorage`에 자동 저장되며, 설정 탭의 브라우저 설정에서 한 번에 초기화할 수 있습니다.
 
 ### 새 UI 언어 팩 추가하기
 
@@ -214,9 +214,9 @@ httpx.post(f"{base}/v1/unload", json={"mode": "if_idle", "grace_seconds": 5.0})
 
 ## 데이터 및 모델 저장 위치
 
-기본 데이터 폴더는 프로젝트 내 `./data/`이며, `tts_designer.db`(프로필·프리셋·설정·생성 기록 및 타임스탬프를 관리하는 SQLite WAL + FTS5 trigram DB)와 바이너리 미디어(`voices/<id>/`, `history/`) 구조로 관리됩니다(`.gitignore` 포함). 외부 경로를 쓰려면 `.env`에 `DATA_ROOT=/원하는/경로`를 설정하거나 웹 UI 설정 탭의 데이터 폴더에서 경로를 바꾸면 서버 재시작 없이 즉시 리로드됩니다.
+기본 데이터 폴더는 프로젝트 내 `./data/`이며, `tts_designer.db`(프로필·프리셋·설정·생성 기록 및 타임스탬프를 관리하는 SQLite WAL + FTS5 trigram DB)와 바이너리 미디어(`voices/<id>/`, `history/`) 구조로 관리됩니다(`.gitignore` 포함). 외부 경로를 쓰려면 `.env`에 `DATA_ROOT=/원하는/경로`를 설정하거나 웹 UI 설정 탭의 폴더 위치 지정 > 데이터 폴더에서 경로를 바꾸면 서버 재시작 없이 즉시 리로드됩니다.
 
-모델 가중치는 설치 단계에서 미리 내려받지 않고, 각 모델을 사용하는 첫 음성 합성 또는 대본 인식 요청 시 Hugging Face에서 자동으로 다운로드됩니다. `MODEL_CACHE_DIR`를 비워두면 OS 기본 캐시(`~/.cache/huggingface/hub`)를 쓰며, `{data_root}/models`로 지정하면 데이터 폴더 안에 모델 가중치를 함께 보관할 수 있습니다. 설정 탭의 로컬 모델 캐시 카드에서 모델별 캐시 여부도 바로 확인할 수 있습니다.
+모델 가중치는 설치 단계에서 미리 내려받지 않고, 각 모델을 사용하는 첫 음성 합성 또는 대본 인식 요청 시 Hugging Face에서 자동으로 다운로드됩니다. `MODEL_CACHE_DIR`를 비워두면 OS 기본 캐시(`~/.cache/huggingface/hub`)를 쓰며, `{data_root}/models`로 지정하면 데이터 폴더 안에 모델 가중치를 함께 보관할 수 있습니다. 설정 탭의 폴더 위치 지정 > 로컬 모델 캐시에서 모델별 캐시 여부도 바로 확인할 수 있습니다.
 
 ## 16GB RAM 운영 팁
 

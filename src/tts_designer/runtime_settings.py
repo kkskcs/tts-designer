@@ -187,10 +187,7 @@ def resolve_hf_cache_dir(cfg: Settings | None = None) -> Path:
     return (Path.home() / ".cache" / "huggingface" / "hub").resolve()
 
 
-def build_storage_info(
-    cfg: Settings,
-    recent_data_roots: list[str] | None = None,
-) -> dict[str, Any]:
+def build_storage_info(cfg: Settings) -> dict[str, Any]:
     """Build resolved storage paths and disk usage summary for Settings."""
     voices_dir = cfg.resolve_data_path(cfg.voices_dir)
     history_dir = cfg.resolve_data_path(cfg.history_dir)
@@ -212,7 +209,6 @@ def build_storage_info(
         "voices_bytes": voices_bytes,
         "history_bytes": history_bytes,
         "total_data_bytes": voices_bytes + history_bytes + db_bytes,
-        "recent_data_roots": list(recent_data_roots or []),
     }
 
 
@@ -354,15 +350,14 @@ class RuntimeSettingsStore:
 
 
 class StorageStatePayload(BaseModel):
-    """Persisted app-level pointer for the active DATA_ROOT and recent vaults."""
+    """Persisted app-level pointer for the active DATA_ROOT."""
 
     data_root: str | None = None
-    recent_data_roots: list[str] = Field(default_factory=list)
     overridden_env: str = ""
 
 
 class StorageStateStore:
-    """Thread-safe YAML store for active and recent DATA_ROOT folders."""
+    """Thread-safe YAML store for active DATA_ROOT folder."""
 
     def __init__(self, state_path: Path, project_root: Path | None = None) -> None:
         self._project_root = (project_root or Path.cwd()).resolve()
@@ -413,30 +408,12 @@ class StorageStateStore:
         self,
         *,
         new_data_root: Path | None,
-        previous_root: Path,
-        new_resolved_root: Path,
         overridden_env: str,
-    ) -> list[str]:
-        """Persist new active DATA_ROOT and update recent_data_roots (up to 6)."""
+    ) -> None:
+        """Persist new active DATA_ROOT."""
         with self._lock:
-            existing = self._read_locked()
-            candidates = [str(new_resolved_root), str(previous_root), *existing.recent_data_roots]
-            recents: list[str] = []
-            for item in candidates:
-                cleaned = item.strip()
-                if cleaned and cleaned not in recents:
-                    recents.append(cleaned)
-                if len(recents) >= 6:
-                    break
             payload = StorageStatePayload(
                 data_root=str(new_data_root) if new_data_root else None,
-                recent_data_roots=recents,
                 overridden_env=overridden_env,
             )
             self._write_locked(payload)
-            return recents
-
-    def recent_roots(self) -> list[str]:
-        """Return saved recent_data_roots."""
-        with self._lock:
-            return list(self._read_locked().recent_data_roots)

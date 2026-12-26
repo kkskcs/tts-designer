@@ -185,7 +185,7 @@
             <div class="field" id="pg-clone-preset-field">
               <div class="label-with-help">
                 <label for="tts-clone-preset" data-i18n="pg.clonePreset">Sampling</label>
-                <button type="button" class="help-tip-btn" data-tooltip="Override parent (profile/global) sampling settings for this generation only." data-i18n-tooltip="pg.clonePresetHelp" aria-label="Override parent (profile/global) sampling settings for this generation only." data-i18n-aria-label="pg.clonePresetHelp">
+                <button type="button" class="help-tip-btn" data-tooltip="The number in parentheses is Temperature. Lower (0.4-0.7) keeps tone and delivery steadier; higher (0.9-1.15) adds expressive variation. Parent inherits profile/global settings." data-i18n-tooltip="pg.clonePresetHelp" aria-label="The number in parentheses is Temperature. Lower (0.4-0.7) keeps tone and delivery steadier; higher (0.9-1.15) adds expressive variation. Parent inherits profile/global settings." data-i18n-aria-label="pg.clonePresetHelp">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 </button>
               </div>
@@ -201,7 +201,7 @@
             <div class="field" id="pg-pause-preset-field">
               <div class="label-with-help">
                 <label for="tts-pause-preset" data-i18n="pg.pausePreset">Pause</label>
-                <button type="button" class="help-tip-btn" data-tooltip="Override parent (profile/global) sentence and paragraph pause timing for this generation only." data-i18n-tooltip="pg.pausePresetHelp" aria-label="Override parent (profile/global) sentence and paragraph pause timing for this generation only." data-i18n-aria-label="pg.pausePresetHelp">
+                <button type="button" class="help-tip-btn" data-tooltip="Numbers in parentheses are sentence / paragraph silence pauses in ms. Smaller (4XS-S) reads tighter; larger (L-4XL) adds breathing room. Parent inherits profile/global settings." data-i18n-tooltip="pg.pausePresetHelp" aria-label="Numbers in parentheses are sentence / paragraph silence pauses in ms. Smaller (4XS-S) reads tighter; larger (L-4XL) adds breathing room. Parent inherits profile/global settings." data-i18n-aria-label="pg.pausePresetHelp">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 </button>
               </div>
@@ -252,7 +252,7 @@
                 </svg>
               </button>
             </div>
-            <textarea id="tts-input" name="input" rows="3" required placeholder="Enter text to speak... (Cmd/Ctrl + Enter to generate)" data-i18n-placeholder="pg.inputPlaceholder"></textarea>
+            <textarea id="tts-input" name="input" rows="4" required placeholder="Enter text to speak... (Cmd/Ctrl + Enter to generate)" data-i18n-placeholder="pg.inputPlaceholder"></textarea>
           </div>
 
           <div class="field" id="tts-instructions-field">
@@ -338,18 +338,13 @@
                 <option value="5">5</option>
                 <option value="6">6</option>
                 <option value="7">7</option>
+                <option value="8">8</option>
                 <option value="10" selected>10</option>
                 <option value="12">12</option>
                 <option value="15">15</option>
                 <option value="20">20</option>
                 <option value="25">25</option>
               </select>
-              <button type="button" class="btn btn-secondary btn-icon" id="btn-reload-voices" data-tooltip="Reload voice profiles" data-i18n-tooltip="voices.reload" aria-label="Reload voice profiles" data-i18n-aria-label="voices.reload">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="23 4 23 10 17 10"/>
-                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-                </svg>
-              </button>
               <button type="button" class="btn btn-secondary btn-icon" id="btn-import-voice" data-tooltip="Import profile (ZIP)" data-i18n-tooltip="voices.import" aria-label="Import profile (ZIP)" data-i18n-aria-label="voices.import">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -624,12 +619,6 @@
                   <span class="mono-badge" id="history-count">0</span>
                 </div>
                 <div class="panel-header-actions">
-                  <button type="button" class="btn btn-secondary btn-icon" id="btn-refresh-history" data-tooltip="Refresh history" data-i18n-tooltip="history.refresh" aria-label="Refresh history" data-i18n-aria-label="history.refresh">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="23 4 23 10 17 10"/>
-                      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-                    </svg>
-                  </button>
                   <button type="button" class="btn btn-secondary btn-icon" id="btn-clear-history" data-tooltip="Clear all history" data-i18n-tooltip="history.clear" data-tooltip-align="right" aria-label="Clear all history" data-i18n-aria-label="history.clear">
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <polyline points="3 6 5 6 21 6"/>
@@ -789,12 +778,6 @@
               <p class="panel-desc" data-i18n="api.catalogDesc">Query available voices, display names, sample audio, and avatar URLs from external apps.</p>
             </div>
             <div class="panel-header-actions">
-              <button type="button" class="btn btn-secondary btn-icon" id="btn-refresh-catalog" data-tooltip="Refresh catalog" data-i18n-tooltip="api.catalogRefresh" aria-label="Refresh catalog" data-i18n-aria-label="api.catalogRefresh">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="23 4 23 10 17 10"/>
-                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-                </svg>
-              </button>
               <button type="button" class="btn btn-secondary btn-icon" data-copy-target="api-catalog-json" data-tooltip="Copy JSON" data-i18n-tooltip="api.catalogCopyJson" data-tooltip-align="right" aria-label="Copy JSON" data-i18n-aria-label="api.catalogCopyJson">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
@@ -895,11 +878,39 @@
     <div id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-settings" hidden>
       <div class="tab-container">
         <div class="tab-col-stack">
+          <section class="panel panel-tab-card" aria-labelledby="settings-browser-heading">
+            <div class="panel-header">
+              <div>
+                <h2 id="settings-browser-heading" class="panel-title" data-i18n="browserPrefs.title">Browser Settings</h2>
+                <p class="panel-desc" data-i18n="browserPrefs.desc">Manage UI language and localStorage state saved in this browser (filters, panel layout, theme, selections).</p>
+              </div>
+            </div>
+            <div class="browser-settings-row">
+              <div class="field">
+                <label for="set-ui-lang" data-i18n="settings.uiLang">UI Language</label>
+                <select id="set-ui-lang"></select>
+              </div>
+              <div class="field">
+                <div class="label-row">
+                  <label for="btn-reset-local-storage" data-i18n="browserPrefs.storageLabel">Local Storage</label>
+                  <span class="mono-badge" id="browser-storage-badge">0</span>
+                </div>
+                <button type="button" class="btn btn-danger-outline" id="btn-reset-local-storage">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="1 4 1 10 7 10"/>
+                    <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+                  </svg>
+                  <span data-i18n="browserPrefs.resetBtn">Reset Local Storage</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
           <section class="panel panel-tab-card" aria-labelledby="settings-synth-heading">
             <div class="panel-header">
               <div>
                 <h2 id="settings-synth-heading" class="panel-title" data-i18n="settings.synthTitle">Speech Generation Defaults</h2>
-                <p class="panel-desc" data-i18n="settings.synthDesc">Global defaults for sampling, audio post-processing, and long-text chunking (overridable per profile or request).</p>
+                <p class="panel-desc" data-i18n="settings.synthDesc">Global defaults for sampling, long-text chunking, and audio post-processing (overridable per profile or request).</p>
               </div>
             </div>
 
@@ -966,69 +977,6 @@
                         </button>
                       </div>
                       <input id="set-clone-rep-penalty" name="repetition_penalty" type="number" inputmode="decimal" min="1.0" max="2.0" step="0.01" value="1.05">
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="settings-subsection">
-                <div class="settings-subhead">
-                  <div>
-                    <h3 data-i18n="settings.postprocessTitle">Audio Post-Processing (ffmpeg)</h3>
-                    <p class="help-text" data-i18n="settings.postprocessDesc">Trim leading/trailing silence or normalize perceived loudness (LUFS) before word-timestamp extraction.</p>
-                  </div>
-                  <div class="settings-subhead-actions">
-                    <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-postprocess" data-tooltip="Restore audio post-processing defaults (trim off, loudness on, -16 LUFS)" data-i18n-tooltip="settings.resetPostprocessTip" data-tooltip-align="right">
-                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
-                        <polyline points="3 3 3 8 8 8"/>
-                      </svg>
-                      <span data-i18n="settings.resetDefaults">Reset defaults</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div class="postprocess-row">
-                  <div class="checkbox-with-help">
-                    <label class="checkbox-inline">
-                      <input id="set-trim-silence" name="trim_silence" type="checkbox">
-                      <span data-i18n="settings.trimSilence">Trim leading &amp; trailing silence</span>
-                    </label>
-                    <button type="button" class="help-tip-btn" data-tooltip="Removes dead air at the start and end while keeping internal pauses and a 40ms margin." data-i18n-tooltip="settings.trimSilenceHelp" aria-label="Removes dead air at the start and end while keeping internal pauses and a 40ms margin." data-i18n-aria-label="settings.trimSilenceHelp">
-                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                    </button>
-                  </div>
-                </div>
-
-                <div class="preset-group-box" id="set-lufs-group-box">
-                  <div class="preset-group-head">
-                    <div class="checkbox-with-help">
-                      <label class="checkbox-inline">
-                        <input id="set-normalize-loudness" name="normalize_loudness" type="checkbox" checked>
-                        <span data-i18n="settings.normalizeLoudness">Loudness normalization (EBU R128)</span>
-                      </label>
-                      <button type="button" class="help-tip-btn" data-tooltip="Levels output volume consistently across voices and scripts using ffmpeg loudnorm." data-i18n-tooltip="settings.normalizeLoudnessHelp" aria-label="Levels output volume consistently across voices and scripts using ffmpeg loudnorm." data-i18n-aria-label="settings.normalizeLoudnessHelp">
-                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                      </button>
-                    </div>
-                    <select id="set-lufs-preset" class="clone-preset-select" aria-label="Target loudness preset" data-i18n-aria-label="settings.lufsPresetLabel">
-                      <option value="-14" data-i18n="settings.lufsPresetYoutube">YouTube / Shorts (-14 LUFS)</option>
-                      <option value="-16" data-i18n="settings.lufsPresetPodcast" selected>Podcast / General (-16 LUFS, Default)</option>
-                      <option value="-19" data-i18n="settings.lufsPresetAudiobook">Audiobook (-19 LUFS)</option>
-                      <option value="-23" data-i18n="settings.lufsPresetBroadcast">Broadcast (-23 LUFS)</option>
-                      <option value="custom" data-i18n="settings.clonePresetCustom" disabled>Custom</option>
-                    </select>
-                  </div>
-
-                  <div class="grid-2">
-                    <div class="field">
-                      <div class="label-with-help">
-                        <label for="set-target-lufs" data-i18n="settings.targetLufs">Target Loudness (LUFS)</label>
-                        <button type="button" class="help-tip-btn" data-tooltip="-14 YouTube/Shorts, -16 Podcast/General, -19 Audiobook, -23 Broadcast (-36 to -6)." data-i18n-tooltip="settings.targetLufsHelp" aria-label="-14 YouTube/Shorts, -16 Podcast/General, -19 Audiobook, -23 Broadcast (-36 to -6)." data-i18n-aria-label="settings.targetLufsHelp">
-                          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                        </button>
-                      </div>
-                      <input id="set-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" value="-16">
                     </div>
                   </div>
                 </div>
@@ -1125,7 +1073,7 @@
                   <div class="preset-group-head">
                     <div class="label-with-help">
                       <label class="preset-group-title" for="set-pause-preset" data-i18n="settings.pausePreset">Pause Preset</label>
-                      <button type="button" class="help-tip-btn" data-tooltip="Quickly select sentence and paragraph pause timing." data-i18n-tooltip="settings.pausePresetHelp" aria-label="Quickly select sentence and paragraph pause timing." data-i18n-aria-label="settings.pausePresetHelp">
+                      <button type="button" class="help-tip-btn" data-tooltip="Numbers in parentheses are sentence / paragraph silence pauses in ms (4XS to 4XL)." data-i18n-tooltip="settings.pausePresetHelp" aria-label="Numbers in parentheses are sentence / paragraph silence pauses in ms (4XS to 4XL)." data-i18n-aria-label="settings.pausePresetHelp">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                       </button>
                     </div>
@@ -1169,34 +1117,79 @@
                 </div>
               </div>
 
+              <div class="settings-subsection">
+                <div class="settings-subhead">
+                  <div>
+                    <h3 data-i18n="settings.postprocessTitle">Audio Post-Processing (ffmpeg)</h3>
+                    <p class="help-text" data-i18n="settings.postprocessDesc">Trim leading/trailing silence or normalize perceived loudness (LUFS) before word-timestamp extraction.</p>
+                  </div>
+                  <div class="settings-subhead-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-postprocess" data-tooltip="Restore audio post-processing defaults (trim off, loudness on, -16 LUFS)" data-i18n-tooltip="settings.resetPostprocessTip" data-tooltip-align="right">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                        <polyline points="3 3 3 8 8 8"/>
+                      </svg>
+                      <span data-i18n="settings.resetDefaults">Reset defaults</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="postprocess-row">
+                  <div class="checkbox-with-help">
+                    <label class="checkbox-inline">
+                      <input id="set-trim-silence" name="trim_silence" type="checkbox">
+                      <span data-i18n="settings.trimSilence">Trim leading &amp; trailing silence</span>
+                    </label>
+                    <button type="button" class="help-tip-btn" data-tooltip="Removes dead air at the start and end while keeping internal pauses and a 40ms margin." data-i18n-tooltip="settings.trimSilenceHelp" aria-label="Removes dead air at the start and end while keeping internal pauses and a 40ms margin." data-i18n-aria-label="settings.trimSilenceHelp">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="preset-group-box" id="set-lufs-group-box">
+                  <div class="preset-group-head">
+                    <div class="checkbox-with-help">
+                      <label class="checkbox-inline">
+                        <input id="set-normalize-loudness" name="normalize_loudness" type="checkbox" checked>
+                        <span data-i18n="settings.normalizeLoudness">Loudness normalization (EBU R128)</span>
+                      </label>
+                      <button type="button" class="help-tip-btn" data-tooltip="Levels output volume consistently across voices and scripts using ffmpeg loudnorm." data-i18n-tooltip="settings.normalizeLoudnessHelp" aria-label="Levels output volume consistently across voices and scripts using ffmpeg loudnorm." data-i18n-aria-label="settings.normalizeLoudnessHelp">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      </button>
+                    </div>
+                    <select id="set-lufs-preset" class="clone-preset-select" aria-label="Target loudness preset" data-i18n-aria-label="settings.lufsPresetLabel">
+                      <option value="-14" data-i18n="settings.lufsPresetYoutube">YouTube / Shorts (-14 LUFS)</option>
+                      <option value="-16" data-i18n="settings.lufsPresetPodcast" selected>Podcast / General (-16 LUFS, Default)</option>
+                      <option value="-19" data-i18n="settings.lufsPresetAudiobook">Audiobook (-19 LUFS)</option>
+                      <option value="-23" data-i18n="settings.lufsPresetBroadcast">Broadcast (-23 LUFS)</option>
+                      <option value="custom" data-i18n="settings.clonePresetCustom" disabled>Custom</option>
+                    </select>
+                  </div>
+
+                  <div class="grid-2">
+                    <div class="field">
+                      <div class="label-with-help">
+                        <label for="set-target-lufs" data-i18n="settings.targetLufs">Target Loudness (LUFS)</label>
+                        <button type="button" class="help-tip-btn" data-tooltip="-14 YouTube/Shorts, -16 Podcast/General, -19 Audiobook, -23 Broadcast (-36 to -6)." data-i18n-tooltip="settings.targetLufsHelp" aria-label="-14 YouTube/Shorts, -16 Podcast/General, -19 Audiobook, -23 Broadcast (-36 to -6)." data-i18n-aria-label="settings.targetLufsHelp">
+                          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                        </button>
+                      </div>
+                      <input id="set-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" value="-16">
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="form-footer">
                 <span class="help-text" data-i18n="settings.synthNote">Applies immediately to the next generation without reloading models.</span>
-                <button type="submit" class="btn btn-primary btn-icon" id="btn-save-synth-settings" data-tooltip="Save settings" data-i18n-tooltip="settings.save" data-tooltip-align="right" aria-label="Save settings" data-i18n-aria-label="settings.save">
+                <button type="submit" class="btn btn-primary" id="btn-save-synth-settings" data-tooltip="Save settings" data-i18n-tooltip="settings.save" data-tooltip-align="right" aria-label="Save settings" data-i18n-aria-label="settings.save">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="20 6 9 17 4 12"/>
                   </svg>
+                  <span data-i18n="settings.saveBtn">Save</span>
                 </button>
               </div>
             </form>
-          </section>
-
-          <section class="panel panel-tab-card" aria-labelledby="settings-browser-heading">
-            <div class="panel-header">
-              <div>
-                <h2 id="settings-browser-heading" class="panel-title" data-i18n="browserPrefs.title">Browser Preferences</h2>
-                <p class="panel-desc" data-i18n="browserPrefs.desc">Clear UI state saved in this browser's localStorage (playground selections, voice filters, layout, theme, and UI language).</p>
-              </div>
-              <span class="mono-badge" id="browser-storage-badge">0</span>
-            </div>
-            <div class="form-footer">
-              <button type="button" class="btn btn-secondary" id="btn-reset-local-storage">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="1 4 1 10 7 10"/>
-                  <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
-                </svg>
-                <span data-i18n="browserPrefs.resetBtn">Reset Local Storage</span>
-              </button>
-            </div>
           </section>
         </div>
 
@@ -1205,20 +1198,15 @@
             <div class="panel-header">
               <div>
                 <h2 id="settings-env-heading" class="panel-title" data-i18n="settings.title">Runtime &amp; Model Settings</h2>
-                <p class="panel-desc" data-i18n="settings.desc">Configure UI language, default synthesis language, acceleration backend, models, and memory limits.</p>
+                <p class="panel-desc" data-i18n="settings.desc">Configure default synthesis language, models, and memory/history limits.</p>
               </div>
               <div class="env-strip">
                 <span class="mono-badge" id="env-device-badge" data-i18n="settings.detecting">Detecting...</span>
-                <span class="mono-badge" id="env-backend-badge">backend: auto</span>
               </div>
             </div>
 
             <form id="settings-form" class="stack">
-              <div class="grid-2">
-                <div class="field">
-                  <label for="set-ui-lang" data-i18n="settings.uiLang">UI Language</label>
-                  <select id="set-ui-lang"></select>
-                </div>
+              <div class="grid-3">
                 <div class="field">
                   <label for="set-default-language" data-i18n="settings.defaultLang">Default Synthesis Language</label>
                   <select id="set-default-language" name="default_language">
@@ -1227,17 +1215,6 @@
                     <option value="Japanese">Japanese (日本語)</option>
                     <option value="Chinese">Chinese (中文)</option>
                     <option value="Auto">Auto</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="grid-3">
-                <div class="field">
-                  <label for="set-backend" data-i18n="settings.backend">Inference Backend</label>
-                  <select id="set-backend" name="tts_backend">
-                    <option value="auto" data-i18n="settings.backendAuto">Auto-detect (auto)</option>
-                    <option value="mlx" data-i18n="settings.backendMlx">Apple Silicon MLX</option>
-                    <option value="cuda" data-i18n="settings.backendCuda">Linux NVIDIA CUDA</option>
                   </select>
                 </div>
                 <div class="field">
@@ -1252,109 +1229,140 @@
 
               <div class="stack">
                 <div class="field">
-                  <label for="set-custom-model" data-i18n="settings.customModel">CustomVoice Model</label>
+                  <div class="label-with-help">
+                    <label for="set-custom-model" data-i18n="settings.customModel">CustomVoice Model</label>
+                    <button type="button" class="help-tip-btn" data-tooltip="Used for built-in speakers (Sohee, Vivian, etc.). 1.7B sounds more natural; 0.6B runs faster and uses less RAM." data-i18n-tooltip="settings.customModelHelp" aria-label="Used for built-in speakers (Sohee, Vivian, etc.). 1.7B sounds more natural; 0.6B runs faster and uses less RAM." data-i18n-aria-label="settings.customModelHelp">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </button>
+                  </div>
                   <select id="set-custom-model" name="tts_custom_voice_model"></select>
                 </div>
                 <div class="field">
-                  <label for="set-base-model" data-i18n="settings.baseModel">Voice Cloning Model (Base)</label>
+                  <div class="label-with-help">
+                    <label for="set-base-model" data-i18n="settings.baseModel">Voice Cloning Model (Base)</label>
+                    <button type="button" class="help-tip-btn" data-tooltip="Used for Voice Cloning from reference audio. 1.7B matches the reference speaker more closely than 0.6B." data-i18n-tooltip="settings.baseModelHelp" aria-label="Used for Voice Cloning from reference audio. 1.7B matches the reference speaker more closely than 0.6B." data-i18n-aria-label="settings.baseModelHelp">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </button>
+                  </div>
                   <select id="set-base-model" name="tts_base_model"></select>
                 </div>
                 <div class="field">
-                  <label for="set-design-model" data-i18n="settings.designModel">Voice Design Model (VoiceDesign)</label>
+                  <div class="label-with-help">
+                    <label for="set-design-model" data-i18n="settings.designModel">Voice Design Model (VoiceDesign)</label>
+                    <button type="button" class="help-tip-btn" data-tooltip="Creates and auditions new synthetic voices from text instructions." data-i18n-tooltip="settings.designModelHelp" aria-label="Creates and auditions new synthetic voices from text instructions." data-i18n-aria-label="settings.designModelHelp">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </button>
+                  </div>
                   <select id="set-design-model" name="tts_voice_design_model"></select>
                 </div>
                 <div class="field">
-                  <label for="set-whisper-model" data-i18n="settings.whisperModel">Timestamps / Transcription Model (Whisper)</label>
+                  <div class="label-with-help">
+                    <label for="set-whisper-model" data-i18n="settings.whisperModel">Timestamps / Transcription Model (Whisper)</label>
+                    <button type="button" class="help-tip-btn" data-tooltip="Used for word-level timestamp alignment and auto-transcribing clone reference audio. large-v3-turbo is more accurate; small uses less RAM." data-i18n-tooltip="settings.whisperModelHelp" aria-label="Used for word-level timestamp alignment and auto-transcribing clone reference audio. large-v3-turbo is more accurate; small uses less RAM." data-i18n-aria-label="settings.whisperModelHelp">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </button>
+                  </div>
                   <select id="set-whisper-model" name="whisper_model"></select>
                 </div>
               </div>
 
               <div class="form-footer">
                 <span class="help-text" data-i18n="settings.modelNote">Changing a model unloads the active RAM model so the new one loads on the next request.</span>
-                <button type="submit" class="btn btn-primary btn-icon" id="btn-save-settings" data-tooltip="Save settings" data-i18n-tooltip="settings.save" data-tooltip-align="right" aria-label="Save settings" data-i18n-aria-label="settings.save">
+                <button type="submit" class="btn btn-primary" id="btn-save-settings" data-tooltip="Save settings" data-i18n-tooltip="settings.save" data-tooltip-align="right" aria-label="Save settings" data-i18n-aria-label="settings.save">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="20 6 9 17 4 12"/>
                   </svg>
+                  <span data-i18n="settings.saveBtn">Save</span>
                 </button>
               </div>
             </form>
           </section>
 
-          <section class="panel panel-tab-card" aria-labelledby="settings-storage-heading">
+          <section class="panel panel-tab-card" aria-labelledby="settings-folders-heading">
             <div class="panel-header">
               <div>
-                <h2 id="settings-storage-heading" class="panel-title" data-i18n="storage.title">Data Folder</h2>
-                <p class="panel-desc" data-i18n="storage.desc">Set a single root folder; voices/ and history/ are managed inside it and reload immediately.</p>
-              </div>
-              <div class="env-strip">
-                <span class="mono-badge" id="storage-root-mode-badge" data-i18n="storage.modeDefault">Default (./data)</span>
-                <span class="mono-badge" id="storage-total-badge">voices 0 B · history 0 B</span>
+                <h2 id="settings-folders-heading" class="panel-title" data-i18n="storage.sectionTitle">Folder Locations</h2>
+                <p class="panel-desc" data-i18n="storage.sectionDesc">Configure where voice/history data and downloaded AI model caches are stored.</p>
               </div>
             </div>
-            <form id="storage-switch-form" class="stack">
-              <div class="field">
-                <label for="set-data-root" data-i18n="storage.rootLabel">Data Root Folder (DATA_ROOT)</label>
-                <div class="storage-input-row">
-                  <input id="set-data-root" name="data_root" type="text" placeholder="e.g. ~/Documents/tts-designer-data (blank for ./data)" data-i18n-placeholder="storage.rootPlaceholder">
-                  <button type="submit" class="btn btn-primary btn-icon" id="btn-switch-data-root" data-tooltip="Apply path &amp; reload" data-i18n-tooltip="storage.apply" data-tooltip-align="right" aria-label="Apply path &amp; reload" data-i18n-aria-label="storage.apply">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="23 4 23 10 17 10"/>
-                      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-                    </svg>
-                  </button>
-                  <button type="button" class="btn btn-secondary btn-icon" id="btn-reset-data-root" hidden data-tooltip="Reset to default ./data" data-i18n-tooltip="storage.reset" data-tooltip-align="right" aria-label="Reset to default ./data" data-i18n-aria-label="storage.reset">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-                      <polyline points="9 22 9 12 15 12 15 22"/>
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <label class="checkbox-inline">
-                <input id="chk-copy-existing-data" type="checkbox">
-                <span data-i18n="storage.copyExisting">Copy current data (voices, history, settings) when target folder is empty</span>
-              </label>
-              <div id="recent-data-roots" class="recent-roots-row" hidden></div>
-            </form>
-            <p class="help-text" data-i18n="storage.structureHelp">Fixed layout: tts_designer.db · voices/ (samples, avatars) · history/ (audio)</p>
-          </section>
 
-          <section class="panel panel-tab-card" aria-labelledby="settings-logs-heading">
-            <div class="panel-header">
-              <div>
-                <h2 id="settings-logs-heading" class="panel-title" data-i18n="cache.title">Local Model Cache</h2>
-                <p class="panel-desc" data-i18n="cache.desc">Leave blank to use OS default cache, or set a custom path such as {data_root}/models.</p>
+            <div class="stack">
+              <div class="settings-subsection">
+                <div class="settings-subhead">
+                  <div>
+                    <h3 id="settings-storage-heading" data-i18n="storage.title">Data Folder</h3>
+                    <p class="help-text" data-i18n="storage.desc">Set a single root folder; voices/ and history/ are managed inside it and reload immediately.</p>
+                  </div>
+                  <div class="env-strip">
+                    <span class="mono-badge" id="storage-root-mode-badge" data-i18n="storage.modeDefault">Default (./data)</span>
+                    <span class="mono-badge" id="storage-total-badge">voices 0 B · history 0 B</span>
+                  </div>
+                </div>
+                <form id="storage-switch-form" class="stack">
+                  <div class="field">
+                    <label for="set-data-root" data-i18n="storage.rootLabel">Data Root Folder (DATA_ROOT)</label>
+                    <div class="storage-input-row">
+                      <input id="set-data-root" name="data_root" type="text" placeholder="e.g. ~/Documents/tts-designer-data (blank for ./data)" data-i18n-placeholder="storage.rootPlaceholder">
+                      <button type="submit" class="btn btn-primary" id="btn-switch-data-root" data-tooltip="Apply path &amp; reload" data-i18n-tooltip="storage.apply" data-tooltip-align="right" aria-label="Apply path &amp; reload" data-i18n-aria-label="storage.apply">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="23 4 23 10 17 10"/>
+                          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                        </svg>
+                        <span data-i18n="storage.applyBtn">Apply</span>
+                      </button>
+                      <button type="button" class="btn btn-secondary btn-icon" id="btn-reset-data-root" hidden data-tooltip="Reset to default ./data" data-i18n-tooltip="storage.reset" data-tooltip-align="right" aria-label="Reset to default ./data" data-i18n-aria-label="storage.reset">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                          <polyline points="9 22 9 12 15 12 15 22"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+                <p class="help-text" data-i18n="storage.structureHelp">Fixed layout: tts_designer.db · voices/ (samples, avatars) · history/ (audio)</p>
               </div>
-              <span class="mono-badge" id="model-cache-mode-badge" data-i18n="cache.osDefault">OS Default Cache</span>
-            </div>
-            <form id="model-cache-form" class="stack">
-              <div class="field">
-                <label for="set-model-cache-dir" data-i18n="cache.label">Model Cache Directory (optional)</label>
-                <div class="storage-input-row">
-                  <input id="set-model-cache-dir" name="model_cache_dir" type="text" placeholder="Blank for ~/.cache/huggingface/hub · supports {data_root}/models" data-i18n-placeholder="cache.placeholder">
-                  <button type="submit" class="btn btn-primary btn-icon" id="btn-save-model-cache" data-tooltip="Apply model cache path" data-i18n-tooltip="cache.apply" data-tooltip-align="right" aria-label="Apply model cache path" data-i18n-aria-label="cache.apply">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="20 6 9 17 4 12"/>
-                    </svg>
-                  </button>
-                  <button type="button" class="btn btn-secondary btn-icon" id="btn-reset-model-cache" hidden data-tooltip="Reset to OS default cache" data-i18n-tooltip="cache.reset" data-tooltip-align="right" aria-label="Reset to OS default cache" data-i18n-aria-label="cache.reset">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="1 4 1 10 7 10"/>
-                      <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
-                    </svg>
-                  </button>
+
+              <div class="settings-subsection">
+                <div class="settings-subhead">
+                  <div>
+                    <h3 id="settings-logs-heading" data-i18n="cache.title">Local Model Cache</h3>
+                    <p class="help-text" data-i18n="cache.desc">Leave blank to use OS default cache, or set a custom path such as {data_root}/models.</p>
+                  </div>
+                  <div class="settings-subhead-actions">
+                    <span class="mono-badge" id="model-cache-mode-badge" data-i18n="cache.osDefault">OS Default Cache</span>
+                  </div>
+                </div>
+                <form id="model-cache-form" class="stack">
+                  <div class="field">
+                    <label for="set-model-cache-dir" data-i18n="cache.label">Model Cache Directory (optional)</label>
+                    <div class="storage-input-row">
+                      <input id="set-model-cache-dir" name="model_cache_dir" type="text" placeholder="Blank for ~/.cache/huggingface/hub · supports {data_root}/models" data-i18n-placeholder="cache.placeholder">
+                      <button type="submit" class="btn btn-primary" id="btn-save-model-cache" data-tooltip="Apply model cache path" data-i18n-tooltip="cache.apply" data-tooltip-align="right" aria-label="Apply model cache path" data-i18n-aria-label="cache.apply">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                        <span data-i18n="cache.applyBtn">Apply</span>
+                      </button>
+                      <button type="button" class="btn btn-secondary btn-icon" id="btn-reset-model-cache" hidden data-tooltip="Reset to OS default cache" data-i18n-tooltip="cache.reset" data-tooltip-align="right" aria-label="Reset to OS default cache" data-i18n-aria-label="cache.reset">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="1 4 1 10 7 10"/>
+                          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="recent-roots-row">
+                    <button type="button" class="chip" id="btn-use-data-root-models" data-i18n="cache.useDataRoot">Use {data_root}/models</button>
+                    <code id="model-cache-resolved-path" class="help-text"></code>
+                  </div>
+                </form>
+                <div class="cache-badges" id="cache-badges">
+                  <span class="mono-badge">CustomVoice: ...</span>
+                  <span class="mono-badge">Base: ...</span>
+                  <span class="mono-badge">VoiceDesign: ...</span>
+                  <span class="mono-badge">Whisper: ...</span>
                 </div>
               </div>
-              <div class="recent-roots-row">
-                <button type="button" class="chip" id="btn-use-data-root-models" data-i18n="cache.useDataRoot">Use {data_root}/models</button>
-                <code id="model-cache-resolved-path" class="help-text"></code>
-              </div>
-            </form>
-            <div class="cache-badges" id="cache-badges">
-              <span class="mono-badge">CustomVoice: ...</span>
-              <span class="mono-badge">Base: ...</span>
-              <span class="mono-badge">VoiceDesign: ...</span>
-              <span class="mono-badge">Whisper: ...</span>
             </div>
           </section>
         </div>
@@ -1578,7 +1586,7 @@
           <div class="field">
             <div class="label-with-help">
               <label for="vf-clone-preset" data-i18n="voiceModal.clonePreset">Sampling Preset (Optional)</label>
-              <button type="button" class="help-tip-btn" data-tooltip="Override parent (global) sampling settings for this voice profile only." data-i18n-tooltip="voiceModal.clonePresetHelp" aria-label="Override parent (global) sampling settings for this voice profile only." data-i18n-aria-label="voiceModal.clonePresetHelp">
+              <button type="button" class="help-tip-btn" data-tooltip="Per-profile sampling preset (Temperature in parentheses). Lower (0.4-0.7) is steadier; higher (0.9-1.15) is more expressive." data-i18n-tooltip="voiceModal.clonePresetHelp" aria-label="Per-profile sampling preset (Temperature in parentheses). Lower (0.4-0.7) is steadier; higher (0.9-1.15) is more expressive." data-i18n-aria-label="voiceModal.clonePresetHelp">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               </button>
             </div>
@@ -1594,7 +1602,7 @@
           <div class="field">
             <div class="label-with-help">
               <label for="vf-pause-preset" data-i18n="voiceModal.pausePreset">Pause Preset (Optional)</label>
-              <button type="button" class="help-tip-btn" data-tooltip="Override parent (global) sentence and paragraph pause timing for this voice profile only." data-i18n-tooltip="voiceModal.pausePresetHelp" aria-label="Override parent (global) sentence and paragraph pause timing for this voice profile only." data-i18n-aria-label="voiceModal.pausePresetHelp">
+              <button type="button" class="help-tip-btn" data-tooltip="Per-profile pause preset (sentence / paragraph silence in ms). Smaller reads tighter; larger adds breathing room." data-i18n-tooltip="voiceModal.pausePresetHelp" aria-label="Per-profile pause preset (sentence / paragraph silence in ms). Smaller reads tighter; larger adds breathing room." data-i18n-aria-label="voiceModal.pausePresetHelp">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               </button>
             </div>

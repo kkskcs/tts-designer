@@ -86,7 +86,7 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "activity-log-section" in r.text
         assert "voice-page-size" in r.text
         assert "btn-filter-favorite" in r.text
-        assert "btn-reload-voices" in r.text
+        assert "btn-reload-voices" not in r.text
         assert "btn-close-drawer" not in r.text
         assert "voice-sort" in r.text
         assert "btn-open-clip" not in r.text
@@ -165,6 +165,7 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         _checker.feed(r.text)
         assert not _checker.errors, f"HTML tag errors: {_checker.errors}"
         assert not _checker.stack, f"Unclosed HTML tags: {_checker.stack}"
+        assert r.text.count('class="tab-col-stack"') == 2
         assert "https://github.com/kkskcs/tts-designer" in r.text
         assert 'href="static/app.css?v=' in r.text
         assert 'src="static/i18n.js?v=' in r.text
@@ -1264,7 +1265,7 @@ def test_live_switch_data_root_reloads_stores_and_persists(tmp_path: Path) -> No
         assert (
             client.post(
                 "/admin/storage/switch",
-                json={"data_root": str(vault_a), "copy_existing": False},
+                json={"data_root": str(vault_a)},
             ).status_code
             == 200
         )
@@ -1314,19 +1315,15 @@ def test_live_switch_data_root_reloads_stores_and_persists(tmp_path: Path) -> No
             == 200
         )
 
-        # 2. Live switch to fresh vault-b without copying -> everything reloads cleanly
+        # 2. Live switch to fresh vault-b -> everything reloads cleanly
         sw_b = client.post(
             "/admin/storage/switch",
-            json={"data_root": str(vault_b), "copy_existing": False},
+            json={"data_root": str(vault_b)},
         )
         assert sw_b.status_code == 200
         b_data = sw_b.json()
         assert b_data["history_max_items"] == 30
         assert b_data["storage"]["data_root"] == str(vault_b.resolve())
-        assert b_data["storage"]["recent_data_roots"][:2] == [
-            str(vault_b.resolve()),
-            str(vault_a.resolve()),
-        ]
         b_voices = [v["name"] for v in client.get("/v1/voices").json()["voices"]]
         assert "alpha-voice" not in b_voices
         assert "sohee" in b_voices
@@ -1353,7 +1350,7 @@ def test_live_switch_data_root_reloads_stores_and_persists(tmp_path: Path) -> No
         # 3. Switch back to vault-a -> alpha-voice, history, preset, runtime setting return immediately
         sw_a = client.post(
             "/admin/storage/switch",
-            json={"data_root": str(vault_a), "copy_existing": False},
+            json={"data_root": str(vault_a)},
         )
         assert sw_a.status_code == 200
         assert sw_a.json()["history_max_items"] == 12
@@ -1365,27 +1362,10 @@ def test_live_switch_data_root_reloads_stores_and_persists(tmp_path: Path) -> No
             s["id"] for s in client.get("/admin/presets").json()["scripts"]
         ]
 
-        # 4. Copy vault-a into fresh vault-c
-        sw_c = client.post(
-            "/admin/storage/switch",
-            json={"data_root": str(vault_c), "copy_existing": True},
-        )
-        assert sw_c.status_code == 200
-        assert sw_c.json()["storage"]["data_root"] == str(vault_c.resolve())
-        assert "alpha-voice" in [v["name"] for v in client.get("/v1/voices").json()["voices"]]
-        assert len(client.get("/admin/history").json()["items"]) == 1
-
-        # Reject copy_existing onto non-empty vault-b
-        dup_err = client.post(
-            "/admin/storage/switch",
-            json={"data_root": str(vault_b), "copy_existing": True},
-        )
-        assert dup_err.status_code == 409
-
-    # 5. Simulated server restart (data_root=None in Settings) boots directly into vault-c
+    # 4. Simulated server restart (data_root=None in Settings) boots directly into vault-a
     with TestClient(_build_vault_app(None)) as restarted:
         r_set = restarted.get("/admin/settings").json()
-        assert r_set["storage"]["data_root"] == str(vault_c.resolve())
+        assert r_set["storage"]["data_root"] == str(vault_a.resolve())
         assert r_set["storage"]["is_custom_data_root"] is True
         assert "alpha-voice" in [
             v["name"] for v in restarted.get("/v1/voices").json()["voices"]
@@ -1394,7 +1374,7 @@ def test_live_switch_data_root_reloads_stores_and_persists(tmp_path: Path) -> No
         # Resetting to "" returns to default tmp_path/data
         r_reset = restarted.post(
             "/admin/storage/switch",
-            json={"data_root": "", "copy_existing": False},
+            json={"data_root": ""},
         )
         assert r_reset.status_code == 200
         assert r_reset.json()["storage"]["data_root"] == str((tmp_path / "data").resolve())
@@ -1451,13 +1431,18 @@ def test_model_cache_dir_template_and_settings_update(tmp_path: Path) -> None:
         assert (vault_a / "models").is_dir()
         assert not (vault_a / "voices" / "runtime.yaml").exists()
 
-        # Copy vault-a to vault-b -> {data_root}/models dynamically resolves to vault-b/models
+        # Switch to vault-b and set {data_root}/models -> dynamically resolves to vault-b/models
         sw = client.post(
             "/admin/storage/switch",
-            json={"data_root": str(vault_b), "copy_existing": True},
+            json={"data_root": str(vault_b)},
         )
         assert sw.status_code == 200
-        assert sw.json()["storage"]["hf_cache_dir"] == str((vault_b / "models").resolve())
+        s1_b = client.put(
+            "/admin/settings",
+            json={"model_cache_dir": "{data_root}/models"},
+        )
+        assert s1_b.status_code == 200
+        assert s1_b.json()["storage"]["hf_cache_dir"] == str((vault_b / "models").resolve())
 
         # Clear back to OS default cache
         s2 = client.put("/admin/settings", json={"model_cache_dir": ""})

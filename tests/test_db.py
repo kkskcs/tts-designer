@@ -231,22 +231,20 @@ def test_sqlite_wal_safe_backup_and_storage_switch_conflict(tmp_path: Path) -> N
             == 200
         )
 
-        # Copy vault-a -> vault-b using SQLite backup API
+        # Backup vault-a -> vault-b using SQLite backup API, then switch into vault-b
+        vault_b.mkdir(parents=True, exist_ok=True)
+        src_db = AppDatabase(vault_a / "tts_designer.db")
+        src_db.backup_to(vault_b / "tts_designer.db")
+        src_db.close()
+
         sw1 = client.post(
             "/admin/storage/switch",
-            json={"data_root": str(vault_b), "copy_existing": True},
+            json={"data_root": str(vault_b)},
         )
         assert sw1.status_code == 200
         assert (vault_b / "tts_designer.db").is_file()
         assert client.get("/v1/voices/wal-voice").status_code == 200
         assert any(s["id"] == "wal-script" for s in client.get("/admin/presets").json()["scripts"])
-
-        # Switching back into vault-a with copy_existing=True must fail with 409 because tts_designer.db exists
-        sw2 = client.post(
-            "/admin/storage/switch",
-            json={"data_root": str(vault_a), "copy_existing": True},
-        )
-        assert sw2.status_code == 409
 
 
 def test_presets_and_runtime_settings_stores_direct(tmp_path: Path) -> None:

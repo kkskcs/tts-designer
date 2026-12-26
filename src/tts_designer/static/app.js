@@ -107,7 +107,6 @@ const el = {
   btnToggleDrawer: document.getElementById("btn-toggle-drawer"),
   historyRailCount: document.getElementById("history-rail-count"),
   resultDrawer: document.getElementById("result-drawer"),
-  btnReloadVoices: document.getElementById("btn-reload-voices"),
   btnExpandRight: document.getElementById("btn-expand-right"),
 
   ttsForm: document.getElementById("tts-form"),
@@ -164,7 +163,6 @@ const el = {
   historyList: document.getElementById("history-list"),
   historyCount: document.getElementById("history-count"),
   voicesRailCount: document.getElementById("voices-rail-count"),
-  btnRefreshHistory: document.getElementById("btn-refresh-history"),
   btnClearHistory: document.getElementById("btn-clear-history"),
 
   apiVoiceSelect: document.getElementById("api-voice-select"),
@@ -176,7 +174,6 @@ const el = {
   apiSnippetLifecycle: document.getElementById("api-snippet-lifecycle"),
   apiSnippetCatalog: document.getElementById("api-snippet-catalog"),
   apiCatalogJson: document.getElementById("api-catalog-json"),
-  btnRefreshCatalog: document.getElementById("btn-refresh-catalog"),
   apiCatLimit: document.getElementById("api-cat-limit"),
   apiCatOffset: document.getElementById("api-cat-offset"),
   apiCatSort: document.getElementById("api-cat-sort"),
@@ -188,12 +185,10 @@ const el = {
   apiCatQ: document.getElementById("api-cat-q"),
 
   envDeviceBadge: document.getElementById("env-device-badge"),
-  envBackendBadge: document.getElementById("env-backend-badge"),
   settingsForm: document.getElementById("settings-form"),
   synthSettingsForm: document.getElementById("synth-settings-form"),
   setUiLang: document.getElementById("set-ui-lang"),
   setDefaultLanguage: document.getElementById("set-default-language"),
-  setBackend: document.getElementById("set-backend"),
   setIdleTimeout: document.getElementById("set-idle-timeout"),
   setHistoryMax: document.getElementById("set-history-max"),
   setCustomModel: document.getElementById("set-custom-model"),
@@ -232,8 +227,6 @@ const el = {
   setDataRoot: document.getElementById("set-data-root"),
   btnSwitchDataRoot: document.getElementById("btn-switch-data-root"),
   btnResetDataRoot: document.getElementById("btn-reset-data-root"),
-  chkCopyExistingData: document.getElementById("chk-copy-existing-data"),
-  recentDataRoots: document.getElementById("recent-data-roots"),
   modelCacheModeBadge: document.getElementById("model-cache-mode-badge"),
   modelCacheForm: document.getElementById("model-cache-form"),
   setModelCacheDir: document.getElementById("set-model-cache-dir"),
@@ -714,12 +707,9 @@ async function refreshHealth() {
 }
 
 /* ---------- Voice Profiles ---------- */
-async function loadVoices({ forceReload = false, notify = false, prefetched = null } = {}) {
+async function loadVoices({ prefetched = null } = {}) {
   try {
-    const url = forceReload
-      ? "v1/voices?all=true&force_reload=true"
-      : "v1/voices?all=true";
-    const resp = await (prefetched || apiFetch(url));
+    const resp = await (prefetched || apiFetch("v1/voices?all=true"));
     const data = await resp.json();
     state.voices = (data.voices || []).map((v, i) => ({ ...v, _idx: i }));
     renderVoiceSelect();
@@ -729,9 +719,6 @@ async function loadVoices({ forceReload = false, notify = false, prefetched = nu
     renderApiSnippets();
     if (state.activeTab === "api") {
       loadCatalogPreview();
-    }
-    if (notify) {
-      showToast(tr("voices.reloaded", { count: state.voices.length }));
     }
   } catch (err) {
     el.voicesList?.removeAttribute("aria-busy");
@@ -944,7 +931,7 @@ function loadStudioPrefs() {
     if (["newest", "oldest", "name_asc", "name_desc"].includes(prefs.sortBy)) {
       state.sortBy = prefs.sortBy;
     }
-    if ([4, 5, 6, 7, 10, 12, 15, 20, 25].includes(Number(prefs.pageSize))) {
+    if ([4, 5, 6, 7, 8, 10, 12, 15, 20, 25].includes(Number(prefs.pageSize))) {
       state.pageSize = Number(prefs.pageSize);
     }
     if (Number.isInteger(prefs.page) && prefs.page >= 1) {
@@ -3464,29 +3451,6 @@ function renderStorageInfo(storage) {
   el.setDataRoot.value = storage.data_root || "";
   el.btnResetDataRoot.hidden = !storage.is_custom_data_root;
 
-  const recents = Array.isArray(storage.recent_data_roots)
-    ? storage.recent_data_roots.filter((p) => p && p !== storage.data_root)
-    : [];
-  el.recentDataRoots.textContent = "";
-  if (recents.length > 0) {
-    const label = document.createElement("span");
-    label.className = "recent-roots-label";
-    label.textContent = tr("storage.recent");
-    el.recentDataRoots.appendChild(label);
-    for (const rootPath of recents) {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "chip";
-      chip.textContent = rootPath.split("/").filter(Boolean).pop() || rootPath;
-      chip.title = rootPath;
-      chip.addEventListener("click", () => switchDataRoot(rootPath, { copyExisting: false }));
-      el.recentDataRoots.appendChild(chip);
-    }
-    el.recentDataRoots.hidden = false;
-  } else {
-    el.recentDataRoots.hidden = true;
-  }
-
   if (el.setModelCacheDir) {
     el.setModelCacheDir.value = storage.model_cache_dir || "";
     const isCustomCache = Boolean(storage.is_custom_model_cache);
@@ -3509,10 +3473,6 @@ function applyRuntimeSettingsData(data, { syncPlaygroundLang = false } = {}) {
 
   const env = data.environment || {};
   el.envDeviceBadge.textContent = env.device_label || `${env.os || "?"} (${env.arch || "?"})`;
-  el.envBackendBadge.textContent = tr("settings.backendBadge", {
-    backend: data.tts_backend,
-    detected: env.detected_backend || "?",
-  });
 
   if (el.setDefaultLanguage && data.default_language) {
     el.setDefaultLanguage.value = data.default_language;
@@ -3522,7 +3482,6 @@ function applyRuntimeSettingsData(data, { syncPlaygroundLang = false } = {}) {
     renderPresetChips();
   }
 
-  el.setBackend.value = data.tts_backend || "auto";
   el.setIdleTimeout.value = String(data.idle_timeout_seconds ?? 300);
   el.setHistoryMax.value = String(data.history_max_items ?? 30);
 
@@ -3569,7 +3528,7 @@ async function loadRuntimeSettings({ syncPlaygroundLang = false, prefetched = nu
   }
 }
 
-async function switchDataRoot(targetPath, { copyExisting = false } = {}) {
+async function switchDataRoot(targetPath) {
   el.btnSwitchDataRoot.disabled = true;
   el.btnResetDataRoot.disabled = true;
   try {
@@ -3578,7 +3537,6 @@ async function switchDataRoot(targetPath, { copyExisting = false } = {}) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         data_root: targetPath || "",
-        copy_existing: Boolean(copyExisting),
       }),
     });
     const data = await resp.json();
@@ -3586,7 +3544,6 @@ async function switchDataRoot(targetPath, { copyExisting = false } = {}) {
     stopReferenceAudio();
     clearGenerationResult();
     state.page = 1;
-    el.chkCopyExistingData.checked = false;
 
     applyRuntimeSettingsData(data, { syncPlaygroundLang: true });
     await Promise.all([
@@ -3663,23 +3620,14 @@ function applyCloneStabilityPreset(key) {
   showToast(tr("settings.clonePresetApplied"));
 }
 
-async function handleResetCloneStability() {
+function handleResetCloneStability() {
   if (!el.btnResetCloneStability) return;
-  el.btnResetCloneStability.disabled = true;
-  try {
-    const resp = await apiFetch("admin/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(CLONE_STABILITY_DEFAULTS),
-    });
-    const data = await resp.json();
-    applyRuntimeSettingsData(data);
-    showToast(tr("settings.resetCloneStabilityDone"));
-  } catch (err) {
-    showToast(tr("settings.saveFailed", { msg: err.message }), true);
-  } finally {
-    el.btnResetCloneStability.disabled = false;
-  }
+  if (el.setNormalizeText) el.setNormalizeText.checked = CLONE_STABILITY_DEFAULTS.normalize_text;
+  if (el.setCloneTemperature) el.setCloneTemperature.value = String(CLONE_STABILITY_DEFAULTS.temperature);
+  if (el.setCloneTopP) el.setCloneTopP.value = String(CLONE_STABILITY_DEFAULTS.top_p);
+  if (el.setCloneRepPenalty) el.setCloneRepPenalty.value = String(CLONE_STABILITY_DEFAULTS.repetition_penalty);
+  syncClonePresetSelect();
+  showToast(tr("settings.resetCloneStabilityDone"));
 }
 
 const POSTPROCESS_DEFAULTS = {
@@ -3697,23 +3645,14 @@ function syncLufsPresetSelect() {
   el.setLufsPreset.value = matched !== undefined ? String(matched) : "custom";
 }
 
-async function handleResetPostprocess() {
+function handleResetPostprocess() {
   if (!el.btnResetPostprocess) return;
-  el.btnResetPostprocess.disabled = true;
-  try {
-    const resp = await apiFetch("admin/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(POSTPROCESS_DEFAULTS),
-    });
-    const data = await resp.json();
-    applyRuntimeSettingsData(data);
-    showToast(tr("settings.resetPostprocessDone"));
-  } catch (err) {
-    showToast(tr("settings.saveFailed", { msg: err.message }), true);
-  } finally {
-    el.btnResetPostprocess.disabled = false;
-  }
+  if (el.setTrimSilence) el.setTrimSilence.checked = POSTPROCESS_DEFAULTS.trim_silence;
+  if (el.setNormalizeLoudness) el.setNormalizeLoudness.checked = POSTPROCESS_DEFAULTS.normalize_loudness;
+  if (el.setTargetLufs) el.setTargetLufs.value = String(POSTPROCESS_DEFAULTS.target_lufs);
+  syncLufsPresetSelect();
+  syncLoudnessInputsState();
+  showToast(tr("settings.resetPostprocessDone"));
 }
 
 const PAUSE_PRESETS = {
@@ -3796,23 +3735,19 @@ function syncChunkingInputsState() {
   if (el.setParagraphPauseMs) el.setParagraphPauseMs.disabled = autoOff;
 }
 
-async function handleResetChunking() {
+function handleResetChunking() {
   if (!el.btnResetChunking) return;
-  el.btnResetChunking.disabled = true;
-  try {
-    const resp = await apiFetch("admin/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(CHUNKING_DEFAULTS),
-    });
-    const data = await resp.json();
-    applyRuntimeSettingsData(data);
-    showToast(tr("settings.resetChunkingDone"));
-  } catch (err) {
-    showToast(tr("settings.saveFailed", { msg: err.message }), true);
-  } finally {
-    el.btnResetChunking.disabled = false;
-  }
+  if (el.setAutoChunk) el.setAutoChunk.checked = CHUNKING_DEFAULTS.auto_chunk;
+  if (el.setDynamicBatch) el.setDynamicBatch.checked = CHUNKING_DEFAULTS.dynamic_batch;
+  if (el.setChunkMaxWords) el.setChunkMaxWords.value = String(CHUNKING_DEFAULTS.chunk_max_words);
+  if (el.setChunkBatchSize) el.setChunkBatchSize.value = String(CHUNKING_DEFAULTS.chunk_batch_size);
+  if (el.setChunkMaxBatchSize) el.setChunkMaxBatchSize.value = "";
+  if (el.setCrossfadeMs) el.setCrossfadeMs.value = String(CHUNKING_DEFAULTS.crossfade_ms);
+  if (el.setSentencePauseMs) el.setSentencePauseMs.value = String(CHUNKING_DEFAULTS.sentence_pause_ms);
+  if (el.setParagraphPauseMs) el.setParagraphPauseMs.value = String(CHUNKING_DEFAULTS.paragraph_pause_ms);
+  syncPausePresetSelect();
+  syncChunkingInputsState();
+  showToast(tr("settings.resetChunkingDone"));
 }
 
 async function handleSaveRuntimeSettings(e) {
@@ -3821,7 +3756,6 @@ async function handleSaveRuntimeSettings(e) {
   try {
     const payload = {
       default_language: el.setDefaultLanguage ? el.setDefaultLanguage.value : undefined,
-      tts_backend: el.setBackend.value,
       tts_custom_voice_model: el.setCustomModel.value,
       tts_base_model: el.setBaseModel.value,
       tts_voice_design_model: el.setDesignModel.value,
@@ -4512,14 +4446,6 @@ async function init() {
 
   el.btnToggleDrawer.addEventListener("click", () => setResultDrawerOpen(!state.resultDrawerOpen));
   document.getElementById("btn-mobile-drawer-close")?.addEventListener("click", () => setResultDrawerOpen(false));
-  el.btnReloadVoices.addEventListener("click", async () => {
-    el.btnReloadVoices.disabled = true;
-    try {
-      await loadVoices({ forceReload: true, notify: true });
-    } finally {
-      el.btnReloadVoices.disabled = false;
-    }
-  });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && state.resultDrawerOpen && !document.querySelector("dialog[open]")) {
       setResultDrawerOpen(false);
@@ -4543,13 +4469,11 @@ async function init() {
   });
   syncStudioPanels();
 
-  el.btnRefreshHistory.addEventListener("click", loadHistory);
   el.btnClearHistory.addEventListener("click", clearAllHistory);
 
   el.apiVoiceSelect.addEventListener("change", renderApiSnippets);
   el.apiBaseMode.addEventListener("change", renderApiSnippets);
   el.apiSampleText.addEventListener("input", renderApiSnippets);
-  el.btnRefreshCatalog.addEventListener("click", () => loadCatalogPreview({ forceReload: true }));
   for (const ctrl of [el.apiCatLimit, el.apiCatOffset, el.apiCatSort, el.apiCatLang, el.apiCatGender, el.apiCatFav, el.apiCatPublished, el.apiCatReady]) {
     ctrl?.addEventListener("change", () => {
       if (ctrl !== el.apiCatOffset && el.apiCatOffset) el.apiCatOffset.value = "0";
@@ -4606,12 +4530,12 @@ async function init() {
   }
   el.storageSwitchForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    switchDataRoot(el.setDataRoot.value.trim(), {
-      copyExisting: el.chkCopyExistingData.checked,
-    });
+    switchDataRoot(el.setDataRoot.value.trim());
   });
   el.btnResetDataRoot.addEventListener("click", () => {
-    switchDataRoot("", { copyExisting: false });
+    el.setDataRoot.value = "";
+    el.setDataRoot.focus();
+    showToast(tr("storage.resetFilled"));
   });
   el.modelCacheForm.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -4619,10 +4543,13 @@ async function init() {
   });
   el.btnUseDataRootModels.addEventListener("click", () => {
     el.setModelCacheDir.value = "{data_root}/models";
-    saveModelCacheDir("{data_root}/models");
+    el.setModelCacheDir.focus();
+    showToast(tr("cache.templateFilled"));
   });
   el.btnResetModelCache.addEventListener("click", () => {
-    saveModelCacheDir("");
+    el.setModelCacheDir.value = "";
+    el.setModelCacheDir.focus();
+    showToast(tr("cache.resetFilled"));
   });
   el.btnResetLocalStorage?.addEventListener("click", resetBrowserLocalStorage);
 

@@ -356,14 +356,12 @@ class StorageInfo(BaseModel):
     voices_bytes: int
     history_bytes: int
     total_data_bytes: int
-    recent_data_roots: list[str] = Field(default_factory=list)
 
 
 class StorageSwitchRequest(BaseModel):
     """Payload for POST /admin/storage/switch."""
 
     data_root: str | None = None
-    copy_existing: bool = False
 
 
 class RuntimeSettingsResponse(BaseModel):

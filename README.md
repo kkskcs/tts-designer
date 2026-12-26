@@ -136,7 +136,7 @@ Server binding and storage paths can be configured in `.env` (created by `./scri
 | `DATA_ROOT` | `./data` | `.env`, Settings | Root folder for `tts_designer.db`, `voices/`, and `history/`. Switching folders in Settings reloads data immediately without restarting. |
 | `MODEL_CACHE_DIR` | OS default (`~/.cache/huggingface/hub`) | `.env`, Settings | Custom Hugging Face download and cache directory. Supports `{data_root}/models`. |
 
-UI language, theme, playground selections, voice filters, and panel layout are saved in browser `localStorage` and can be cleared anytime in Settings under Browser Preferences.
+UI language, theme, playground selections, voice filters, and panel layout are saved in browser `localStorage` and can be cleared anytime in Settings under Browser Settings.
 
 ### Adding a new UI language pack
 
@@ -214,9 +214,9 @@ httpx.post(f"{base}/v1/unload", json={"mode": "if_idle", "grace_seconds": 5.0})
 
 ## Data and model storage
 
-By default, voice profiles, presets, runtime settings, and generation history metadata/timings are stored in `./data/tts_designer.db` (SQLite WAL + FTS5 trigram search), alongside binary media under `./data/voices/<id>/` and `./data/history/` (all gitignored). To keep data in another location, set `DATA_ROOT=/path/to/data` in `.env` or switch folders live in Settings under Data Folder.
+By default, voice profiles, presets, runtime settings, and generation history metadata/timings are stored in `./data/tts_designer.db` (SQLite WAL + FTS5 trigram search), alongside binary media under `./data/voices/<id>/` and `./data/history/` (all gitignored). To keep data in another location, set `DATA_ROOT=/path/to/data` in `.env` or switch folders live in Settings under Folder Locations > Data Folder.
 
-Model weights are not pre-downloaded during setup. On the first synthesis or transcription request that uses a model, it is downloaded automatically from Hugging Face into `MODEL_CACHE_DIR` (or `~/.cache/huggingface/hub` when `MODEL_CACHE_DIR` is blank). Setting `MODEL_CACHE_DIR={data_root}/models` keeps downloaded weights together with your voice data, and the Local Model Cache card in Settings shows which models are cached or not yet downloaded.
+Model weights are not pre-downloaded during setup. On the first synthesis or transcription request that uses a model, it is downloaded automatically from Hugging Face into `MODEL_CACHE_DIR` (or `~/.cache/huggingface/hub` when `MODEL_CACHE_DIR` is blank). Setting `MODEL_CACHE_DIR={data_root}/models` keeps downloaded weights together with your voice data, and Folder Locations > Local Model Cache in Settings shows which models are cached or not yet downloaded.
 
 ## 16GB RAM tips
 
