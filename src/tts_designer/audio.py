@@ -19,7 +19,7 @@ MEDIA_TYPES: dict[AudioFormat, str] = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
     "opus": "audio/ogg",
-    "aac": "audio/aac",
+    "aac": "audio/mp4",
     "flac": "audio/flac",
     "pcm": "audio/pcm",
 }
@@ -82,6 +82,34 @@ def _run_ffmpeg(wav_bytes: bytes, output_args: list[str]) -> bytes:
         stderr = proc.stderr.decode("utf-8", errors="replace").strip()
         raise AudioProcessingError(f"ffmpeg failed ({proc.returncode}): {stderr}")
     return proc.stdout
+
+
+def _run_ffmpeg_to_file(wav_bytes: bytes, output_args: list[str], suffix: str) -> bytes:
+    """Run ffmpeg writing to a seekable temp file so container/LAME headers are populated."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise AudioProcessingError("ffmpeg is required for speed adjustment and compressed formats.")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_path = Path(tmpdir) / f"out{suffix}"
+        cmd = [
+            ffmpeg_bin,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "wav",
+            "-i",
+            "pipe:0",
+            *output_args,
+            "-y",
+            str(out_path),
+        ]
+        proc = subprocess.run(cmd, input=wav_bytes, capture_output=True, check=False)
+        if proc.returncode != 0:
+            stderr = proc.stderr.decode("utf-8", errors="replace").strip()
+            raise AudioProcessingError(f"ffmpeg failed ({proc.returncode}): {stderr}")
+        return out_path.read_bytes()
 
 
 def _to_wav_bytes(audio: np.ndarray, sample_rate: int) -> bytes:
@@ -298,11 +326,19 @@ def encode_audio(audio: np.ndarray, sample_rate: int, fmt: AudioFormat) -> bytes
 
     wav_bytes = _to_wav_bytes(norm, sample_rate)
     if fmt == "mp3":
-        return _run_ffmpeg(wav_bytes, ["-c:a", "libmp3lame", "-q:a", "2", "-f", "mp3"])
+        return _run_ffmpeg_to_file(
+            wav_bytes,
+            ["-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3"],
+            suffix=".mp3",
+        )
     if fmt == "opus":
         return _run_ffmpeg(wav_bytes, ["-c:a", "libopus", "-b:a", "48k", "-f", "ogg"])
     if fmt == "aac":
-        return _run_ffmpeg(wav_bytes, ["-c:a", "aac", "-b:a", "128k", "-f", "adts"])
+        return _run_ffmpeg_to_file(
+            wav_bytes,
+            ["-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-f", "mp4"],
+            suffix=".m4a",
+        )
 
     raise AudioProcessingError(f"Unsupported audio format: {fmt}")
 

@@ -123,3 +123,75 @@ def test_apply_postprocess_combined_trim_and_loudnorm() -> None:
     dur = duration_seconds(out, sr)
     assert 0.95 <= dur <= 1.15
     assert float(np.sqrt(np.mean(out**2))) > float(np.sqrt(np.mean(quiet_tone**2))) * 2.0
+
+
+def test_encode_mp3_cbr_header_and_accurate_duration(tmp_path) -> None:
+    import json
+    import subprocess
+
+    sr = 24000
+    tone = _sine_wave(1.0, sr)
+    silence = np.zeros(int(sr * 2.0), dtype=np.float32)
+    clip = np.concatenate([tone, silence, tone, silence])
+
+    out = encode_audio(clip, sr, "mp3")
+    assert b"Info" in out[:4096] or b"Xing" in out[:4096]
+
+    mp3_path = tmp_path / "out.mp3"
+    mp3_path.write_bytes(out)
+    proc = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration,bit_rate",
+            "-of",
+            "json",
+            str(mp3_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    fmt_info = json.loads(proc.stdout)["format"]
+    assert float(fmt_info["duration"]) == pytest.approx(6.0, abs=0.15)
+    assert 120000 <= int(fmt_info["bit_rate"]) <= 136000
+
+
+@pytest.mark.parametrize("fmt", ["wav", "flac", "mp3", "opus", "aac"])
+def test_encode_all_browser_formats_accurate_duration(tmp_path, fmt: str) -> None:
+    import json
+    import subprocess
+
+    sr = 24000
+    tone = _sine_wave(1.0, sr)
+    silence = np.zeros(int(sr * 2.0), dtype=np.float32)
+    clip = np.concatenate([tone, silence, tone, silence])
+
+    out = encode_audio(clip, sr, fmt)  # type: ignore[arg-type]
+    if fmt == "aac":
+        assert b"ftyp" in out[:32]
+
+    ext = "m4a" if fmt == "aac" else fmt
+    media_path = tmp_path / f"out.{ext}"
+    media_path.write_bytes(out)
+    proc = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration:stream=codec_name",
+            "-of",
+            "json",
+            str(media_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    probe = json.loads(proc.stdout)
+    assert float(probe["format"]["duration"]) == pytest.approx(6.0, abs=0.15)
+    if fmt == "aac":
+        assert probe["streams"][0]["codec_name"] == "aac"
