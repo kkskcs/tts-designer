@@ -49,6 +49,7 @@ Creating, editing, cloning, and publishing voices is managed directly by the use
 - `normalize_text` (`bool`, optional, default `true`): cleans markdown wrappers, emojis, control chars, tildes (`5~10` -> `5 to 10` / `5에서 10`), and repeated punctuation before synthesis.
 - `sampling_preset` (`expressive` | `native` | `balanced` | `stable` | `strict`, optional): applies a sampling preset across all synthesis modes (`custom_voice`, `clone`, etc.).
 - `temperature` (`0.05..2.0`), `top_p` (`0.1..1.0`), `repetition_penalty` (`1.0..2.0`): optional per-request sampling overrides.
+- `trim_silence` (`bool`, optional, default `false`), `normalize_loudness` (`bool`, optional, default `false`), `target_lufs` (`-36.0..-6.0`, optional, default `-16.0`): optional `ffmpeg` post-processing applied before Whisper word-timestamp alignment (`request target_lufs > profile target_lufs > global Settings`; specifying `target_lufs` enables loudness normalization unless `normalize_loudness: false`).
 - Precedence: `explicit numeric param > request sampling_preset > profile sampling_preset > global Settings`.
 - For `clone` voices, `X-Speaker-Similarity` (HTTP header) and `speaker_similarity` (JSON field) return a calibrated `0.0..1.0` speaker similarity score against the reference audio so callers can decide whether to re-request.
 

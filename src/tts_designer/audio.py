@@ -101,6 +101,78 @@ def apply_speed(audio: np.ndarray, sample_rate: int, speed: float) -> np.ndarray
     return normalize_audio(adjusted)
 
 
+def _trim_edge_silence(
+    audio: np.ndarray,
+    sample_rate: int,
+    *,
+    threshold_db: float = -50.0,
+    lead_sec: float = 0.08,
+    tail_sec: float = 0.15,
+) -> np.ndarray:
+    """Trim dead air at start/end while preserving soft tails, internal pauses, and fade margins."""
+    threshold = 10.0 ** (threshold_db / 20.0)
+    active = np.flatnonzero(np.abs(audio) >= threshold)
+    if active.size == 0:
+        return audio
+
+    start = max(0, int(active[0]) - int(sample_rate * lead_sec))
+    end = min(len(audio), int(active[-1]) + 1 + int(sample_rate * tail_sec))
+    out = audio[start:end].copy()
+    if out.size < 10:
+        return audio
+
+    if start > 0:
+        fade_in = min(int(sample_rate * 0.01), len(out) // 4)
+        if fade_in > 1:
+            out[:fade_in] *= 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade_in, dtype=np.float32)))
+    if end < len(audio):
+        fade_out = min(int(sample_rate * 0.015), len(out) // 4)
+        if fade_out > 1:
+            out[-fade_out:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fade_out, dtype=np.float32)))
+    return out
+
+
+def apply_postprocess(
+    audio: np.ndarray,
+    sample_rate: int,
+    *,
+    trim_silence: bool = False,
+    normalize_loudness: bool = False,
+    target_lufs: float = -16.0,
+) -> np.ndarray:
+    """Optionally trim leading/trailing silence and apply EBU R128 loudness normalization."""
+    if not trim_silence and not normalize_loudness:
+        return audio
+
+    out = normalize_audio(audio)
+    if trim_silence:
+        out = _trim_edge_silence(out, sample_rate)
+
+    if normalize_loudness:
+        lufs = float(target_lufs) if np.isfinite(target_lufs) else -16.0
+        lufs = max(-36.0, min(-6.0, lufs))
+        wav_in = _to_wav_bytes(out, sample_rate)
+        wav_out = _run_ffmpeg(
+            wav_in,
+            [
+                "-filter:a",
+                f"loudnorm=I={lufs:.1f}:TP=-1.5:LRA=11",
+                "-ar",
+                str(int(sample_rate)),
+                "-ac",
+                "1",
+                "-f",
+                "wav",
+            ],
+        )
+        processed, _ = sf.read(io.BytesIO(wav_out), dtype="float32")
+        processed_arr = np.asarray(processed, dtype=np.float32).reshape(-1)
+        if processed_arr.size >= 10:
+            out = processed_arr
+
+    return normalize_audio(out)
+
+
 def encode_audio(audio: np.ndarray, sample_rate: int, fmt: AudioFormat) -> bytes:
     """Encode normalized 1D float32 audio into the requested format."""
     norm = normalize_audio(audio)

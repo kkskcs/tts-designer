@@ -7,6 +7,7 @@ import pytest
 
 from tts_designer.audio import (
     AudioProcessingError,
+    apply_postprocess,
     apply_speed,
     duration_seconds,
     encode_audio,
@@ -51,3 +52,74 @@ def test_apply_speed_with_atempo_chaining(speed: float) -> None:
     expected_duration = 1.0 / speed
     actual_duration = duration_seconds(adjusted, sr)
     assert actual_duration == pytest.approx(expected_duration, abs=0.12)
+
+
+def test_apply_postprocess_noop() -> None:
+    wav = _sine_wave(0.4, 24000)
+    out = apply_postprocess(wav, 24000, trim_silence=False, normalize_loudness=False)
+    assert out is wav
+
+
+def test_apply_postprocess_trim_silence() -> None:
+    sr = 24000
+    silence = np.zeros(int(sr * 0.6), dtype=np.float32)
+    tone = _sine_wave(0.5, sr)
+    padded = np.concatenate([silence, tone, silence])
+    trimmed = apply_postprocess(padded, sr, trim_silence=True)
+    dur = duration_seconds(trimmed, sr)
+    # 0.5s tone + 0.08s lead margin + 0.15s tail margin (~0.73s), much shorter than 1.7s
+    assert 0.65 <= dur <= 0.85
+
+
+def test_apply_postprocess_trim_preserves_soft_tail() -> None:
+    sr = 24000
+    body = _sine_wave(0.4, sr)
+    # Soft 200ms tail decaying down to -40 dB (0.01 amplitude), followed by 0.6s dead air
+    t_tail = np.linspace(0.0, 0.2, int(sr * 0.2), endpoint=False)
+    env = np.linspace(0.25, 0.01, t_tail.size, dtype=np.float32)
+    soft_tail = (env * np.sin(2.0 * np.pi * 440.0 * t_tail)).astype(np.float32)
+    dead_air = np.zeros(int(sr * 0.6), dtype=np.float32)
+    clip = np.concatenate([body, soft_tail, dead_air])
+
+    trimmed = apply_postprocess(clip, sr, trim_silence=True)
+    dur = duration_seconds(trimmed, sr)
+    # Must preserve the full 0.6s speech + 0.15s tail margin (~0.75s), never cutting the -40dB tail
+    assert 0.68 <= dur <= 0.85
+
+
+def test_apply_postprocess_trim_all_silence_does_not_crash() -> None:
+    sr = 24000
+    silent = np.zeros(int(sr * 0.5), dtype=np.float32)
+    out = apply_postprocess(silent, sr, trim_silence=True, normalize_loudness=True)
+    assert out.size > 0
+    assert np.all(np.isfinite(out))
+
+
+def test_apply_postprocess_loudness_normalization() -> None:
+    sr = 24000
+    t = np.linspace(0.0, 1.5, int(sr * 1.5), endpoint=False)
+    quiet = (0.02 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    normed = apply_postprocess(quiet, sr, normalize_loudness=True, target_lufs=-16.0)
+    assert duration_seconds(normed, sr) == pytest.approx(1.5, abs=0.05)
+    quiet_rms = float(np.sqrt(np.mean(quiet**2)))
+    normed_rms = float(np.sqrt(np.mean(normed**2)))
+    assert normed_rms > quiet_rms * 3.0
+    assert float(np.max(np.abs(normed))) <= 1.0
+
+
+def test_apply_postprocess_combined_trim_and_loudnorm() -> None:
+    sr = 24000
+    silence = np.zeros(int(sr * 0.5), dtype=np.float32)
+    t = np.linspace(0.0, 0.8, int(sr * 0.8), endpoint=False)
+    quiet_tone = (0.03 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    padded = np.concatenate([silence, quiet_tone, silence])
+    out = apply_postprocess(
+        padded,
+        sr,
+        trim_silence=True,
+        normalize_loudness=True,
+        target_lufs=-16.0,
+    )
+    dur = duration_seconds(out, sr)
+    assert 0.95 <= dur <= 1.15
+    assert float(np.sqrt(np.mean(out**2))) > float(np.sqrt(np.mean(quiet_tone**2))) * 2.0

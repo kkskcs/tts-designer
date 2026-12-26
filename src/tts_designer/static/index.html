@@ -180,7 +180,7 @@
             </div>
           </div>
 
-          <div class="grid-3">
+          <div class="pg-controls-row">
             <div class="field" id="pg-clone-preset-field">
               <div class="label-with-help">
                 <label for="tts-clone-preset" data-i18n="pg.clonePreset">Sampling Preset</label>
@@ -209,16 +209,16 @@
             </div>
             <div class="field">
               <label for="tts-speed" data-i18n="pg.speed">Speed</label>
-              <div class="speed-control">
-                <input id="tts-speed" name="speed" type="range" min="0.5" max="2.0" step="0.05" value="1.0">
-                <span class="mono-badge speed-value" id="tts-speed-value">1.00x</span>
-                <button type="button" class="btn btn-ghost btn-icon speed-reset-btn" id="btn-reset-speed" disabled data-tooltip="Reset to 1.00x" data-i18n-tooltip="pg.resetSpeed" data-tooltip-align="right" aria-label="Reset to 1.00x" data-i18n-aria-label="pg.resetSpeed">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
-                    <polyline points="3 3 3 8 8 8"/>
-                  </svg>
+              <input id="tts-speed" name="speed" type="number" min="0.5" max="2.0" step="0.05" value="1.0">
+            </div>
+            <div class="field">
+              <div class="label-with-help">
+                <label for="tts-target-lufs" data-i18n="pg.targetLufs">Loudness (LUFS)</label>
+                <button type="button" class="help-tip-btn" data-tooltip="Leave blank to follow parent (profile/global). Enter a LUFS value (-36 to -6) to override for this generation." data-i18n-tooltip="pg.targetLufsHelp" aria-label="Leave blank to follow parent (profile/global). Enter a LUFS value (-36 to -6) to override for this generation." data-i18n-aria-label="pg.targetLufsHelp">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 </button>
               </div>
+              <input id="tts-target-lufs" name="target_lufs" type="number" min="-36" max="-6" step="0.5" placeholder="Off">
             </div>
           </div>
 
@@ -998,6 +998,65 @@
                 </div>
               </div>
 
+              <div class="settings-subsection">
+                <div class="settings-subhead">
+                  <div>
+                    <h3 data-i18n="settings.postprocessTitle">Audio Post-Processing (ffmpeg)</h3>
+                    <p class="help-text" data-i18n="settings.postprocessDesc">Trim leading/trailing silence or normalize perceived loudness (LUFS) before word-timestamp extraction.</p>
+                  </div>
+                  <div class="settings-subhead-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-postprocess" data-tooltip="Restore audio post-processing defaults (off, -16 LUFS)" data-i18n-tooltip="settings.resetPostprocessTip" data-tooltip-align="right">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                        <polyline points="3 3 3 8 8 8"/>
+                      </svg>
+                      <span data-i18n="settings.resetDefaults">Reset defaults</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="postprocess-row">
+                  <div class="checkbox-with-help">
+                    <label class="checkbox-inline">
+                      <input id="set-trim-silence" name="trim_silence" type="checkbox">
+                      <span data-i18n="settings.trimSilence">Trim leading &amp; trailing silence</span>
+                    </label>
+                    <button type="button" class="help-tip-btn" data-tooltip="Removes dead air at the start and end while keeping internal pauses and a 40ms margin." data-i18n-tooltip="settings.trimSilenceHelp" aria-label="Removes dead air at the start and end while keeping internal pauses and a 40ms margin." data-i18n-aria-label="settings.trimSilenceHelp">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </button>
+                  </div>
+
+                  <div class="checkbox-with-help">
+                    <label class="checkbox-inline">
+                      <input id="set-normalize-loudness" name="normalize_loudness" type="checkbox">
+                      <span data-i18n="settings.normalizeLoudness">Loudness normalization (EBU R128)</span>
+                    </label>
+                    <button type="button" class="help-tip-btn" data-tooltip="Levels output volume consistently across voices and scripts using ffmpeg loudnorm." data-i18n-tooltip="settings.normalizeLoudnessHelp" aria-label="Levels output volume consistently across voices and scripts using ffmpeg loudnorm." data-i18n-aria-label="settings.normalizeLoudnessHelp">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </button>
+                  </div>
+
+                  <div class="field postprocess-lufs-field">
+                    <div class="label-with-help">
+                      <label for="set-target-lufs" data-i18n="settings.targetLufs">Target Loudness (LUFS)</label>
+                      <button type="button" class="help-tip-btn" data-tooltip="-14 YouTube/Shorts, -16 Podcast/General, -19 Audiobook, -23 Broadcast (-36 to -6)." data-i18n-tooltip="settings.targetLufsHelp" aria-label="-14 YouTube/Shorts, -16 Podcast/General, -19 Audiobook, -23 Broadcast (-36 to -6)." data-i18n-aria-label="settings.targetLufsHelp">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      </button>
+                    </div>
+                    <div class="lufs-control-row">
+                      <select id="set-lufs-preset" class="lufs-preset-select" aria-label="Target loudness preset" data-i18n-aria-label="settings.lufsPresetLabel">
+                        <option value="-14" data-i18n="settings.lufsPresetYoutube">YouTube / Shorts (-14 LUFS)</option>
+                        <option value="-16" data-i18n="settings.lufsPresetPodcast" selected>Podcast / General (-16 LUFS)</option>
+                        <option value="-19" data-i18n="settings.lufsPresetAudiobook">Audiobook (-19 LUFS)</option>
+                        <option value="-23" data-i18n="settings.lufsPresetBroadcast">Broadcast (-23 LUFS)</option>
+                        <option value="custom" data-i18n="settings.clonePresetCustom" disabled>Custom</option>
+                      </select>
+                      <input id="set-target-lufs" name="target_lufs" type="number" min="-36" max="-6" step="0.5" value="-16">
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="form-footer">
                 <span class="help-text" data-i18n="settings.modelNote">Changing a model unloads the active RAM model so the new one loads on the next request.</span>
                 <button type="submit" class="btn btn-primary btn-icon" id="btn-save-settings" data-tooltip="Save settings" data-i18n-tooltip="settings.save" data-tooltip-align="right" aria-label="Save settings" data-i18n-aria-label="settings.save">
@@ -1324,21 +1383,32 @@
           <input id="vf-ref-audio-path" name="ref_audio" type="hidden">
         </div>
 
-        <div class="field">
-          <div class="label-with-help">
-            <label for="vf-clone-preset" data-i18n="voiceModal.clonePreset">Sampling Preset (Optional)</label>
-            <button type="button" class="help-tip-btn" data-tooltip="Override parent (global) sampling settings for this voice profile only." data-i18n-tooltip="voiceModal.clonePresetHelp" aria-label="Override parent (global) sampling settings for this voice profile only." data-i18n-aria-label="voiceModal.clonePresetHelp">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-            </button>
+        <div class="grid-2">
+          <div class="field">
+            <div class="label-with-help">
+              <label for="vf-clone-preset" data-i18n="voiceModal.clonePreset">Sampling Preset (Optional)</label>
+              <button type="button" class="help-tip-btn" data-tooltip="Override parent (global) sampling settings for this voice profile only." data-i18n-tooltip="voiceModal.clonePresetHelp" aria-label="Override parent (global) sampling settings for this voice profile only." data-i18n-aria-label="voiceModal.clonePresetHelp">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              </button>
+            </div>
+            <select id="vf-clone-preset" name="sampling_preset">
+              <option value="" data-i18n="voiceModal.clonePresetGlobal">Follow parent setting (default)</option>
+              <option value="expressive" data-i18n="settings.clonePresetExpressive">Expressive (1.15)</option>
+              <option value="native" data-i18n="settings.clonePresetNative">Original (0.9)</option>
+              <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
+              <option value="stable" data-i18n="settings.clonePresetStable">Stable (0.7)</option>
+              <option value="strict" data-i18n="settings.clonePresetStrict">Mechanical (0.4)</option>
+            </select>
           </div>
-          <select id="vf-clone-preset" name="sampling_preset">
-            <option value="" data-i18n="voiceModal.clonePresetGlobal">Follow parent setting (default)</option>
-            <option value="expressive" data-i18n="settings.clonePresetExpressive">Expressive (1.15)</option>
-            <option value="native" data-i18n="settings.clonePresetNative">Original (0.9)</option>
-            <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
-            <option value="stable" data-i18n="settings.clonePresetStable">Stable (0.7)</option>
-            <option value="strict" data-i18n="settings.clonePresetStrict">Mechanical (0.4)</option>
-          </select>
+          <div class="field">
+            <div class="label-with-help">
+              <label for="vf-target-lufs" data-i18n="voiceModal.targetLufs">Target Loudness LUFS (Optional)</label>
+              <button type="button" class="help-tip-btn" data-tooltip="Override parent (global) loudness setting for this voice profile only (-36 to -6)." data-i18n-tooltip="voiceModal.targetLufsHelp" aria-label="Override parent (global) loudness setting for this voice profile only (-36 to -6)." data-i18n-aria-label="voiceModal.targetLufsHelp">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              </button>
+            </div>
+            <input id="vf-target-lufs" name="target_lufs" type="number" min="-36" max="-6" step="0.5" placeholder="Follow parent" data-i18n-placeholder="voiceModal.targetLufsPlaceholder">
+          </div>
         </div>
 
         <div class="dialog-footer">

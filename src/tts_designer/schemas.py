@@ -28,6 +28,9 @@ class SpeechRequest(BaseModel):
     temperature: float | None = Field(default=None, ge=0.05, le=2.0)
     top_p: float | None = Field(default=None, ge=0.1, le=1.0)
     repetition_penalty: float | None = Field(default=None, ge=1.0, le=2.0)
+    trim_silence: bool | None = None
+    normalize_loudness: bool | None = None
+    target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
 
 
 class WordTiming(BaseModel):
@@ -126,6 +129,7 @@ class VoiceInfo(BaseModel):
     favorite: bool = False
     published: bool = False
     sampling_preset: SamplingPreset | None = None
+    target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
     created_at: str | None = None
 
 
@@ -154,6 +158,7 @@ class VoiceUpsertRequest(BaseModel):
     avatar: str | None = None
     model: str | None = None
     sampling_preset: SamplingPreset | None = None
+    target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     favorite: bool | None = None
@@ -276,6 +281,9 @@ class RuntimeSettingsUpdateRequest(BaseModel):
     temperature: float | None = Field(default=None, ge=0.05, le=2.0)
     top_p: float | None = Field(default=None, ge=0.1, le=1.0)
     repetition_penalty: float | None = Field(default=None, ge=1.0, le=2.0)
+    trim_silence: bool | None = None
+    normalize_loudness: bool | None = None
+    target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
 
 
 class StorageInfo(BaseModel):
@@ -319,6 +327,9 @@ class RuntimeSettingsResponse(BaseModel):
     temperature: float = 0.9
     top_p: float = 1.0
     repetition_penalty: float = 1.05
+    trim_silence: bool = False
+    normalize_loudness: bool = False
+    target_lufs: float = -16.0
     environment: dict[str, str]
     model_presets: dict[str, list[dict[str, str]]]
     storage: StorageInfo

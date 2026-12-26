@@ -210,6 +210,9 @@ class RuntimeSettingsPayload(BaseModel):
     temperature: float | None = Field(default=None, ge=0.05, le=2.0)
     top_p: float | None = Field(default=None, ge=0.1, le=1.0)
     repetition_penalty: float | None = Field(default=None, ge=1.0, le=2.0)
+    trim_silence: bool | None = None
+    normalize_loudness: bool | None = None
+    target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
 
 
 class RuntimeSettingsStore:

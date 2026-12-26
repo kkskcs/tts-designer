@@ -190,6 +190,9 @@ def create_app(
         "temperature": cfg.temperature,
         "top_p": cfg.top_p,
         "repetition_penalty": cfg.repetition_penalty,
+        "trim_silence": cfg.trim_silence,
+        "normalize_loudness": cfg.normalize_loudness,
+        "target_lufs": cfg.target_lufs,
     }
     storage_state = StorageStateStore(cfg.storage_state_path, cfg.project_root)
     initial_env_data_root = storage_state.apply_to(cfg)
@@ -303,6 +306,7 @@ def create_app(
             favorite=profile.favorite,
             published=profile.published,
             sampling_preset=profile.sampling_preset,
+            target_lufs=profile.target_lufs,
             created_at=profile.created_at,
             instruct=profile.instruct,
             ref_audio=profile.ref_audio,
@@ -554,6 +558,7 @@ def create_app(
             favorite=profile.favorite,
             published=profile.published,
             sampling_preset=profile.sampling_preset,
+            target_lufs=profile.target_lufs,
             created_at=profile.created_at,
         )
 
@@ -892,6 +897,7 @@ def create_app(
             avatar=raw_avatar.strip() if raw_avatar and raw_avatar.strip() else None,
             model=payload.model.strip() if payload.model and payload.model.strip() else None,
             sampling_preset=payload.sampling_preset,
+            target_lufs=payload.target_lufs,
             description=payload.description.strip(),
             tags=_clean_tags(payload.tags),
             favorite=bool(fav_val),
@@ -1287,6 +1293,12 @@ def create_app(
             sampling_preset=(
                 manifest.get("sampling_preset")
                 if manifest.get("sampling_preset") in SAMPLING_PRESET_VALUES
+                else None
+            ),
+            target_lufs=(
+                float(manifest["target_lufs"])
+                if isinstance(manifest.get("target_lufs"), (int, float))
+                and -36.0 <= float(manifest["target_lufs"]) <= -6.0
                 else None
             ),
             description=str(manifest.get("description") or "").strip(),
@@ -1857,6 +1869,9 @@ def create_app(
             temperature=cfg.temperature,
             top_p=cfg.top_p,
             repetition_penalty=cfg.repetition_penalty,
+            trim_silence=cfg.trim_silence,
+            normalize_loudness=cfg.normalize_loudness,
+            target_lufs=cfg.target_lufs,
             environment=env,
             model_presets=MODEL_PRESETS[preset_key],
             storage=StorageInfo(

@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     temperature: float = 0.9
     top_p: float = 1.0
     repetition_penalty: float = 1.05
+    trim_silence: bool = False
+    normalize_loudness: bool = False
+    target_lufs: float = -16.0
     data_root: Path | None = None
     model_cache_dir: str | None = None
     database_path: Path = Path("tts_designer.db")

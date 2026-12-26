@@ -106,6 +106,7 @@ class VoiceProfile(BaseModel):
     avatar: str | None = None
     model: str | None = None
     sampling_preset: SamplingPreset | None = None
+    target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     favorite: bool = False
@@ -146,6 +147,7 @@ def _row_to_profile(row: sqlite3.Row) -> VoiceProfile:
         avatar=row["avatar"],
         model=row["model"],
         sampling_preset=row["sampling_preset"] if row["sampling_preset"] in SAMPLING_PRESET_VALUES else None,
+        target_lufs=float(row["target_lufs"]) if row["target_lufs"] is not None else None,
         description=row["description"] or "",
         tags=tags,
         favorite=bool(row["favorite"]),
@@ -217,9 +219,9 @@ class VoiceRegistry:
             """
             INSERT INTO voices (
                 id, name, display_name, mode, gender, language, speaker, instruct,
-                ref_audio, ref_text, avatar, model, sampling_preset, description, tags_json, tags_text,
+                ref_audio, ref_text, avatar, model, sampling_preset, target_lufs, description, tags_json, tags_text,
                 search_text, favorite, published, created_at, sort_order
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 display_name = excluded.display_name,
@@ -233,6 +235,7 @@ class VoiceRegistry:
                 avatar = excluded.avatar,
                 model = excluded.model,
                 sampling_preset = excluded.sampling_preset,
+                target_lufs = excluded.target_lufs,
                 description = excluded.description,
                 tags_json = excluded.tags_json,
                 tags_text = excluded.tags_text,
@@ -256,6 +259,7 @@ class VoiceRegistry:
                 profile.avatar,
                 profile.model,
                 profile.sampling_preset,
+                profile.target_lufs,
                 profile.description,
                 tags_json,
                 tags_text,

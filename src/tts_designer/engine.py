@@ -14,6 +14,7 @@ import soundfile as sf
 
 from tts_designer.audio import (
     AudioFormat,
+    apply_postprocess,
     apply_speed,
     convert_to_reference_wav,
     duration_seconds,
@@ -304,6 +305,46 @@ class TTSEngine:
 
         if abs(request.speed - 1.0) > 1e-3:
             audio_np = apply_speed(audio_np, sample_rate, request.speed)
+
+        eff_trim = bool(
+            request.trim_silence
+            if request.trim_silence is not None
+            else self._settings.trim_silence
+        )
+        eff_lufs = float(
+            request.target_lufs
+            if request.target_lufs is not None
+            else (
+                profile.target_lufs
+                if profile.target_lufs is not None
+                else self._settings.target_lufs
+            )
+        )
+        if request.normalize_loudness is not None:
+            eff_loudnorm = bool(request.normalize_loudness)
+        elif request.target_lufs is not None or profile.target_lufs is not None:
+            eff_loudnorm = True
+        else:
+            eff_loudnorm = bool(self._settings.normalize_loudness)
+        if eff_trim or eff_loudnorm:
+            ops: list[str] = []
+            if eff_trim:
+                ops.append("trim")
+            if eff_loudnorm:
+                ops.append(f"loudnorm {eff_lufs:.1f} LUFS")
+            self._manager.set_activity(
+                "encoding",
+                f"Post-processing audio ({', '.join(ops)})",
+                model_id=model_id,
+                log=True,
+            )
+            audio_np = apply_postprocess(
+                audio_np,
+                sample_rate,
+                trim_silence=eff_trim,
+                normalize_loudness=eff_loudnorm,
+                target_lufs=eff_lufs,
+            )
 
         self._manager.set_activity(
             "encoding",
