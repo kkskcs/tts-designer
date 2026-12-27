@@ -120,6 +120,32 @@ def test_chunk_text_paragraphs_and_multilingual_boundaries() -> None:
     assert "U.S." in joined
 
 
+def test_chunk_text_japanese_weighting_and_traditional_chinese() -> None:
+    ja_long = (
+        "何百年ものあいだ、梅雨の湿気や冬の乾燥、さらには度重なる地震に耐えながら"
+        "立ち続けてきた建物には、自然と対立するのではなく、その変化を受け入れて"
+        "しなやかに受け流す知恵が込められています。"
+    )
+    ja_long_chunks = chunk_text(ja_long, max_words=25)
+    assert len(ja_long_chunks) >= 2
+    assert ja_long_chunks[0].break_after == "clause"
+    assert "".join(c.text for c in ja_long_chunks) == ja_long
+    assert all(" " not in c.text for c in ja_long_chunks)
+
+    ja_normal = "やがて時代が進み、効率や均質さが求められる現代においても、この伝統的な技術は新しい形で受け継がれています。"
+    assert len(chunk_text(ja_normal, max_words=25)) == 1
+
+    zh_trad = "在這些繁華的綠洲市集裡，來自東方的造紙術與指南針遇見了西方的玻璃工藝與天文曆法。"
+    zh_trad_words = split_into_words(zh_trad)
+    assert "市集" in zh_trad_words
+    assert "指南針" in zh_trad_words
+
+    zh_quotes = "《絲綢之路》寫道：“真正的連接從來不只是距離的縮短。”這句話令人深思。"
+    zh_quote_chunks = chunk_text(zh_quotes, max_words=10, min_words=1)
+    assert "".join(c.text for c in zh_quote_chunks) == zh_quotes
+    assert all(" " not in c.text for c in zh_quote_chunks)
+
+
 def test_stitch_audio_chunks_crossfade_pauses_and_outer_edges() -> None:
     sr = 24000
     tone_a = (0.3 * np.sin(2.0 * np.pi * 220.0 * np.arange(sr // 4) / sr)).astype(np.float32)

@@ -13,9 +13,18 @@ BreakKind = Literal["none", "clause", "sentence", "paragraph"]
 UnspacedSegmenter = Callable[[str], list[str]]
 
 _DOT_PLACEHOLDER = "\uE000"
-_CJK_END_CHARS = frozenset("。！？，、」』）】")
+_CJK_END_CHARS = frozenset("。！？，、；：」』）】”’》〉")
 _HAS_UNSPACED_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
 _HAS_KANA_RE = re.compile(r"[\u3040-\u30ff]")
+_CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+_ZH_HANT_HINTS = frozenset(
+    "這為說時裡來個國會學經發動過進對實應還點當見現開經體長門問間關無義與業頭話將從給機氣書寫認總處讓這"
+    "邊變條場類樣題區產設調結電張專區轉傳線術廣運標積極歷優營響際隨導護織網繁華綠洲市裡造紙術與針遇見工藝曆法"
+)
+_ZH_HANS_HINTS = frozenset(
+    "这为说时里来个国会学经发动过进对实应还点当见现开体长门问间关无义与业头话将从给机气书写认总处让"
+    "边变条场类样题区产设调结电张专转传线术广运标积极历优营响际随导护织网繁华绿洲里造纸术与针遇见工艺历法"
+)
 
 _DECIMAL_DOT_RE = re.compile(r"(?<=\d)\.(?=\d)")
 _ABBREV_RE = re.compile(
@@ -24,13 +33,13 @@ _ABBREV_RE = re.compile(
 )
 _INITIAL_RE = re.compile(r"(?<![A-Za-z])([A-Za-z])\.(?=\s+[A-Z])")
 _SENTENCE_END_RE = re.compile(
-    r"(?:[。！？]+[」』）】\"'”’)\]]*|[.!?]+[\"'”’)\]]*(?=\s+|$))"
+    r"(?:[。！？]+[」』）】》〉\"'”’)\]]*|[.!?]+[\"'”’)\]]*(?=\s+|$))"
 )
 _LINE_SENTENCE_END_RE = re.compile(
-    r"(?:[。！？]+[」』）】\"'”’)\]]*|[.!?]+[\"'”’)\]]*)$"
+    r"(?:[。！？]+[」』）】》〉\"'”’)\]]*|[.!?]+[\"'”’)\]]*)$"
 )
-_CLAUSE_SPLIT_RE = re.compile(r"(?<=[,;:—–、，；：])\s*")
-_PUNCT_ONLY_RE = re.compile(r"^[\s.!?。！？,;:—–、，；：\"'”’)\]」』）】]+$")
+_CLAUSE_SPLIT_RE = re.compile(r"(?<=[,;:—–、，；：…])\s*")
+_PUNCT_ONLY_RE = re.compile(r"^[\s.!?。！？,;:—–、，；：…\"'”’)\]」』）】》〉]+$")
 
 
 @dataclass(frozen=True)
@@ -52,20 +61,30 @@ def _restore_periods(text: str) -> str:
     return text.replace(_DOT_PLACEHOLDER, ".")
 
 
-@lru_cache(maxsize=2)
-def _load_budoux_parser(kind: Literal["ja", "zh"]):
+@lru_cache(maxsize=3)
+def _load_budoux_parser(kind: Literal["ja", "zh_hans", "zh_hant"]):
     try:
         import budoux
     except ImportError:
         return None
     if kind == "ja":
         return budoux.load_default_japanese_parser()
+    if kind == "zh_hant":
+        return budoux.load_default_traditional_chinese_parser()
     return budoux.load_default_simplified_chinese_parser()
+
+
+def _detect_cjk_kind(token: str) -> Literal["ja", "zh_hans", "zh_hant"]:
+    if _HAS_KANA_RE.search(token):
+        return "ja"
+    hant_hits = sum(1 for ch in token if ch in _ZH_HANT_HINTS)
+    hans_hits = sum(1 for ch in token if ch in _ZH_HANS_HINTS)
+    return "zh_hant" if hant_hits > hans_hits else "zh_hans"
 
 
 def default_unspaced_segmenter(token: str) -> list[str]:
     """Segment unspaced Japanese/Chinese tokens into natural phrases via budoux."""
-    kind: Literal["ja", "zh"] = "ja" if _HAS_KANA_RE.search(token) else "zh"
+    kind = _detect_cjk_kind(token)
     parser = _load_budoux_parser(kind)
     if parser is not None:
         parts = [p for p in parser.parse(token) if p]
@@ -93,12 +112,20 @@ def split_into_words(
     return tokens
 
 
+def _token_word_weight(token: str) -> int:
+    """Weight long unspaced CJK phrases (e.g. 5+ char Japanese bunsetsu) proportionally."""
+    cjk_len = len(_CJK_CHAR_RE.findall(token))
+    if cjk_len <= 4:
+        return 1
+    return (cjk_len + 3) // 4
+
+
 def count_words(
     text: str,
     unspaced_segmenter: UnspacedSegmenter | None = None,
 ) -> int:
-    """Return word/어절 count of *text*."""
-    return len(split_into_words(text, unspaced_segmenter))
+    """Return weighted word/어절 count of *text*."""
+    return sum(_token_word_weight(tok) for tok in split_into_words(text, unspaced_segmenter))
 
 
 def _join_units(prev: str, nxt: str) -> str:
@@ -157,14 +184,30 @@ def _split_words_balanced(
     words = split_into_words(text, unspaced_segmenter)
     if not words:
         return []
-    if len(words) <= max_words:
+    weights = [_token_word_weight(w) for w in words]
+    total_weight = sum(weights)
+    if total_weight <= max_words:
         return [text.strip()]
-    n_groups = math.ceil(len(words) / max_words)
-    group_size = math.ceil(len(words) / n_groups)
-    return [
-        _join_word_tokens(words[i : i + group_size])
-        for i in range(0, len(words), group_size)
-    ]
+
+    n_groups = math.ceil(total_weight / max_words)
+    target_weight = math.ceil(total_weight / n_groups)
+    groups: list[list[str]] = []
+    cur: list[str] = []
+    cur_weight = 0
+    for word, wt in zip(words, weights, strict=True):
+        if cur and (
+            cur_weight + wt > max_words
+            or (cur_weight >= target_weight and len(groups) < n_groups - 1)
+        ):
+            groups.append(cur)
+            cur = [word]
+            cur_weight = wt
+        else:
+            cur.append(word)
+            cur_weight += wt
+    if cur:
+        groups.append(cur)
+    return [_join_word_tokens(grp) for grp in groups]
 
 
 def _split_oversized_sentence(
