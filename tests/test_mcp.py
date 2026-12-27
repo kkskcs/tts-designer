@@ -50,12 +50,12 @@ class _FakeTTSModel:
 
     def generate_custom_voice(self, **kwargs):
         self.calls.append({"mode": "custom_voice", **kwargs})
-        t = np.linspace(0.0, 0.2, int(24000 * 0.2), endpoint=False)
+        t = np.linspace(0.0, 0.8, int(24000 * 0.8), endpoint=False)
         yield _FakeGenResult(audio=(0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32))
 
     def generate_voice_design(self, **kwargs):
         self.calls.append({"mode": "voice_design", **kwargs})
-        t = np.linspace(0.0, 0.6, int(24000 * 0.6), endpoint=False)
+        t = np.linspace(0.0, 0.8, int(24000 * 0.8), endpoint=False)
         yield _FakeGenResult(audio=(0.2 * np.sin(2.0 * np.pi * 220.0 * t)).astype(np.float32))
 
     def generate(self, **kwargs):
@@ -221,6 +221,11 @@ async def test_mcp_toggle_initialize_and_tools_list(tmp_path: Path) -> None:
                         "get_voice",
                         "get_presets",
                         "design_voice",
+                        "update_voice",
+                        "deprecate_voice",
+                        "duplicate_voice",
+                        "clip_voice",
+                        "list_history",
                         "synthesize_speech",
                         "start_speech_job",
                         "get_speech_job",
@@ -511,5 +516,138 @@ async def test_mcp_design_voice_status_unload_and_proxy_prefix(tmp_path: Path) -
                     },
                 )
                 assert proxied["audio_url"].startswith("https://voice.example.com/tts/history/")
+    finally:
+        registry.close()
+
+
+@pytest.mark.asyncio
+async def test_mcp_audition_clone_lifecycle_and_history(tmp_path: Path) -> None:
+    app, registry = _build_app(tmp_path, mcp_enabled=True)
+    try:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as client:
+                # 1. Audition via synthesize_speech(voice="voice-design", save_history=False)
+                aud = await _mcp_call(
+                    client,
+                    "synthesize_speech",
+                    {
+                        "text": "유튜브 오디션 테스트 문장입니다.",
+                        "voice": "voice-design",
+                        "instructions": "Young adult Korean male, resonant baritone",
+                        "gender": "male",
+                        "language": "Korean",
+                        "response_format": "wav",
+                        "save_history": False,
+                    },
+                )
+                assert aud["job_id"]
+                assert aud["history_id"] is None
+
+                # 2. Save exact audition audio as clone profile via design_voice(source_job_id=...)
+                saved = await _mcp_call(
+                    client,
+                    "design_voice",
+                    {
+                        "name": "mcp_audition_clone",
+                        "source_job_id": aud["job_id"],
+                        "display_name": "MCP Audition Clone",
+                        "tags": ["youtube", "upbeat"],
+                        "sampling_preset": "balanced",
+                        "pause_preset": "2xs",
+                        "target_lufs": -14.0,
+                    },
+                )
+                assert saved["name"] == "mcp_audition_clone"
+                assert saved["mode"] == "clone"
+                assert saved["gender"] == "male"
+                assert saved["deprecated"] is False
+
+                # 3. update_voice + deprecate_voice + list_voices(deprecated=...)
+                upd = await _mcp_call(
+                    client,
+                    "update_voice",
+                    {
+                        "name": "mcp_audition_clone",
+                        "favorite": True,
+                        "tags": ["youtube", "verified"],
+                    },
+                )
+                assert upd["favorite"] is True
+                assert upd["tags"] == ["youtube", "verified"]
+
+                dep = await _mcp_call(
+                    client,
+                    "deprecate_voice",
+                    {"name": "mcp_audition_clone", "deprecated": True},
+                )
+                assert dep["deprecated"] is True
+
+                active_list = await _mcp_call(client, "list_voices", {})
+                assert "mcp_audition_clone" not in {v["name"] for v in active_list["voices"]}
+                dep_list = await _mcp_call(
+                    client, "list_voices", {"deprecated": "true"}
+                )
+                assert [v["name"] for v in dep_list["voices"]] == ["mcp_audition_clone"]
+
+                await _mcp_call(
+                    client,
+                    "deprecate_voice",
+                    {"name": "mcp_audition_clone", "deprecated": False},
+                )
+
+                # 4. duplicate_voice & clip_voice
+                dup = await _mcp_call(
+                    client,
+                    "duplicate_voice",
+                    {
+                        "source_name": "mcp_audition_clone",
+                        "new_name": "mcp_audition_shorts",
+                        "pause_preset": "3xs",
+                    },
+                )
+                assert dup["name"] == "mcp_audition_shorts"
+                assert dup["pause_preset"] == "3xs"
+
+                clipped = await _mcp_call(
+                    client,
+                    "clip_voice",
+                    {
+                        "source_name": "mcp_audition_shorts",
+                        "start_sec": 0.0,
+                        "end_sec": 0.55,
+                        "new_name": "mcp_audition_clipped",
+                    },
+                )
+                assert clipped["name"] == "mcp_audition_clipped"
+
+                # 5. Synthesize to history -> list_history -> design_voice(source_history_id=...)
+                syn = await _mcp_call(
+                    client,
+                    "synthesize_speech",
+                    {
+                        "text": "히스토리에서 클론 생성 테스트",
+                        "voice": "sohee",
+                        "response_format": "wav",
+                        "save_history": True,
+                    },
+                )
+                assert syn["history_id"]
+
+                hist = await _mcp_call(client, "list_history", {"limit": 10})
+                assert hist["total"] >= 1
+                assert any(item["id"] == syn["history_id"] for item in hist["items"])
+
+                from_hist = await _mcp_call(
+                    client,
+                    "design_voice",
+                    {
+                        "name": "mcp_from_history",
+                        "source_history_id": syn["history_id"],
+                    },
+                )
+                assert from_hist["name"] == "mcp_from_history"
     finally:
         registry.close()

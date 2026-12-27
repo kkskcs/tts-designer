@@ -81,6 +81,7 @@ class SpeechWithTimingsResponse(BaseModel):
     language: str
     voice: str
     words: list[WordTiming]
+    job_id: str | None = None
     history_id: str | None = None
     speaker_similarity: float | None = None
     chunk_count: int = 1
@@ -231,6 +232,7 @@ class VoiceInfo(BaseModel):
     tags: list[str] = Field(default_factory=list)
     favorite: bool = False
     published: bool = False
+    deprecated: bool = False
     sampling_preset: SamplingPreset | None = None
     pause_preset: PausePreset | None = None
     target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
@@ -268,6 +270,7 @@ class VoiceUpsertRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
     favorite: bool | None = None
     published: bool | None = None
+    deprecated: bool | None = None
 
 
 class AvatarUploadResponse(BaseModel):
@@ -279,9 +282,21 @@ class AvatarUploadResponse(BaseModel):
 
 
 class VoiceDuplicateRequest(BaseModel):
-    """Optional payload for POST /admin/voices/{name}/duplicate."""
+    """Optional payload for POST /v1/voices/{name}/duplicate and /admin/voices/{name}/duplicate."""
 
     new_name: str | None = None
+    display_name: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+    sampling_preset: SamplingPreset | None = Field(
+        default=None, description=SAMPLING_PRESET_HELP
+    )
+    pause_preset: PausePreset | None = Field(
+        default=None, description=PAUSE_PRESET_HELP
+    )
+    target_lufs: float | None = Field(
+        default=None, ge=-36.0, le=-6.0, description=TARGET_LUFS_HELP
+    )
     start_sec: float | None = Field(default=None, ge=0.0)
     end_sec: float | None = Field(default=None, gt=0.0)
     ref_text: str | None = None
@@ -296,7 +311,87 @@ class VoiceFavoriteRequest(BaseModel):
 
 
 class VoicePublishRequest(BaseModel):
-    """Optional payload for PATCH /admin/voices/{name}/publish."""
+    """Optional payload for PATCH /v1/voices/{name}/publish and /admin/voices/{name}/publish."""
+
+    published: bool | None = None
+
+
+class VoiceDeprecateRequest(BaseModel):
+    """Optional payload for PATCH /v1/voices/{name}/deprecate and /admin/voices/{name}/deprecate."""
+
+    deprecated: bool | None = None
+
+
+class VoicePatchRequest(BaseModel):
+    """Partial update payload for PATCH /v1/voices/{name}."""
+
+    display_name: str | None = None
+    description: str | None = None
+    gender: VoiceGender | None = None
+    language: str | None = None
+    tags: list[str] | None = None
+    favorite: bool | None = None
+    published: bool | None = None
+    deprecated: bool | None = None
+    sampling_preset: SamplingPreset | None = Field(
+        default=None, description=SAMPLING_PRESET_HELP
+    )
+    pause_preset: PausePreset | None = Field(
+        default=None, description=PAUSE_PRESET_HELP
+    )
+    target_lufs: float | None = Field(
+        default=None, ge=-36.0, le=-6.0, description=TARGET_LUFS_HELP
+    )
+
+
+class VoiceFromGenerationRequest(BaseModel):
+    """Payload for POST /v1/voices/from-generation."""
+
+    name: str = Field(..., min_length=1, max_length=48)
+    source_job_id: str | None = None
+    source_history_id: str | None = None
+    display_name: str = ""
+    gender: VoiceGender | None = None
+    language: str | None = None
+    ref_text: str | None = None
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    sampling_preset: SamplingPreset | None = Field(
+        default=None, description=SAMPLING_PRESET_HELP
+    )
+    pause_preset: PausePreset | None = Field(
+        default=None, description=PAUSE_PRESET_HELP
+    )
+    target_lufs: float | None = Field(
+        default=None, ge=-36.0, le=-6.0, description=TARGET_LUFS_HELP
+    )
+    start_sec: float | None = Field(default=None, ge=0.0)
+    end_sec: float | None = Field(default=None, gt=0.0)
+    auto_transcribe: bool = False
+    overwrite: bool = False
+
+
+class VoiceClipRequest(BaseModel):
+    """Payload for POST /v1/voices/{name}/clip."""
+
+    new_name: str | None = None
+    start_sec: float = Field(..., ge=0.0)
+    end_sec: float = Field(..., gt=0.0)
+    ref_text: str | None = None
+    auto_transcribe: bool = False
+    display_name: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+    sampling_preset: SamplingPreset | None = Field(
+        default=None, description=SAMPLING_PRESET_HELP
+    )
+    pause_preset: PausePreset | None = Field(
+        default=None, description=PAUSE_PRESET_HELP
+    )
+    target_lufs: float | None = Field(
+        default=None, ge=-36.0, le=-6.0, description=TARGET_LUFS_HELP
+    )
+    overwrite: bool = False
 
     published: bool | None = None
 

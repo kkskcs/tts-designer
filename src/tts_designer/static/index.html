@@ -406,6 +406,14 @@
               <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>
             </svg>
           </button>
+          <button type="button" class="btn btn-secondary btn-sm btn-icon filter-btn filter-btn-icon filter-btn-deprecated" id="btn-filter-deprecated" aria-pressed="false" data-tooltip="Deprecated voices" data-i18n-tooltip="voices.filterDeprecatedTooltip" aria-label="Deprecated voices" data-i18n-aria-label="voices.filterDeprecatedTooltip">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="5" rx="1"/>
+              <path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/>
+              <path d="M10 13h4"/>
+            </svg>
+            <span class="filter-btn-badge" hidden></span>
+          </button>
           <button type="button" class="btn btn-secondary btn-sm btn-icon filter-btn filter-btn-icon" id="btn-filter-gender" popovertarget="pop-gender" data-tooltip="Gender" data-i18n-tooltip="voices.filterGender" aria-label="Gender" data-i18n-aria-label="voices.filterGender">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
               <circle cx="6.5" cy="4.5" r="2"/>
@@ -482,6 +490,10 @@
             <span data-i18n="voices.exportZip">Export (ZIP)</span>
           </button>
           <hr class="card-menu-sep">
+          <button type="button" class="card-menu-item" role="menuitem" id="btn-card-menu-deprecate">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></svg>
+            <span id="btn-card-menu-deprecate-label" data-i18n="voices.deprecate">Deprecate</span>
+          </button>
           <button type="button" class="card-menu-item" role="menuitem" id="btn-card-menu-delete">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
             <span data-i18n="common.delete">Delete</span>
@@ -955,7 +967,7 @@
                 </button>
               </div>
               <pre class="code-block"><code id="api-snippet-mcp"></code></pre>
-              <p class="help-text" data-i18n="api.mcpToolsHint">Tools: list_voices · get_voice · get_presets · design_voice · synthesize_speech · start_speech_job · get_speech_job · list_speech_jobs · cancel_speech_job · server_status · unload_models</p>
+              <p class="help-text" data-i18n="api.mcpToolsHint">Tools: list_voices · get_voice · get_presets · design_voice · update_voice · deprecate_voice · duplicate_voice · clip_voice · list_history · synthesize_speech · start_speech_job · get_speech_job · list_speech_jobs · cancel_speech_job · server_status · unload_models</p>
             </div>
           </div>
         </section>

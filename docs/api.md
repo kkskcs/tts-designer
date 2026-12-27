@@ -1,22 +1,32 @@
 # tts-designer API Guide
 
-Machine-readable endpoints:
+Machine-readable & companion docs:
 - OpenAPI JSON: `GET /openapi.json` (public `TTS API` routes only)
 - Swagger UI: `GET /docs`
-- Plain-text LLM guide: `GET /llms.txt`
+- MCP Guide (16 tools & audition-to-clone guide): [docs/mcp.md](./mcp.md)
+- Combined plain-text LLM guide: `GET /llms.txt` (`docs/api.md` + `docs/mcp.md`)
 
 Default local base URL: `http://127.0.0.1:8880` (from Docker on macOS: set `TTS_HOST=0.0.0.0` in `.env` and connect to `http://host.docker.internal:8880`).
 
-## Recommended external app workflow
+## Recommended workflows
 
-Creating, editing, cloning, and publishing voices is managed directly by the user in the Voice Studio web UI (`/`). External apps and AI agents should only consume published voices; if no suitable voice is available, ask the user to create and publish one in Voice Studio.
+### 1. Consume published voices (external apps)
 
 1. Discover published, ready voices with `GET /v1/voices?published=true&ready=true`.
-   Only voices marked `published: true` and `ready: true` are intended for external apps. Use `sample_audio_url` (e.g. `/voices/{name}/sample`) or `avatar_url` when building voice pickers.
+   Only voices marked `published: true` and `ready: true` are intended for external apps (`deprecated` profiles are hidden by default unless `deprecated=true` or `deprecated=all`). Use `sample_audio_url` (e.g. `/voices/{name}/sample`) or `avatar_url` when building voice pickers.
 2. Synthesize speech.
-   Use `POST /v1/audio/speech` for OpenAI-compatible audio bytes (returns `X-Audio-Duration`, `X-Audio-Sample-Rate`, `X-Resolved-Voice`, `X-Chunk-Count`, `X-Generation-Time`, and for clone voices `X-Speaker-Similarity` headers), or `POST /v1/audio/speech-with-timings` for JSON containing `audio_base64`, `duration_sec`, `generation_time_sec`, `chunk_count`, `request_params`, `speaker_similarity` (clone voices), and `words: [{word, start, end}]`.
+   Use `POST /v1/audio/speech` for OpenAI-compatible audio bytes (returns `X-Audio-Duration`, `X-Audio-Sample-Rate`, `X-Resolved-Voice`, `X-Job-Id`, `X-Chunk-Count`, `X-Generation-Time`, and for clone voices `X-Speaker-Similarity` headers), or `POST /v1/audio/speech-with-timings` for JSON containing `audio_base64`, `job_id`, `duration_sec`, `generation_time_sec`, `chunk_count`, `request_params`, `speaker_similarity` (clone voices), and `words: [{word, start, end}]`.
 3. Release RAM cleanly after a batch with `POST /v1/unload` (`{"mode": "if_idle", "grace_seconds": 5}`).
    This schedules unload after active and queued synthesis finishes plus the grace period, and cancels automatically if a new synthesis request arrives. Check queue and unload state anytime via `GET /v1/status` (`queued_requests`, `unload_pending`, `unload_in_seconds`).
+
+### 2. Audition → Listen → Save as Clone (AI voice casting)
+
+Because VoiceDesign synthesis is stochastic, audition without polluting your profile library first, listen to verify gender, tone, and clean audio, and then lock the exact winning take as a reusable `clone` profile:
+
+1. **Audition**: Call `POST /v1/audio/speech` (or MCP `synthesize_speech`) with `voice: "voice-design"`, `save_history: false`, and `instructions` written in **English with explicit gender and vocal register first** (e.g., `"Young adult Korean male, resonant baritone-tenor, bright upbeat delivery, zero laughter or sighs"`). Aim for a **12–15s** (max **~18s**) **comma-joined single flowing sentence** to avoid inter-sentence sighs.
+2. **Listen & refine**: Play/inspect the returned audio (`X-Job-Id` / `job_id` or `audio_url`). Retry with adjusted `instructions` until clean and accurate.
+3. **Lock exact audio as Clone**: Save the winning take directly without re-synthesizing via `POST /v1/voices/from-generation` (`{"name": "...", "source_job_id": "<job_id>"}`) or MCP `design_voice(name="...", source_job_id="<job_id>")` (also supports `source_history_id` and optional `start_sec`/`end_sec` trimming — avoid cutting tightly against a final syllable). Leave `sampling_preset`, `pause_preset`, and `target_lufs` unset (`null`) on general-purpose profiles so callers can vary delivery per request; bind presets only for specialized formats (e.g. Shorts or Documentary), then verify with one short synthesis check.
+4. **Tune & retire safely**: Adjust tags, favorites, or presets with `PATCH /v1/voices/{name}` (MCP `update_voice`), create preset-bound variants with `POST /v1/voices/{name}/duplicate` (MCP `duplicate_voice`), or soft-deprecate unused profiles with `PATCH /v1/voices/{name}/deprecate` (MCP `deprecate_voice`) so humans can review and permanently delete them in Voice Studio.
 
 ## Public `TTS API` endpoints
 
@@ -27,8 +37,19 @@ Creating, editing, cloning, and publishing voices is managed directly by the use
 | `GET /v1/presets` | List built-in sampling, pause, and loudness presets with numeric values and server defaults |
 | `GET /v1/voices` | List, filter, sort, and paginate voice profiles (`{total, limit, offset, has_more, voices}`) |
 | `GET /v1/voices/{name}` | Fetch a single `VoiceInfo` profile by ID |
+| `POST /v1/voices/from-generation` | Save a generated job or history item directly as a `clone` voice profile (optional trim + auto-transcribe) |
+| `POST /v1/voices/from-audio` | Upload an audio file (`multipart/form-data`) to create a `clone` voice profile (optional trim + auto-transcribe) |
+| `PATCH /v1/voices/{name}` | Update voice metadata, `tags`, presets, `favorite`, `published`, or `deprecated` |
+| `PATCH /v1/voices/{name}/publish` | Publish or unpublish a ready voice profile |
+| `PATCH /v1/voices/{name}/deprecate` | Soft-deprecate or restore a voice profile (published voices must be unpublished first) |
+| `POST /v1/voices/{name}/duplicate` | Duplicate a voice profile with optional reference trimming and preset overrides |
+| `POST /v1/voices/{name}/clip` | Clip a `clone` voice's reference audio to `[start_sec, end_sec]` in-place or into a new profile |
 | `GET /voices/{name}/sample` | Stream the voice's reference sample WAV audio (if available) |
 | `GET /voices/{name}/avatar` | Fetch the voice's avatar image (if available) |
+| `GET /v1/history` | List and search generation history across Studio, API, and MCP (read-only) |
+| `GET /v1/history/{item_id}` | Fetch a single generation history item |
+| `GET /v1/history/{item_id}/audio` | Download audio for a generation history item |
+| `GET /v1/history/{item_id}/timings` | Get word timestamps JSON for a generation history item |
 | `POST /v1/audio/speech` | Synthesize speech audio (returns binary audio stream) |
 | `POST /v1/audio/speech-with-timings` | Synthesize speech + `mlx-whisper` word-level timestamps |
 | `GET /v1/jobs` | List active (`running`, `cancelling`, `queued`) and optional recent jobs across Studio, API, and MCP |
@@ -38,23 +59,7 @@ Creating, editing, cloning, and publishing voices is managed directly by the use
 | `GET /v1/jobs/{job_id}/audio` | Download completed async job audio |
 | `GET /v1/jobs/{job_id}/timings` | Download completed async job word timestamps JSON |
 | `POST /v1/unload` | Unload models (`mode: "if_idle" \| "now"`, `grace_seconds: 0..300`) |
-| `POST /mcp` | Server-embedded Streamable HTTP MCP endpoint (when `MCP_ENABLED=true` or enabled in Settings) |
-
-## MCP tools (`POST /mcp`)
-
-| Tool | Purpose |
-|---|---|
-| `list_voices` | List, filter, sort, and paginate voice profiles |
-| `get_voice` | Fetch a single voice profile by ID with sample and avatar URLs |
-| `get_presets` | List built-in sampling, pause, and loudness presets with numeric values and server defaults |
-| `design_voice` | Create a reusable voice profile from text instructions (`save_as_clone: true` by default) |
-| `synthesize_speech` | Synchronously synthesize short/medium scripts and return audio download URL, metadata, and optional timestamps |
-| `start_speech_job` | Start an async speech synthesis job for long scripts (returns `job_id`) |
-| `get_speech_job` | Poll async job status, live `stage`/`progress`, and download URLs |
-| `list_speech_jobs` | List active (`running`, `cancelling`, `queued`) and optional recent jobs across Studio, API, and MCP |
-| `cancel_speech_job` | Cooperatively cancel a queued or running speech job |
-| `server_status` | Check loaded model, queue depth, and pending unload countdown |
-| `unload_models` | Unload models immediately or after an idle grace period |
+| `POST /mcp` | Server-embedded Streamable HTTP MCP endpoint — see [docs/mcp.md](./mcp.md) for all 16 tools (`MCP_ENABLED=true` or Settings toggle) |
 
 ### `GET /v1/voices` query parameters
 
@@ -66,6 +71,7 @@ Creating, editing, cloning, and publishing voices is managed directly by the use
 - `mode`: `custom_voice` | `clone` | `voice_design`
 - `tag`: repeatable or comma-separated tags (AND match)
 - `favorite`, `published`, `ready`: `true` | `false`
+- `deprecated`: `false` (default, active only) | `true` (deprecated only) | `all`
 - `force_reload`: `true` to refresh the voice registry from SQLite DB
 
 ### Speech synthesis options (`POST /v1/audio/speech` & `/v1/audio/speech-with-timings`)

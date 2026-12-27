@@ -19,7 +19,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -57,6 +57,7 @@ from tts_designer.schemas import (
     ActivityResponse,
     AvatarUploadResponse,
     HealthResponse,
+    HistoryItem,
     HistoryListResponse,
     JobChunkInfo,
     JobListResponse,
@@ -81,10 +82,14 @@ from tts_designer.schemas import (
     TranscribeResponse,
     UnloadRequest,
     UnloadResponse,
+    VoiceClipRequest,
+    VoiceDeprecateRequest,
     VoiceDetail,
     VoiceDuplicateRequest,
     VoiceFavoriteRequest,
+    VoiceFromGenerationRequest,
     VoiceInfo,
+    VoicePatchRequest,
     VoicePublishRequest,
     VoicesResponse,
     VoiceUpsertRequest,
@@ -263,6 +268,10 @@ def create_app(
         text_preview: str = ""
         response_format: str = "mp3"
         with_timings: bool = False
+        full_text: str = ""
+        gender: VoiceGender | None = None
+        language: str | None = None
+        instructions: str | None = None
         started_at: str | None = None
         finished_at: str | None = None
         error: str | None = None
@@ -524,6 +533,10 @@ def create_app(
             text_preview=_make_text_preview(req.input),
             response_format=req.response_format,
             with_timings=with_timings,
+            full_text=req.input,
+            gender=req.gender,
+            language=req.language,
+            instructions=req.instructions,
             created_at=datetime.now(timezone.utc).isoformat(),
             is_sync=True,
         )
@@ -764,6 +777,10 @@ def create_app(
             text_preview=_make_text_preview(payload.input),
             response_format=payload.response_format,
             with_timings=payload.with_timings,
+            full_text=payload.input,
+            gender=payload.gender,
+            language=payload.language,
+            instructions=payload.instructions,
             created_at=datetime.now(timezone.utc).isoformat(),
         )
         speech_jobs[job_id] = job
@@ -784,6 +801,8 @@ def create_app(
         chunk_count: int = 1,
         generation_time_sec: float | None = None,
         words: list | None = None,
+        gender: VoiceGender | None = None,
+        instructions: str | None = None,
     ) -> str:
         job_id = uuid.uuid4().hex[:16]
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -792,6 +811,11 @@ def create_app(
             status="done",
             created_at=now_iso,
             finished_at=now_iso,
+            full_text=text,
+            gender=gender,
+            language=language,
+            instructions=instructions,
+            response_format=audio_format,
             audio_bytes=audio_bytes,
             timings_payload=timings_payload,
             result=SpeechJobResult(
@@ -811,6 +835,65 @@ def create_app(
         speech_jobs[job_id] = job
         _prune_finished_jobs()
         return job_id
+
+    def _resolve_generation_audio(
+        source_job_id: str | None = None,
+        source_history_id: str | None = None,
+    ) -> tuple[bytes, str, dict[str, Any]]:
+        clean_job = source_job_id.strip() if source_job_id and source_job_id.strip() else None
+        clean_hist = source_history_id.strip() if source_history_id and source_history_id.strip() else None
+        if not clean_job and not clean_hist:
+            raise VoiceConfigurationError(
+                "Either 'source_job_id' or 'source_history_id' is required."
+            )
+
+        if clean_job:
+            job = speech_jobs.get(clean_job)
+            if job is None:
+                raise VoiceNotFoundError(f"Speech job '{clean_job}' not found.")
+            if job.status != "done" or job.result is None:
+                raise VoiceConfigurationError(
+                    f"Speech job '{clean_job}' is not completed (status={job.status})."
+                )
+            raw_bytes: bytes | None = job.audio_bytes
+            if raw_bytes is None and job.result.history_id:
+                hist_path = hist_store.get_audio_path(job.result.history_id)
+                if hist_path is not None:
+                    raw_bytes = hist_path.read_bytes()
+            if raw_bytes is None:
+                raise VoiceNotFoundError(f"Audio for speech job '{clean_job}' is no longer available.")
+            resolved_gender = job.gender
+            if resolved_gender is None and job.result.voice:
+                try:
+                    resolved_gender = reg.get_profile(job.result.voice).gender
+                except VoiceNotFoundError:
+                    pass
+            return (
+                raw_bytes,
+                f"job.{job.result.format}",
+                {
+                    "text": job.result.text or job.full_text,
+                    "language": job.result.language or job.language or cfg.default_language,
+                    "gender": resolved_gender,
+                    "instructions": job.instructions,
+                },
+            )
+
+        assert clean_hist is not None
+        item = hist_store.get_item(clean_hist)
+        hist_path = hist_store.get_audio_path(clean_hist)
+        if item is None or hist_path is None:
+            raise VoiceNotFoundError(f"History item '{clean_hist}' not found.")
+        return (
+            hist_path.read_bytes(),
+            hist_path.name,
+            {
+                "text": item.text,
+                "language": item.language or cfg.default_language,
+                "gender": item.gender,
+                "instructions": item.instructions,
+            },
+        )
 
     def _build_presets_response() -> SynthesisPresetsResponse:
         return SynthesisPresetsResponse(
@@ -900,6 +983,7 @@ def create_app(
             req, source="mcp", with_timings=with_timings
         ),
         get_presets_fn=_build_presets_response,
+        resolve_generation_audio_fn=_resolve_generation_audio,
         get_base_url=lambda: _mcp_base_url_var.get(),
     )
 
@@ -950,6 +1034,7 @@ def create_app(
             "X-Audio-Duration",
             "X-Audio-Sample-Rate",
             "X-Resolved-Voice",
+            "X-Job-Id",
             "X-History-Id",
             "X-Speaker-Similarity",
             "X-Chunk-Count",
@@ -1023,6 +1108,7 @@ def create_app(
             tags=list(profile.tags),
             favorite=profile.favorite,
             published=profile.published,
+            deprecated=profile.deprecated,
             sampling_preset=profile.sampling_preset,
             pause_preset=profile.pause_preset,
             target_lufs=profile.target_lufs,
@@ -1187,16 +1273,28 @@ def create_app(
 
     @application.get("/llms.txt", include_in_schema=False)
     async def llms_txt() -> PlainTextResponse:
-        guide_path = cfg.project_root / "docs" / "api.md"
-        if guide_path.is_file():
-            return PlainTextResponse(guide_path.read_text(encoding="utf-8"))
+        docs_dir = cfg.project_root / "docs"
+        if not docs_dir.is_dir():
+            pkg_docs = Path(__file__).resolve().parent.parent.parent / "docs"
+            if pkg_docs.is_dir():
+                docs_dir = pkg_docs
+        sections: list[str] = []
+        for rel_name in ("api.md", "mcp.md"):
+            doc_path = docs_dir / rel_name
+            if doc_path.is_file():
+                sections.append(doc_path.read_text(encoding="utf-8").strip())
+        if sections:
+            return PlainTextResponse("\n\n---\n\n".join(sections) + "\n")
         fallback = (
             "# tts-designer API\n\n"
             "- OpenAPI JSON: /openapi.json\n"
             "- Swagger UI: /docs\n"
             "- Key endpoints: GET /v1/voices, GET /v1/presets, POST /v1/audio/speech, "
-            "POST /v1/audio/speech-with-timings, GET /v1/jobs, POST /v1/jobs/{job_id}/cancel, "
-            "POST /v1/unload, GET /v1/status\n"
+            "POST /v1/audio/speech-with-timings, POST /v1/voices/from-generation, "
+            "POST /v1/voices/from-audio, PATCH /v1/voices/{name}, PATCH /v1/voices/{name}/publish, "
+            "PATCH /v1/voices/{name}/deprecate, POST /v1/voices/{name}/duplicate, "
+            "POST /v1/voices/{name}/clip, GET /v1/history, GET /v1/jobs, "
+            "POST /v1/jobs/{job_id}/cancel, POST /v1/unload, GET /v1/status\n"
         )
         return PlainTextResponse(fallback)
 
@@ -1316,6 +1414,7 @@ def create_app(
             tags=list(profile.tags),
             favorite=profile.favorite,
             published=profile.published,
+            deprecated=profile.deprecated,
             sampling_preset=profile.sampling_preset,
             pause_preset=profile.pause_preset,
             target_lufs=profile.target_lufs,
@@ -1340,6 +1439,7 @@ def create_app(
         tag: list[str] | None = Query(default=None),
         favorite: bool | None = Query(default=None),
         published: bool | None = Query(default=None),
+        deprecated: Literal["false", "true", "all"] = Query(default="false"),
         ready: bool | None = Query(default=None),
         all: bool = Query(default=False),
         force_reload: bool = Query(default=False),
@@ -1347,6 +1447,9 @@ def create_app(
         if force_reload:
             reg.reload()
         root_path = _request_root_path(request)
+        dep_filter: bool | None = (
+            False if deprecated == "false" else (True if deprecated == "true" else None)
+        )
         matched_profiles, total = reg.query_profiles(
             limit=limit,
             offset=offset,
@@ -1358,6 +1461,7 @@ def create_app(
             tags=tag,
             favorite=favorite,
             published=published,
+            deprecated=dep_filter,
             ready=ready,
             fetch_all=all,
         )
@@ -1519,11 +1623,25 @@ def create_app(
             chunk_count=result.chunk_count,
             request_params=result.request_params,
         )
+        job.audio_bytes = None if hist_id else result.encoded_bytes
+        job.result = SpeechJobResult(
+            voice=result.voice,
+            language=result.language,
+            format=result.audio_format,
+            sample_rate=result.sample_rate,
+            duration_sec=result.duration_sec,
+            text=request.input,
+            history_id=hist_id,
+            speaker_similarity=result.speaker_similarity,
+            chunk_count=result.chunk_count,
+            generation_time_sec=result.generation_time_sec,
+        )
         headers = {
             "X-Audio-Duration": f"{result.duration_sec:.3f}",
             "X-Audio-Sample-Rate": str(result.sample_rate),
             "X-Resolved-Voice": result.voice,
             "X-Chunk-Count": str(result.chunk_count),
+            "X-Job-Id": job.job_id,
         }
         if result.generation_time_sec is not None:
             headers["X-Generation-Time"] = f"{result.generation_time_sec:.3f}"
@@ -1572,32 +1690,45 @@ def create_app(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
             ) from exc
 
-        if request.save_history:
-            audio_bytes = base64.b64decode(resp.audio_base64)
-            timings_payload = {
-                "voice": resp.voice,
-                "language": resp.language,
-                "duration_sec": resp.duration_sec,
-                "sample_rate": resp.sample_rate,
-                "text": resp.text,
-                "words": [w.model_dump() for w in resp.words],
-            }
-            hist_id = _record_history(
-                request,
-                voice=resp.voice,
-                audio_bytes=audio_bytes,
-                audio_format=resp.format,
-                duration_sec=resp.duration_sec,
-                sample_rate=resp.sample_rate,
-                language=resp.language,
-                timings_payload=timings_payload,
-                speaker_similarity=resp.speaker_similarity,
-                generation_time_sec=resp.generation_time_sec,
-                chunk_count=resp.chunk_count,
-                request_params=resp.request_params,
-            )
-            return resp.model_copy(update={"history_id": hist_id})
-        return resp
+        audio_bytes = base64.b64decode(resp.audio_base64)
+        timings_payload = {
+            "voice": resp.voice,
+            "language": resp.language,
+            "duration_sec": resp.duration_sec,
+            "sample_rate": resp.sample_rate,
+            "text": resp.text,
+            "words": [w.model_dump() for w in resp.words],
+        }
+        hist_id = _record_history(
+            request,
+            voice=resp.voice,
+            audio_bytes=audio_bytes,
+            audio_format=resp.format,
+            duration_sec=resp.duration_sec,
+            sample_rate=resp.sample_rate,
+            language=resp.language,
+            timings_payload=timings_payload,
+            speaker_similarity=resp.speaker_similarity,
+            generation_time_sec=resp.generation_time_sec,
+            chunk_count=resp.chunk_count,
+            request_params=resp.request_params,
+        )
+        job.audio_bytes = None if hist_id else audio_bytes
+        job.timings_payload = timings_payload
+        job.result = SpeechJobResult(
+            voice=resp.voice,
+            language=resp.language,
+            format=resp.format,
+            sample_rate=resp.sample_rate,
+            duration_sec=resp.duration_sec,
+            text=resp.text,
+            history_id=hist_id,
+            speaker_similarity=resp.speaker_similarity,
+            chunk_count=resp.chunk_count,
+            generation_time_sec=resp.generation_time_sec,
+            words=resp.words,
+        )
+        return resp.model_copy(update={"job_id": job.job_id, "history_id": hist_id})
 
     def _get_job_audio_response(job_id: str):
         job = speech_jobs.get(job_id)
@@ -1921,6 +2052,7 @@ def create_app(
         avatar_override: str | None = None,
         favorite_override: bool | None = None,
         published_override: bool | None = None,
+        deprecated_override: bool | None = None,
     ) -> VoiceProfile:
         if payload.mode == "custom_voice" and not (payload.speaker and payload.speaker.strip()):
             raise HTTPException(
@@ -1944,6 +2076,11 @@ def create_app(
             if published_override is not None
             else (payload.published if payload.published is not None else False)
         )
+        dep_val = (
+            deprecated_override
+            if deprecated_override is not None
+            else (payload.deprecated if payload.deprecated is not None else False)
+        )
         return VoiceProfile(
             name=payload.name,
             display_name=payload.display_name.strip(),
@@ -1963,6 +2100,7 @@ def create_app(
             tags=_clean_tags(payload.tags),
             favorite=bool(fav_val),
             published=bool(pub_val),
+            deprecated=bool(dep_val),
         )
 
     @application.post(
@@ -2016,12 +2154,14 @@ def create_app(
 
         fav_override = existing.favorite if payload.favorite is None else payload.favorite
         pub_override = existing.published if payload.published is None else payload.published
+        dep_override = existing.deprecated if payload.deprecated is None else payload.deprecated
         profile = _build_voice_profile(
             payload,
             ref_audio_override=effective_ref,
             avatar_override=effective_avatar,
             favorite_override=fav_override,
             published_override=pub_override,
+            deprecated_override=dep_override,
         )
         try:
             saved = reg.upsert_profile(profile)
@@ -2066,6 +2206,565 @@ def create_app(
         except VoiceConfigurationError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return _to_voice_detail(updated, root_path=_request_root_path(request))
+
+    @application.patch(
+        "/admin/voices/{name}/deprecate",
+        response_model=VoiceDetail,
+        include_in_schema=False,
+    )
+    async def admin_toggle_deprecate(
+        name: str,
+        request: Request,
+        payload: VoiceDeprecateRequest | None = None,
+    ) -> VoiceDetail:
+        try:
+            updated = reg.set_deprecated(
+                name, deprecated=payload.deprecated if payload else None
+            )
+        except VoiceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except VoiceConfigurationError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return _to_voice_detail(updated, root_path=_request_root_path(request))
+
+    async def _create_clone_from_audio_bytes(
+        *,
+        name: str,
+        raw_bytes: bytes,
+        filename: str,
+        display_name: str = "",
+        gender: VoiceGender | None = None,
+        language: str = "Korean",
+        ref_text: str | None = None,
+        description: str = "",
+        tags: list[str] | None = None,
+        sampling_preset=None,
+        pause_preset=None,
+        target_lufs: float | None = None,
+        start_sec: float | None = None,
+        end_sec: float | None = None,
+        auto_transcribe: bool = False,
+        overwrite: bool = False,
+    ) -> VoiceProfile:
+        cleaned_name = validate_voice_name(name)
+        has_start = start_sec is not None
+        has_end = end_sec is not None
+        if has_start != has_end:
+            raise VoiceConfigurationError(
+                "Both start_sec and end_sec are required when trimming."
+            )
+        try:
+            existing = reg.get_profile(cleaned_name)
+        except VoiceNotFoundError:
+            existing = None
+
+        if existing is not None:
+            if not overwrite:
+                raise VoiceConfigurationError(
+                    f"Voice '{cleaned_name}' already exists. Choose a different name or pass overwrite=true."
+                )
+            if existing.published:
+                raise VoiceConfigurationError(
+                    f"Voice '{cleaned_name}' is published and cannot be overwritten."
+                )
+
+        if has_start and has_end:
+            wav_bytes, _dur = await mgr.run_in_worker(
+                trim_audio_to_reference_wav,
+                raw_bytes,
+                filename,
+                float(start_sec),
+                float(end_sec),
+            )
+        else:
+            wav_bytes, _dur = await mgr.run_in_worker(
+                convert_to_reference_wav,
+                raw_bytes,
+                filename,
+            )
+
+        final_ref_text = ref_text.strip() if ref_text and ref_text.strip() else None
+        if auto_transcribe and not final_ref_text:
+            final_ref_text = await eng.transcribe_wav_bytes(wav_bytes, language=language)
+        if not final_ref_text:
+            raise VoiceConfigurationError(
+                "Clone profile requires non-empty 'ref_text' (or enable auto_transcribe)."
+            )
+
+        rel_path = reg.save_reference_audio(cleaned_name, wav_bytes)
+        profile = VoiceProfile(
+            name=cleaned_name,
+            display_name=display_name.strip() or cleaned_name,
+            mode="clone",
+            gender=gender,
+            language=language.strip() or cfg.default_language,
+            ref_audio=rel_path,
+            ref_text=final_ref_text,
+            description=description.strip(),
+            tags=_clean_tags(tags or []),
+            sampling_preset=sampling_preset,
+            pause_preset=pause_preset,
+            target_lufs=target_lufs,
+            favorite=existing.favorite if existing is not None else False,
+            published=False,
+            deprecated=False,
+        )
+        return reg.upsert_profile(profile)
+
+    def _apply_voice_patch(name: str, payload: VoicePatchRequest) -> VoiceProfile:
+        current = reg.get_profile(name)
+        fields = payload.model_fields_set
+        updates: dict[str, object] = {}
+
+        next_published = (
+            bool(payload.published)
+            if "published" in fields and payload.published is not None
+            else current.published
+        )
+        next_deprecated = (
+            bool(payload.deprecated)
+            if "deprecated" in fields and payload.deprecated is not None
+            else current.deprecated
+        )
+
+        non_flag_fields = fields - {"favorite", "published", "deprecated"}
+        if next_published and non_flag_fields:
+            raise VoiceConfigurationError(
+                f"Voice '{current.name}' is published. Unpublish it before editing metadata or presets."
+            )
+        if next_published and next_deprecated:
+            raise VoiceConfigurationError(
+                f"Voice '{current.name}' cannot be both published and deprecated."
+            )
+
+        if "display_name" in fields and payload.display_name is not None:
+            updates["display_name"] = payload.display_name.strip()
+        if "description" in fields and payload.description is not None:
+            updates["description"] = payload.description.strip()
+        if "gender" in fields:
+            updates["gender"] = payload.gender
+        if "language" in fields and payload.language is not None and payload.language.strip():
+            updates["language"] = payload.language.strip()
+        if "tags" in fields and payload.tags is not None:
+            updates["tags"] = _clean_tags(payload.tags)
+        if "favorite" in fields and payload.favorite is not None:
+            updates["favorite"] = bool(payload.favorite)
+        if "sampling_preset" in fields:
+            updates["sampling_preset"] = payload.sampling_preset
+        if "pause_preset" in fields:
+            updates["pause_preset"] = payload.pause_preset
+        if "target_lufs" in fields:
+            updates["target_lufs"] = payload.target_lufs
+        updates["published"] = next_published
+        updates["deprecated"] = next_deprecated
+
+        candidate = current.model_copy(update=updates)
+        if next_published:
+            ready, err = reg.is_ready(candidate)
+            if not ready:
+                raise VoiceConfigurationError(
+                    f"Cannot publish '{current.name}' until it is ready: {err}"
+                )
+        return reg.upsert_profile(candidate)
+
+    async def _clip_voice_profile(name: str, payload: VoiceClipRequest) -> VoiceProfile:
+        src_profile = reg.get_profile(name)
+        if src_profile.mode != "clone":
+            raise VoiceConfigurationError(
+                "Audio clipping is only supported for 'clone' voices."
+            )
+        if not src_profile.ref_audio:
+            raise VoiceNotFoundError(f"Source voice '{name}' has no reference audio.")
+        src_path = reg.resolve_ref_audio_path(src_profile.ref_audio, src_profile.name)
+        if not src_path.is_file():
+            raise VoiceNotFoundError("Source reference audio file not found.")
+
+        wav_bytes, _dur = await mgr.run_in_worker(
+            trim_audio_to_reference_wav,
+            src_path.read_bytes(),
+            "ref.wav",
+            payload.start_sec,
+            payload.end_sec,
+        )
+
+        target_raw = payload.new_name.strip() if payload.new_name and payload.new_name.strip() else src_profile.name
+        cleaned_target = validate_voice_name(target_raw)
+        is_in_place = cleaned_target.lower() == src_profile.name.lower()
+
+        if is_in_place:
+            if src_profile.published:
+                raise VoiceConfigurationError(
+                    f"Voice '{src_profile.name}' is published. Unpublish it before clipping in-place."
+                )
+            existing: VoiceProfile | None = src_profile
+        else:
+            try:
+                existing = reg.get_profile(cleaned_target)
+            except VoiceNotFoundError:
+                existing = None
+            if existing is not None:
+                if not payload.overwrite:
+                    raise VoiceConfigurationError(
+                        f"Voice '{cleaned_target}' already exists. Choose a different name or pass overwrite=true."
+                    )
+                if existing.published:
+                    raise VoiceConfigurationError(
+                        f"Voice '{cleaned_target}' is published and cannot be overwritten."
+                    )
+
+        fields = payload.model_fields_set
+        final_ref_text: str | None
+        if payload.ref_text is not None and payload.ref_text.strip():
+            final_ref_text = payload.ref_text.strip()
+        elif payload.auto_transcribe:
+            final_ref_text = await eng.transcribe_wav_bytes(
+                wav_bytes, language=src_profile.language
+            )
+        elif is_in_place:
+            final_ref_text = src_profile.ref_text
+        else:
+            final_ref_text = src_profile.ref_text
+
+        rel_path = reg.save_reference_audio(cleaned_target, wav_bytes)
+        base = existing if existing is not None else src_profile
+        updated = base.model_copy(
+            update={
+                "name": cleaned_target,
+                "mode": "clone",
+                "ref_audio": rel_path,
+                "ref_text": final_ref_text,
+                "display_name": (
+                    payload.display_name.strip()
+                    if "display_name" in fields and payload.display_name is not None
+                    else (
+                        src_profile.display_name
+                        if is_in_place
+                        else f"{src_profile.display_name} (Clip)" if src_profile.display_name else cleaned_target
+                    )
+                ),
+                "description": (
+                    payload.description.strip()
+                    if "description" in fields and payload.description is not None
+                    else base.description
+                ),
+                "tags": (
+                    _clean_tags(payload.tags)
+                    if "tags" in fields and payload.tags is not None
+                    else list(base.tags)
+                ),
+                "sampling_preset": (
+                    payload.sampling_preset
+                    if "sampling_preset" in fields
+                    else base.sampling_preset
+                ),
+                "pause_preset": (
+                    payload.pause_preset
+                    if "pause_preset" in fields
+                    else base.pause_preset
+                ),
+                "target_lufs": (
+                    payload.target_lufs
+                    if "target_lufs" in fields
+                    else base.target_lufs
+                ),
+                "published": False,
+                "deprecated": False,
+            }
+        )
+        return reg.upsert_profile(updated)
+
+    @application.post(
+        "/v1/voices/from-generation",
+        response_model=VoiceInfo,
+        tags=["TTS API"],
+        summary="Create a clone voice profile directly from a generated job or history item",
+    )
+    async def api_create_voice_from_generation(
+        payload: VoiceFromGenerationRequest,
+        request: Request,
+    ) -> VoiceInfo:
+        try:
+            raw_bytes, filename, meta = _resolve_generation_audio(
+                payload.source_job_id, payload.source_history_id
+            )
+            eff_language = (
+                payload.language.strip()
+                if payload.language and payload.language.strip()
+                else str(meta.get("language") or cfg.default_language)
+            )
+            eff_gender = payload.gender if payload.gender is not None else meta.get("gender")
+            eff_ref_text = payload.ref_text
+            if (eff_ref_text is None or not eff_ref_text.strip()) and not payload.auto_transcribe:
+                eff_ref_text = str(meta.get("text") or "").strip() or None
+            eff_desc = payload.description.strip() or str(meta.get("instructions") or "").strip()
+            saved = await _create_clone_from_audio_bytes(
+                name=payload.name,
+                raw_bytes=raw_bytes,
+                filename=filename,
+                display_name=payload.display_name,
+                gender=eff_gender,
+                language=eff_language,
+                ref_text=eff_ref_text,
+                description=eff_desc,
+                tags=payload.tags,
+                sampling_preset=payload.sampling_preset,
+                pause_preset=payload.pause_preset,
+                target_lufs=payload.target_lufs,
+                start_sec=payload.start_sec,
+                end_sec=payload.end_sec,
+                auto_transcribe=payload.auto_transcribe,
+                overwrite=payload.overwrite,
+            )
+        except VoiceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except (VoiceConfigurationError, AudioProcessingError) as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return _to_voice_info(saved, root_path=_request_root_path(request))
+
+    @application.post(
+        "/v1/voices/from-audio",
+        response_model=VoiceInfo,
+        tags=["TTS API"],
+        summary="Create a clone voice profile from an uploaded audio file",
+    )
+    async def api_create_voice_from_audio(
+        request: Request,
+        name: str = Form(...),
+        file: UploadFile = File(...),
+        display_name: str = Form(""),
+        gender: VoiceGender | None = Form(None),
+        language: str = Form("Korean"),
+        ref_text: str | None = Form(None),
+        description: str = Form(""),
+        tags: str = Form(""),
+        sampling_preset: str | None = Form(None),
+        pause_preset: str | None = Form(None),
+        target_lufs: float | None = Form(None),
+        start_sec: float | None = Form(None),
+        end_sec: float | None = Form(None),
+        auto_transcribe: bool = Form(False),
+        overwrite: bool = Form(False),
+    ) -> VoiceInfo:
+        raw_bytes = await file.read()
+        if sampling_preset and sampling_preset not in SAMPLING_PRESET_VALUES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid sampling_preset: {sampling_preset}",
+            )
+        if pause_preset and pause_preset not in PAUSE_PRESET_VALUES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid pause_preset: {pause_preset}",
+            )
+        if target_lufs is not None and not (-36.0 <= float(target_lufs) <= -6.0):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="target_lufs must be between -36.0 and -6.0.",
+            )
+        try:
+            saved = await _create_clone_from_audio_bytes(
+                name=name,
+                raw_bytes=raw_bytes,
+                filename=file.filename or "upload.wav",
+                display_name=display_name,
+                gender=gender,
+                language=language,
+                ref_text=ref_text,
+                description=description,
+                tags=[t for t in tags.split(",") if t.strip()] if tags else [],
+                sampling_preset=sampling_preset or None,
+                pause_preset=pause_preset or None,
+                target_lufs=target_lufs,
+                start_sec=start_sec,
+                end_sec=end_sec,
+                auto_transcribe=auto_transcribe,
+                overwrite=overwrite,
+            )
+        except (VoiceConfigurationError, AudioProcessingError) as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return _to_voice_info(saved, root_path=_request_root_path(request))
+
+    @application.patch(
+        "/v1/voices/{name}",
+        response_model=VoiceInfo,
+        tags=["TTS API"],
+        summary="Update voice metadata, tags, presets, favorite, publish, or deprecated state",
+    )
+    async def api_patch_voice(
+        name: str,
+        payload: VoicePatchRequest,
+        request: Request,
+    ) -> VoiceInfo:
+        try:
+            updated = _apply_voice_patch(name, payload)
+        except VoiceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except VoiceConfigurationError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return _to_voice_info(updated, root_path=_request_root_path(request))
+
+    @application.patch(
+        "/v1/voices/{name}/publish",
+        response_model=VoiceInfo,
+        tags=["TTS API"],
+        summary="Publish or unpublish a voice profile",
+    )
+    async def api_toggle_publish_voice(
+        name: str,
+        request: Request,
+        payload: VoicePublishRequest | None = None,
+    ) -> VoiceInfo:
+        try:
+            updated = reg.set_published(
+                name, published=payload.published if payload else None
+            )
+        except VoiceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except VoiceConfigurationError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return _to_voice_info(updated, root_path=_request_root_path(request))
+
+    @application.patch(
+        "/v1/voices/{name}/deprecate",
+        response_model=VoiceInfo,
+        tags=["TTS API"],
+        summary="Soft-deprecate or restore a voice profile",
+    )
+    async def api_toggle_deprecate_voice(
+        name: str,
+        request: Request,
+        payload: VoiceDeprecateRequest | None = None,
+    ) -> VoiceInfo:
+        try:
+            updated = reg.set_deprecated(
+                name, deprecated=payload.deprecated if payload else None
+            )
+        except VoiceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except VoiceConfigurationError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return _to_voice_info(updated, root_path=_request_root_path(request))
+
+    @application.post(
+        "/v1/voices/{name}/duplicate",
+        response_model=VoiceInfo,
+        tags=["TTS API"],
+        summary="Duplicate a voice profile with optional trimming and preset overrides",
+    )
+    async def api_duplicate_voice(
+        name: str,
+        request: Request,
+        payload: VoiceDuplicateRequest | None = None,
+    ) -> VoiceInfo:
+        detail = await admin_duplicate_voice(name, request, payload)
+        if payload is not None:
+            patch_fields = {
+                k: getattr(payload, k)
+                for k in (
+                    "display_name",
+                    "description",
+                    "tags",
+                    "sampling_preset",
+                    "pause_preset",
+                    "target_lufs",
+                )
+                if k in payload.model_fields_set and getattr(payload, k) is not None
+            }
+            if patch_fields:
+                updated = _apply_voice_patch(
+                    detail.name, VoicePatchRequest(**patch_fields)
+                )
+                return _to_voice_info(updated, root_path=_request_root_path(request))
+        return _to_voice_info(
+            reg.get_profile(detail.name), root_path=_request_root_path(request)
+        )
+
+    @application.post(
+        "/v1/voices/{name}/clip",
+        response_model=VoiceInfo,
+        tags=["TTS API"],
+        summary="Clip a clone voice's reference audio in-place or into a new profile",
+    )
+    async def api_clip_voice(
+        name: str,
+        payload: VoiceClipRequest,
+        request: Request,
+    ) -> VoiceInfo:
+        try:
+            saved = await _clip_voice_profile(name, payload)
+        except VoiceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except (VoiceConfigurationError, AudioProcessingError) as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return _to_voice_info(saved, root_path=_request_root_path(request))
+
+    @application.get(
+        "/v1/history",
+        response_model=HistoryListResponse,
+        tags=["TTS API"],
+        summary="List and search generation history (read-only)",
+    )
+    async def api_list_history(
+        request: Request,
+        limit: int = Query(default=20, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        q: str | None = Query(default=None),
+        voice: str | None = Query(default=None),
+        source: HistorySource | None = Query(default=None),
+        response_format: AudioFormat | None = Query(default=None),
+        has_timings: bool | None = Query(default=None),
+    ) -> HistoryListResponse:
+        root_path = _request_root_path(request)
+        items, total = hist_store.query_items(
+            limit=limit,
+            offset=offset,
+            q=q,
+            voice=voice,
+            source=source,
+            response_format=response_format,
+            has_timings=has_timings,
+        )
+        items = [
+            item.model_copy(update={"audio_url": f"{root_path}/v1/history/{item.id}/audio"})
+            for item in items
+        ]
+        return HistoryListResponse(
+            items=items,
+            max_items=cfg.history_max_items,
+            total=total,
+            counts=hist_store.count_by_source(),
+        )
+
+    @application.get(
+        "/v1/history/{item_id}",
+        response_model=HistoryItem,
+        tags=["TTS API"],
+        summary="Get a single generation history item",
+    )
+    async def api_get_history_item(item_id: str, request: Request) -> HistoryItem:
+        item = hist_store.get_item(item_id)
+        if item is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="History item not found."
+            )
+        root_path = _request_root_path(request)
+        return item.model_copy(update={"audio_url": f"{root_path}/v1/history/{item.id}/audio"})
+
+    @application.get(
+        "/v1/history/{item_id}/audio",
+        tags=["TTS API"],
+        summary="Download audio for a generation history item",
+    )
+    async def api_get_history_audio(item_id: str) -> FileResponse:
+        return await get_history_audio(item_id)
+
+    @application.get(
+        "/v1/history/{item_id}/timings",
+        tags=["TTS API"],
+        summary="Get word timestamps JSON for a generation history item",
+    )
+    async def api_get_history_timings(item_id: str) -> dict:
+        return await admin_get_history_timings(item_id)
 
     @application.get("/admin/voices/{name}/export", include_in_schema=False)
     async def admin_export_voice(name: str) -> Response:

@@ -169,6 +169,7 @@ class VoiceProfile(BaseModel):
     tags: list[str] = Field(default_factory=list)
     favorite: bool = False
     published: bool = False
+    deprecated: bool = False
     created_at: str | None = None
 
 
@@ -211,6 +212,7 @@ def _row_to_profile(row: sqlite3.Row) -> VoiceProfile:
         tags=tags,
         favorite=bool(row["favorite"]),
         published=bool(row["published"]),
+        deprecated=bool(row["deprecated"]) if "deprecated" in row.keys() else False,
         created_at=row["created_at"],
     )
 
@@ -279,8 +281,8 @@ class VoiceRegistry:
             INSERT INTO voices (
                 id, name, display_name, mode, gender, language, speaker, instruct,
                 ref_audio, ref_text, avatar, model, sampling_preset, pause_preset, target_lufs, description, tags_json, tags_text,
-                search_text, favorite, published, created_at, sort_order
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                search_text, favorite, published, deprecated, created_at, sort_order
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 display_name = excluded.display_name,
@@ -302,6 +304,7 @@ class VoiceRegistry:
                 search_text = excluded.search_text,
                 favorite = excluded.favorite,
                 published = excluded.published,
+                deprecated = excluded.deprecated,
                 created_at = excluded.created_at,
                 sort_order = excluded.sort_order
             """,
@@ -327,6 +330,7 @@ class VoiceRegistry:
                 search_text,
                 1 if profile.favorite else 0,
                 1 if profile.published else 0,
+                1 if profile.deprecated else 0,
                 profile.created_at,
                 eff_order,
             ),
@@ -414,12 +418,17 @@ class VoiceRegistry:
         tags: list[str] | None = None,
         favorite: bool | None = None,
         published: bool | None = None,
+        deprecated: bool | None = False,
         ready: bool | None = None,
         fetch_all: bool = False,
     ) -> tuple[list[VoiceProfile], int]:
         """Query voice profiles using SQLite filtering, FTS5/REGEXP search, sorting, and pagination."""
         clauses: list[str] = []
         params: list[Any] = []
+
+        if deprecated is not None:
+            clauses.append("v.deprecated = ?")
+            params.append(1 if deprecated else 0)
 
         if gender is not None:
             clauses.append("v.gender = ?")
@@ -664,6 +673,7 @@ class VoiceRegistry:
                 "ref_audio": new_ref_audio,
                 "avatar": new_avatar,
                 "published": False,
+                "deprecated": False,
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
             if update_ref_text:
@@ -775,12 +785,35 @@ class VoiceRegistry:
             current = _row_to_profile(row)
             next_val = (not current.published) if published is None else bool(published)
             if next_val:
+                if current.deprecated:
+                    raise VoiceConfigurationError(
+                        f"Voice '{current.name}' is deprecated. Restore it before publishing."
+                    )
                 ready, err = self.is_ready(current)
                 if not ready:
                     raise VoiceConfigurationError(
                         f"Cannot publish '{current.name}' until it is ready: {err}"
                     )
             updated = current.model_copy(update={"published": next_val})
+            self._upsert_row_locked(conn, updated, sort_order=int(row["sort_order"]))
+            return updated
+
+    def set_deprecated(
+        self, voice_name: str, deprecated: bool | None = None
+    ) -> VoiceProfile:
+        """Set or toggle the deprecated flag for a voice profile."""
+        with self._lock, self._db.transaction() as conn:
+            key = voice_name.strip().lower()
+            row = conn.execute("SELECT * FROM voices WHERE id = ?", (key,)).fetchone()
+            if row is None:
+                raise VoiceNotFoundError(f"Voice profile '{voice_name}' not found.")
+            current = _row_to_profile(row)
+            next_val = (not current.deprecated) if deprecated is None else bool(deprecated)
+            if next_val and current.published:
+                raise VoiceConfigurationError(
+                    f"Voice '{current.name}' is published. Unpublish it before deprecating."
+                )
+            updated = current.model_copy(update={"deprecated": next_val})
             self._upsert_row_locked(conn, updated, sort_order=int(row["sort_order"]))
             return updated
 

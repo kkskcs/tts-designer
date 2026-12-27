@@ -130,6 +130,7 @@ class AppDatabase:
                 search_text TEXT NOT NULL DEFAULT '',
                 favorite INTEGER NOT NULL DEFAULT 0,
                 published INTEGER NOT NULL DEFAULT 0,
+                deprecated INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT,
                 sort_order INTEGER NOT NULL DEFAULT 0
             );
@@ -229,6 +230,9 @@ class AppDatabase:
             conn.execute("ALTER TABLE voices ADD COLUMN pause_preset TEXT")
         if "target_lufs" not in voice_cols:
             conn.execute("ALTER TABLE voices ADD COLUMN target_lufs REAL")
+        if "deprecated" not in voice_cols:
+            conn.execute("ALTER TABLE voices ADD COLUMN deprecated INTEGER NOT NULL DEFAULT 0")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_voices_deprecated ON voices(deprecated)")
         history_cols = {
             str(row["name"])
             for row in conn.execute("PRAGMA table_info(history)").fetchall()

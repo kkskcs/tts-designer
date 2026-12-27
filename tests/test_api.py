@@ -36,7 +36,7 @@ class _FakeTTSModel:
 
     def generate_voice_design(self, **kwargs):
         self.calls.append({"mode": "voice_design", **kwargs})
-        t = np.linspace(0.0, 0.2, int(24000 * 0.2), endpoint=False)
+        t = np.linspace(0.0, 0.8, int(24000 * 0.8), endpoint=False)
         yield _FakeGenResult(audio=(0.2 * np.sin(2.0 * np.pi * 220.0 * t)).astype(np.float32))
 
     def generate(self, **kwargs):
@@ -345,6 +345,15 @@ def test_openapi_tags_and_llms_txt(tmp_path: Path) -> None:
         assert paths["/v1/voices"]["get"]["tags"] == ["TTS API"]
         assert paths["/v1/presets"]["get"]["tags"] == ["TTS API"]
         assert paths["/v1/voices/{name}"]["get"]["tags"] == ["TTS API"]
+        assert paths["/v1/voices/{name}"]["patch"]["tags"] == ["TTS API"]
+        assert paths["/v1/voices/from-generation"]["post"]["tags"] == ["TTS API"]
+        assert paths["/v1/voices/from-audio"]["post"]["tags"] == ["TTS API"]
+        assert paths["/v1/voices/{name}/publish"]["patch"]["tags"] == ["TTS API"]
+        assert paths["/v1/voices/{name}/deprecate"]["patch"]["tags"] == ["TTS API"]
+        assert paths["/v1/voices/{name}/duplicate"]["post"]["tags"] == ["TTS API"]
+        assert paths["/v1/voices/{name}/clip"]["post"]["tags"] == ["TTS API"]
+        assert paths["/v1/history"]["get"]["tags"] == ["TTS API"]
+        assert paths["/v1/history/{item_id}"]["get"]["tags"] == ["TTS API"]
         assert paths["/voices/{name}/sample"]["get"]["tags"] == ["TTS API"]
         assert paths["/voices/{name}/avatar"]["get"]["tags"] == ["TTS API"]
         assert paths["/v1/unload"]["post"]["tags"] == ["TTS API"]
@@ -373,11 +382,183 @@ def test_openapi_tags_and_llms_txt(tmp_path: Path) -> None:
         assert llms.headers["content-type"].startswith("text/plain")
         assert "/v1/voices" in llms.text
         assert "/v1/presets" in llms.text
+        assert "/v1/voices/from-generation" in llms.text
+        assert "/v1/voices/{name}/deprecate" in llms.text
+        assert "/v1/history" in llms.text
         assert "/v1/audio/speech" in llms.text
         assert "/v1/unload" in llms.text
-        assert "voice-design" not in llms.text
+        assert "tts-designer MCP Guide" in llms.text
+        assert "design_voice" in llms.text
+        assert "deprecate_voice" in llms.text
+        assert "list_history" in llms.text
+        assert "get_presets" in llms.text
 
         guide_path = Path(__file__).resolve().parent.parent / "docs" / "api.md"
         guide_text = guide_path.read_text(encoding="utf-8")
+        mcp_guide_path = Path(__file__).resolve().parent.parent / "docs" / "mcp.md"
+        mcp_guide_text = mcp_guide_path.read_text(encoding="utf-8")
         assert "Voice Studio" in guide_text
-        assert "voice-design" not in guide_text
+        assert "/v1/voices/from-generation" in guide_text
+        assert "tts-designer MCP Guide" in mcp_guide_text
+
+
+def test_public_voice_lifecycle_and_history_api(tmp_path: Path) -> None:
+    client, _ = _build_test_client(tmp_path)
+    with client:
+        # 1. Audition via /v1/audio/speech (save_history=False) -> clone via /v1/voices/from-generation
+        aud = client.post(
+            "/v1/audio/speech",
+            json={
+                "model": "qwen3-tts",
+                "voice": "voice-design",
+                "instructions": "Young adult Korean male, clear baritone",
+                "gender": "male",
+                "language": "Korean",
+                "input": "오디션 테스트 문장입니다.",
+                "response_format": "wav",
+                "save_history": False,
+            },
+        )
+        assert aud.status_code == 200
+        job_id = aud.headers.get("X-Job-Id")
+        assert job_id
+
+        created = client.post(
+            "/v1/voices/from-generation",
+            json={
+                "name": "audition-clone",
+                "source_job_id": job_id,
+                "display_name": "Audition Clone",
+                "tags": ["youtube", "upbeat"],
+                "sampling_preset": "balanced",
+                "pause_preset": "2xs",
+                "target_lufs": -14.0,
+            },
+        )
+        assert created.status_code == 200, created.text
+        c_body = created.json()
+        assert c_body["name"] == "audition-clone"
+        assert c_body["mode"] == "clone"
+        assert c_body["gender"] == "male"
+        assert c_body["sampling_preset"] == "balanced"
+        assert c_body["pause_preset"] == "2xs"
+        assert c_body["target_lufs"] == -14.0
+        assert c_body["deprecated"] is False
+        assert c_body["ready"] is True
+
+        # 2. Multipart upload via /v1/voices/from-audio
+        import io
+        import wave
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(b"\x01\x00" * 19200)
+        up = client.post(
+            "/v1/voices/from-audio",
+            data={
+                "name": "uploaded-clone",
+                "display_name": "Uploaded Clone",
+                "language": "Korean",
+                "ref_text": "업로드 샘플",
+                "tags": "upload,test",
+            },
+            files={"file": ("sample.wav", buf.getvalue(), "audio/wav")},
+        )
+        assert up.status_code == 200, up.text
+        assert up.json()["name"] == "uploaded-clone"
+        assert up.json()["tags"] == ["upload", "test"]
+
+        # 3. PATCH /v1/voices/{name} & /publish & /deprecate
+        patched = client.patch(
+            "/v1/voices/audition-clone",
+            json={"favorite": True, "tags": ["youtube", "review"]},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["favorite"] is True
+        assert patched.json()["tags"] == ["youtube", "review"]
+
+        pub = client.patch("/v1/voices/audition-clone/publish", json={"published": True})
+        assert pub.status_code == 200
+        assert pub.json()["published"] is True
+
+        # Cannot edit metadata or deprecate while published
+        assert (
+            client.patch("/v1/voices/audition-clone", json={"tags": ["blocked"]}).status_code
+            == 400
+        )
+        assert (
+            client.patch("/v1/voices/audition-clone/deprecate", json={"deprecated": True}).status_code
+            == 400
+        )
+
+        # Unpublish -> Deprecate -> verify ?deprecated=false|true|all -> Restore
+        assert (
+            client.patch("/v1/voices/audition-clone/publish", json={"published": False}).status_code
+            == 200
+        )
+        dep = client.patch("/v1/voices/audition-clone/deprecate", json={"deprecated": True})
+        assert dep.status_code == 200
+        assert dep.json()["deprecated"] is True
+
+        active_names = [v["name"] for v in client.get("/v1/voices?all=true").json()["voices"]]
+        assert "audition-clone" not in active_names
+        dep_names = [
+            v["name"]
+            for v in client.get("/v1/voices?all=true&deprecated=true").json()["voices"]
+        ]
+        assert dep_names == ["audition-clone"]
+        all_names = [
+            v["name"]
+            for v in client.get("/v1/voices?all=true&deprecated=all").json()["voices"]
+        ]
+        assert "audition-clone" in all_names
+
+        restored = client.patch("/v1/voices/audition-clone/deprecate", json={"deprecated": False})
+        assert restored.status_code == 200
+        assert restored.json()["deprecated"] is False
+
+        # 4. Duplicate & Clip
+        dup = client.post(
+            "/v1/voices/audition-clone/duplicate",
+            json={
+                "new_name": "audition-shorts",
+                "display_name": "Shorts Variant",
+                "pause_preset": "3xs",
+            },
+        )
+        assert dup.status_code == 200, dup.text
+        assert dup.json()["name"] == "audition-shorts"
+        assert dup.json()["pause_preset"] == "3xs"
+
+        clipped = client.post(
+            "/v1/voices/audition-shorts/clip",
+            json={"start_sec": 0.0, "end_sec": 0.55, "new_name": "audition-clipped"},
+        )
+        assert clipped.status_code == 200, clipped.text
+        assert clipped.json()["name"] == "audition-clipped"
+
+        # 5. Synthesize with timings -> read-only /v1/history endpoints
+        wt = client.post(
+            "/v1/audio/speech-with-timings",
+            json={
+                "model": "qwen3-tts",
+                "voice": "sohee",
+                "input": "히스토리 테스트",
+                "response_format": "wav",
+                "save_history": True,
+            },
+        )
+        assert wt.status_code == 200
+        wt_body = wt.json()
+        assert wt_body["job_id"]
+        assert wt_body["history_id"]
+
+        hist_list = client.get("/v1/history?limit=10").json()
+        assert hist_list["total"] >= 1
+        hid = wt_body["history_id"]
+        assert client.get(f"/v1/history/{hid}").status_code == 200
+        assert client.get(f"/v1/history/{hid}/audio").status_code == 200
+        assert client.get(f"/v1/history/{hid}/timings").status_code == 200

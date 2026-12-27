@@ -59,6 +59,7 @@ const state = {
     query: "",
     favoriteOnly: false,
     publishedOnly: false,
+    deprecatedOnly: false,
     genders: new Set(),
     modes: new Set(),
     languages: new Set(),
@@ -305,6 +306,7 @@ const el = {
   btnResetFilters: document.getElementById("btn-reset-filters"),
   btnFilterFavorite: document.getElementById("btn-filter-favorite"),
   btnFilterPublished: document.getElementById("btn-filter-published"),
+  btnFilterDeprecated: document.getElementById("btn-filter-deprecated"),
   btnFilterGender: document.getElementById("btn-filter-gender"),
   btnFilterMode: document.getElementById("btn-filter-mode"),
   btnFilterLang: document.getElementById("btn-filter-lang"),
@@ -319,6 +321,8 @@ const el = {
   btnCardMenuEdit: document.getElementById("btn-card-menu-edit"),
   btnCardMenuDuplicate: document.getElementById("btn-card-menu-duplicate"),
   btnCardMenuExport: document.getElementById("btn-card-menu-export"),
+  btnCardMenuDeprecate: document.getElementById("btn-card-menu-deprecate"),
+  btnCardMenuDeprecateLabel: document.getElementById("btn-card-menu-deprecate-label"),
   btnCardMenuDelete: document.getElementById("btn-card-menu-delete"),
   btnImportVoice: document.getElementById("btn-import-voice"),
   voiceImportFile: document.getElementById("voice-import-file"),
@@ -1086,7 +1090,7 @@ async function refreshHealth() {
 /* ---------- Voice Profiles ---------- */
 async function loadVoices({ prefetched = null } = {}) {
   try {
-    const resp = await (prefetched || apiFetch("v1/voices?all=true"));
+    const resp = await (prefetched || apiFetch("v1/voices?all=true&deprecated=all"));
     const data = await resp.json();
     state.voices = (data.voices || []).map((v, i) => ({ ...v, _idx: i }));
     renderVoiceSelect();
@@ -1134,7 +1138,8 @@ function renderVoiceSelect(preferredName = null) {
   }
   el.ttsVoice.querySelectorAll("option").forEach((opt) => opt.remove());
 
-  if (state.voices.length === 0) {
+  const activeVoices = state.voices.filter((v) => !v.deprecated);
+  if (activeVoices.length === 0) {
     const emptyOpt = document.createElement("option");
     emptyOpt.value = "";
     emptyOpt.disabled = true;
@@ -1142,7 +1147,7 @@ function renderVoiceSelect(preferredName = null) {
     el.ttsVoice.appendChild(emptyOpt);
     el.ttsVoice.value = "";
   } else {
-    for (const v of state.voices) {
+    for (const v of activeVoices) {
       const opt = document.createElement("option");
       opt.value = v.name;
 
@@ -1230,6 +1235,7 @@ function hasActiveFilters() {
     state.filters.query.trim().length > 0 ||
     state.filters.favoriteOnly ||
     state.filters.publishedOnly ||
+    state.filters.deprecatedOnly ||
     state.filters.genders.size > 0 ||
     state.filters.modes.size > 0 ||
     state.filters.languages.size > 0 ||
@@ -1293,6 +1299,7 @@ function saveStudioPrefs() {
         query: state.filters.query,
         favoriteOnly: state.filters.favoriteOnly,
         publishedOnly: state.filters.publishedOnly,
+        deprecatedOnly: state.filters.deprecatedOnly,
         genders: Array.from(state.filters.genders),
         modes: Array.from(state.filters.modes),
         languages: Array.from(state.filters.languages),
@@ -1368,6 +1375,9 @@ function loadStudioPrefs() {
       if (typeof prefs.filters.publishedOnly === "boolean") {
         state.filters.publishedOnly = prefs.filters.publishedOnly;
       }
+      if (typeof prefs.filters.deprecatedOnly === "boolean") {
+        state.filters.deprecatedOnly = prefs.filters.deprecatedOnly;
+      }
       const restoreSet = (arr, target) => {
         target.clear();
         if (Array.isArray(arr)) {
@@ -1401,6 +1411,7 @@ async function resetBrowserLocalStorage() {
   state.filters.query = "";
   state.filters.favoriteOnly = false;
   state.filters.publishedOnly = false;
+  state.filters.deprecatedOnly = false;
   state.filters.genders.clear();
   state.filters.modes.clear();
   state.filters.languages.clear();
@@ -1445,6 +1456,7 @@ function resetFilters() {
   state.filters.query = "";
   state.filters.favoriteOnly = false;
   state.filters.publishedOnly = false;
+  state.filters.deprecatedOnly = false;
   state.filters.genders.clear();
   state.filters.modes.clear();
   state.filters.languages.clear();
@@ -1542,6 +1554,11 @@ function getFilteredVoices() {
         return false;
       }
     }
+    if (state.filters.deprecatedOnly) {
+      if (!v.deprecated) return false;
+    } else if (v.deprecated) {
+      return false;
+    }
     if (state.filters.favoriteOnly && !v.favorite) {
       return false;
     }
@@ -1609,6 +1626,16 @@ function syncFilterUI(shownCount, totalCount) {
     el.btnFilterPublished.classList.toggle("has-selection", state.filters.publishedOnly);
     el.btnFilterPublished.setAttribute("aria-pressed", String(state.filters.publishedOnly));
   }
+  if (el.btnFilterDeprecated) {
+    const depCount = state.voices.filter((v) => v.deprecated).length;
+    el.btnFilterDeprecated.classList.toggle("has-selection", state.filters.deprecatedOnly);
+    el.btnFilterDeprecated.setAttribute("aria-pressed", String(state.filters.deprecatedOnly));
+    const depBadge = el.btnFilterDeprecated.querySelector(".filter-btn-badge");
+    if (depBadge) {
+      depBadge.hidden = depCount === 0;
+      depBadge.textContent = depCount > 0 ? String(depCount) : "";
+    }
+  }
 
   const btnSpecs = [
     [el.btnFilterGender, tr("voices.filterGender"), state.filters.genders.size],
@@ -1668,6 +1695,11 @@ function syncFilterUI(shownCount, totalCount) {
       state.filters.publishedOnly = false;
     });
   }
+  if (state.filters.deprecatedOnly) {
+    addPill(tr("voices.filterChipDeprecated"), () => {
+      state.filters.deprecatedOnly = false;
+    });
+  }
   for (const g of state.filters.genders) {
     const label = getGenderLabel(g) || tr("gender.other");
     addPill(tr("voices.pillGender", { label }), () => state.filters.genders.delete(g));
@@ -1714,6 +1746,28 @@ async function togglePublishVoice(name) {
     );
   } catch (err) {
     showToast(tr("voices.publishFailed", { msg: err.message }), true);
+  }
+}
+
+async function toggleDeprecateVoice(name) {
+  try {
+    const resp = await apiFetch(`admin/voices/${encodeURIComponent(name)}/deprecate`, {
+      method: "PATCH",
+    });
+    const updated = await resp.json();
+    const target = state.voices.find((item) => item.name === updated.name);
+    if (target) target.deprecated = Boolean(updated.deprecated);
+    renderVoiceSelect();
+    renderApiVoiceSelect();
+    renderVoicesList();
+    loadCatalogPreview();
+    showToast(
+      updated.deprecated
+        ? tr("voices.deprecatedToast", { name: updated.name })
+        : tr("voices.restoredToast", { name: updated.name })
+    );
+  } catch (err) {
+    showToast(tr("voices.deprecateFailed", { msg: err.message }), true);
   }
 }
 
@@ -1767,6 +1821,7 @@ function openVoiceCardMenu(voiceName, anchorBtn) {
   state.cardMenuVoice = voiceName;
   const v = state.voices.find((item) => item.name === voiceName);
   const isPublished = Boolean(v?.published);
+  const isDeprecated = Boolean(v?.deprecated);
   const isReady = Boolean(v?.ready);
 
   if (el.btnCardMenuPublishLabel) {
@@ -1775,14 +1830,32 @@ function openVoiceCardMenu(voiceName, anchorBtn) {
       : tr("voices.publish");
   }
   if (el.btnCardMenuPublish) {
-    const cannotPublish = !isPublished && !isReady;
+    const cannotPublish = !isPublished && (!isReady || isDeprecated);
     el.btnCardMenuPublish.disabled = cannotPublish;
     if (cannotPublish) {
-      el.btnCardMenuPublish.dataset.tooltip = tr("voices.publishNeedsReady");
+      el.btnCardMenuPublish.dataset.tooltip = isDeprecated
+        ? tr("voices.publishDeprecatedLocked")
+        : tr("voices.publishNeedsReady");
       el.btnCardMenuPublish.dataset.tooltipPos = "left";
     } else {
       delete el.btnCardMenuPublish.dataset.tooltip;
       delete el.btnCardMenuPublish.dataset.tooltipPos;
+    }
+  }
+  if (el.btnCardMenuDeprecateLabel) {
+    el.btnCardMenuDeprecateLabel.textContent = isDeprecated
+      ? tr("voices.restore")
+      : tr("voices.deprecate");
+  }
+  if (el.btnCardMenuDeprecate) {
+    const cannotDeprecate = isPublished && !isDeprecated;
+    el.btnCardMenuDeprecate.disabled = cannotDeprecate;
+    if (cannotDeprecate) {
+      el.btnCardMenuDeprecate.dataset.tooltip = tr("voices.deprecateLocked");
+      el.btnCardMenuDeprecate.dataset.tooltipPos = "left";
+    } else {
+      delete el.btnCardMenuDeprecate.dataset.tooltip;
+      delete el.btnCardMenuDeprecate.dataset.tooltipPos;
     }
   }
   if (el.btnCardMenuEdit) {
@@ -1862,7 +1935,10 @@ function renderVoicesList() {
   for (const v of pageItems) {
     const isSelected = state.playgroundMode === "profile" && el.ttsVoice.value === v.name;
     const card = document.createElement("article");
-    card.className = isSelected ? "voice-card is-selected" : "voice-card";
+    card.className =
+      "voice-card" +
+      (isSelected ? " is-selected" : "") +
+      (v.deprecated ? " is-deprecated" : "");
     card.dataset.voiceName = v.name;
 
     const layout = document.createElement("div");
@@ -1913,6 +1989,13 @@ function renderVoicesList() {
       idOnly.className = "mono-badge voice-id-only";
       idOnly.textContent = v.name;
       titleRow.appendChild(idOnly);
+    }
+
+    if (v.deprecated) {
+      const depBadge = document.createElement("span");
+      depBadge.className = "badge badge-warn";
+      depBadge.textContent = tr("voices.deprecatedBadge");
+      titleRow.appendChild(depBadge);
     }
 
     const topActions = document.createElement("div");
@@ -4695,17 +4778,18 @@ function renderHistoryList() {
 function renderApiVoiceSelect() {
   const prev = el.apiVoiceSelect.value;
   el.apiVoiceSelect.textContent = "";
-  for (const v of state.voices) {
+  const activeVoices = state.voices.filter((v) => !v.deprecated);
+  for (const v of activeVoices) {
     const opt = document.createElement("option");
     opt.value = v.name;
     opt.textContent = v.display_name ? `${v.display_name} (${v.name})` : v.name;
     el.apiVoiceSelect.appendChild(opt);
   }
 
-  if (prev && state.voices.some((v) => v.name === prev)) {
+  if (prev && activeVoices.some((v) => v.name === prev)) {
     el.apiVoiceSelect.value = prev;
-  } else if (state.voices.length > 0) {
-    el.apiVoiceSelect.value = state.voices[0].name;
+  } else if (activeVoices.length > 0) {
+    el.apiVoiceSelect.value = activeVoices[0].name;
   }
 }
 
@@ -5811,7 +5895,7 @@ async function initI18nUI() {
 
 async function init() {
   switchTab(tabFromLocation(), { push: false });
-  const voicesReq = apiFetch("v1/voices?all=true");
+  const voicesReq = apiFetch("v1/voices?all=true&deprecated=all");
   const settingsReq = apiFetch("admin/settings");
   const presetsReq = apiFetch("admin/presets");
   const historyReq = apiFetch("admin/history?source=studio");
@@ -6188,6 +6272,12 @@ async function init() {
     saveStudioPrefs();
     renderVoicesList();
   });
+  el.btnFilterDeprecated?.addEventListener("click", () => {
+    state.filters.deprecatedOnly = !state.filters.deprecatedOnly;
+    state.page = 1;
+    saveStudioPrefs();
+    renderVoicesList();
+  });
   for (const cb of document.querySelectorAll(".filter-popover input[type='checkbox']")) {
     cb.addEventListener("change", () => {
       const group = cb.dataset.filterGroup;
@@ -6238,6 +6328,11 @@ async function init() {
     const target = state.cardMenuVoice;
     el.voiceCardMenu.hidePopover();
     if (target) exportVoiceProfile(target);
+  });
+  el.btnCardMenuDeprecate?.addEventListener("click", () => {
+    const target = state.cardMenuVoice;
+    el.voiceCardMenu.hidePopover();
+    if (target) toggleDeprecateVoice(target);
   });
   el.btnCardMenuDelete.addEventListener("click", () => {
     const target = state.cardMenuVoice;

@@ -20,6 +20,34 @@
 - Call `POST /v1/audio/speech-with-timings` for audio plus word timestamps, `POST /v1/audio/speech` for OpenAI-compatible streams, and `GET /v1/voices?published=true&ready=true` so external apps only use publish-locked voices.
 - Run on 16GB Apple Silicon Macs using one active TTS model slot, `IDLE_TIMEOUT_SECONDS` auto-unload, deferred `POST /v1/unload` (`mode="if_idle"`), SQLite (`tts_designer.db` WAL + FTS5 trigram) + media folders under `DATA_ROOT`, and `/openapi.json` plus `/llms.txt` for AI agents.
 
+## Voice production cycle
+
+Raw TTS engines generate one-off audio clips; pairing the engine with Voice Studio (`/`), an OpenAI-compatible HTTP API (`/v1/*`), and an MCP server (`/mcp`) turns those models into a repeatable voice production pipeline. You (or an AI agent via MCP) describe the desired vocal nuance, audition candidates without cluttering your library, listen and trim the winning 12-15s take into a fixed `clone` profile, and then automate long-script synthesis with consistent speaker identity, `-14`/`-16 LUFS` loudness normalization, and Whisper word timestamps — while inspecting, retesting, or retiring voices from the unified `/history` and Studio UI.
+
+```mermaid
+flowchart TD
+    subgraph Control["Human & AI Control Plane"]
+        Human["Human · Web Studio (/)"]
+        Agent["AI Agent · MCP (/mcp)"]
+    end
+
+    A["1. Audition — VoiceDesign instructions (12-15s) or Mic/Upload"]
+    B["2. Listen & Verify — Audio review · Waveform trim · Whisper STT"]
+    C["3. Lock Clone Profile — 24kHz ref WAV · Optional presets · Publish lock"]
+    D["4. Automated TTS API — /v1/audio/speech · speech-with-timings · /v1/jobs"]
+    E["5. Outputs & Review — Audio + Word timestamps · Similarity · /history"]
+
+    Human --> A
+    Agent --> A
+    A -->|"Temp audition (job_id)"| B
+    B -->|"Refine prompt & retry"| A
+    B -->|"Winning take (source_job_id / trim)"| C
+    C -->|"Published voice ID"| D
+    D -->|"Chunked batch + LUFS + Whisper"| E
+    E -->|"Verify / retest / clone from history"| B
+    E -.->|"Soft-deprecate unused voices"| C
+```
+
 ## Features
 
 The built-in Voice Studio web UI (`/`) covers voice auditioning, profile management, and script reading:
@@ -32,13 +60,9 @@ The built-in Voice Studio web UI (`/`) covers voice auditioning, profile managem
 
 ![Generation Result, Word Timestamps, and History](./docs/images/result-en.png)
 
-The HTTP API serves external applications:
-- `POST /v1/audio/speech` provides OpenAI-compatible audio synthesis.
-- `POST /v1/audio/speech-with-timings` returns `audio_base64` alongside Whisper word timestamps (`words`).
-- `GET /v1/voices` and `GET /v1/voices/{name}` expose a paginated, filterable voice catalog (`published=true&ready=true`).
-- `GET /v1/presets` exposes built-in sampling, pause, and loudness presets with exact numeric values and current server defaults.
-- `GET /v1/jobs`, `POST /v1/jobs/speech`, `GET /v1/jobs/{job_id}`, and `POST /v1/jobs/{job_id}/cancel` (`DELETE /v1/jobs/{job_id}`) inspect and manage running/queued synthesis across all channels.
-- `GET /v1/status` and `POST /v1/unload` report queue state and schedule deferred idle unloads (`mode="if_idle"`).
+The HTTP API and MCP server cover external applications and AI agents:
+- **HTTP API** ([docs/api.md](./docs/api.md)): 28 public endpoints for OpenAI-compatible speech (`POST /v1/audio/speech`), Whisper word timestamps (`POST /v1/audio/speech-with-timings`), voice cloning/lifecycle (`from-generation`, `from-audio`, `PATCH`, `publish`, `deprecate`, `duplicate`, `clip`), read-only history (`GET /v1/history`), presets (`GET /v1/presets`), unified jobs (`GET /v1/jobs`, `cancel`), and `POST /v1/unload`.
+- **MCP Server** ([docs/mcp.md](./docs/mcp.md)): 16 Streamable HTTP tools at `/mcp` for audition-to-clone voice casting, profile management, synthesis, job control, history search, and RAM management.
 
 For 16GB Apple Silicon machines, the server uses 8-bit and 4-bit quantized MLX models by default (`Qwen3-TTS-12Hz-1.7B-*-8bit` and `whisper-large-v3-turbo-q4`), keeps one active TTS model slot on a dedicated MLX worker thread to avoid Metal GPU contention, and unloads idle models from RAM after `IDLE_TIMEOUT_SECONDS` (default `300`s).
 
@@ -89,7 +113,7 @@ To stop the server:
 ### 3. Try Voice Studio in the browser
 
 1. Open Voice Studio (`/`). Pick a starter voice (`English Standard`, `Calm Narrator`, `Korean Standard`) under `Profile Voice : Read Script`, or stay in `Voice Design : New Voice Audition`, choose a language and example chips, and click Generate Speech. The required model downloads automatically on the first run.
-2. To keep a generated voice with a fixed tone, open Result · History on the right rail and click Save as clone voice (with optional waveform trimming). You can also click Add in Voice Profiles to record from your microphone or upload a 5-15s reference audio clip.
+2. To keep a generated voice with a fixed tone, open Result · History on the right rail and click Save as clone voice (with optional waveform trimming). You can also click Add in Voice Profiles to record from your microphone or upload a 12-15s (up to 18s) reference audio clip.
 3. When a profile is ready for external apps, open its card menu and click Publish to lock editing and deletion and expose it at `GET /v1/voices?published=true&ready=true`. Ready-to-use `curl` and Python snippets appear in the TTS API tab.
 
 ### 4. Test via CLI
@@ -130,7 +154,8 @@ Server binding and storage paths can be configured in `.env` (created by `./scri
 | `DEFAULT_LANGUAGE` | `English` | `.env`, Settings | Default synthesis language when requests omit `language` (`English`, `Korean`, `Japanese`, `Chinese`, `Auto`). |
 | `TTS_CUSTOM_VOICE_MODEL`, `TTS_BASE_MODEL`, `TTS_VOICE_DESIGN_MODEL`, `WHISPER_MODEL` | 8-bit / 4-bit MLX | `.env`, Settings | Hugging Face model IDs for CustomVoice, Voice Cloning, VoiceDesign, and Whisper. Changing a model in Settings unloads the active RAM model so the new one downloads on the next request. |
 | `IDLE_TIMEOUT_SECONDS` | `300` | `.env`, Settings | Seconds of inactivity before cached models unload from RAM (`0` disables auto-unload). |
-| `HISTORY_MAX_ITEMS` | `30` | Settings | Maximum number of saved generation history entries. |
+| `HISTORY_MAX_ITEMS` | `100` | Settings | Maximum number of saved generation history entries. |
+| `MCP_ENABLED` | `false` | `.env`, Settings | Enables the server-embedded Streamable HTTP MCP endpoint (`/mcp`). |
 | `NORMALIZE_TEXT`, `TEMPERATURE`, `TOP_P`, `REPETITION_PENALTY` | `true`, `0.9`, `1.0`, `1.05` | `.env`, Settings | Default input text normalization and sampling parameters (overridable via sampling presets, profile settings, or per-request fields). |
 | `TRIM_SILENCE`, `NORMALIZE_LOUDNESS`, `TARGET_LUFS` | `false`, `true`, `-16.0` | `.env`, Settings | Optional `ffmpeg` leading/trailing silence trimming and EBU R128 loudness normalization (`-36` to `-6` LUFS; cascades request > profile > global). |
 | `AUTO_CHUNK`, `DYNAMIC_BATCH`, `CHUNK_MAX_WORDS`, `CHUNK_BATCH_SIZE`, `CHUNK_MAX_BATCH_SIZE`, `CROSSFADE_MS`, `SENTENCE_PAUSE_MS`, `PARAGRAPH_PAUSE_MS` | `true`, `true`, `25`, `4`, `auto`, `50`, `1000`, `2000` | `.env`, Settings | Sentence-per-chunk splitting, optional length-budgeted dynamic GPU batching (with RAM-aware or manual max cap), boundary crossfade, and inter-sentence/paragraph pauses (cascades request > `pause_preset` > profile > global). |
@@ -149,9 +174,11 @@ UI translations live in `src/tts_designer/static/locales/<code>.json` (discovere
 
 ## API docs and AI agent integration
 
-- Swagger UI is at [http://127.0.0.1:8880/docs](http://127.0.0.1:8880/docs) (`TTS API` public endpoints only).
-- OpenAPI JSON is at [http://127.0.0.1:8880/openapi.json](http://127.0.0.1:8880/openapi.json).
-- The agent summary guide is in [docs/api.md](docs/api.md) and served at `GET /llms.txt`.
+- Swagger UI: [http://127.0.0.1:8880/docs](http://127.0.0.1:8880/docs) (`TTS API` public endpoints only)
+- OpenAPI JSON: [http://127.0.0.1:8880/openapi.json](http://127.0.0.1:8880/openapi.json)
+- HTTP API Reference: [docs/api.md](./docs/api.md)
+- MCP Guide (16 tools): [docs/mcp.md](./docs/mcp.md)
+- Combined LLM Guide: `GET /llms.txt` (`docs/api.md` + `docs/mcp.md`)
 
 When calling from a Docker container on macOS, set `TTS_HOST=0.0.0.0` in `.env` and connect to `http://host.docker.internal:8880`.
 
@@ -179,15 +206,16 @@ for voice selection and POST /v1/unload {"mode":"if_idle","grace_seconds":5} aft
 }
 ```
 
-Available tools:
+It exposes 16 tools covering the full **Audition → Listen → Save as Clone** voice-casting flow, profile updates/deprecation/duplication/clipping, preset inspection, history search, sync/async synthesis, job cancellation, and RAM unloading. See [docs/mcp.md](./docs/mcp.md) for the full tool reference and prompt tips.
 
-- `list_voices` / `get_voice`: discover and inspect voice profiles
-- `get_presets`: inspect built-in sampling, pause, and loudness preset values and current server defaults
-- `design_voice`: create a new reusable `clone` voice profile directly from text instructions
-- `synthesize_speech`: generate audio and return downloadable `audio_url` / `timings_url`
-- `start_speech_job` / `get_speech_job`: run long-form synthesis asynchronously with live progress tracking (`stage`, `progress`, `elapsed_seconds`)
-- `list_speech_jobs` / `cancel_speech_job`: inspect active/queued jobs across Studio, API, and MCP, or cancel a job by `job_id`
-- `server_status` / `unload_models`: check loaded models and free RAM
+Example prompt to cast and verify voices with an AI agent over MCP:
+
+```text
+Using tts-designer MCP, design 2 trustworthy Korean male documentary voices for YouTube
+(one deep cinematic narrator and one crisp explainer). Audition and listen to each take
+until there are no sighs or artifacts, save the winning takes as clone profiles, and run
+a short side-by-side comparison test.
+```
 
 ### OpenAI Python SDK (`POST /v1/audio/speech`)
 

@@ -2818,6 +2818,17 @@ select:user-invalid {
   background: var(--accent-soft);
 }
 
+.voice-card.is-deprecated {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--warn) 50%, var(--border));
+  opacity: 0.82;
+}
+
+.filter-btn-deprecated.has-selection {
+  border-color: color-mix(in srgb, var(--warn) 65%, var(--border));
+  color: var(--warn);
+}
+
 .voice-card-skeleton {
   border: 1px solid var(--border);
   background: var(--bg);
