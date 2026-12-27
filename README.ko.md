@@ -23,13 +23,12 @@ Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호�
 ## 주요 기능
 
 내장 Voice Studio 웹 UI(`/`)에서 보이스 오디션, 프로필 관리, 대본 읽기를 처리합니다.
-- 자연어 지시문(`instructions`)으로 새 목소리를 오디션(`Voice Design : 새 목소리 오디션`, 40어절 이하 제한, 장문은 클론 프로필로 저장해 사용)하거나, 저장된 보이스 프로필로 대본을 읽어(`Profile Voice : 대본 읽기`) 음성과 클릭 가능한 단어 타임스탬프를 생성합니다.
-- 보이스 프로필 생성, 편집, 복제, 삭제, 즐겨찾기, 배포(`published`) 잠금, 드래그앤드롭 아바타 이미지(자동 256×256 정사각형 크롭), 샘플 재생, 검색·필터·정렬·페이징을 지원합니다.
-- 브라우저 마이크 녹음이나 오디오 업로드 후 듀얼 핸들 파형으로 구간을 자르고 `mlx-whisper`로 대본을 자동 인식합니다.
-- 샘플링 프리셋(`표현형`, `원본`, `균형형`, `안정형`, `기계적`), 입력 텍스트 정규화, 선택형 `ffmpeg` 후처리(앞뒤 무음 트리밍 + EBU R128 라우드니스 정규화, `target_lufs` 요청 > 프로필 > 전역 설정 계단식 오버라이드)를 지원하며, 클론 결과에 화자 유사도(`X-Speaker-Similarity` / `speaker_similarity`)를 함께 제공합니다.
-- 긴 대본은 문장·어절(일본어/중국어는 `budoux` 문절) 기준으로 자동 분할하고, `clone`·`custom_voice`는 `batch_generate` GPU 배치로 병렬 합성한 뒤 크로스페이드와 문장/문단 휴지로 이어붙입니다. 웹 스튜디오는 비동기 Job 폴링으로 동작해 Cloudflare 등 프록시 환경에서도 100초 타임아웃 없이 장문을 생성합니다.
-- 보이스 프로필을 `.zip`으로 내보내고 가져올 수 있으며, 전용 `생성 기록(/history)` 탭에서 `Studio` · `API` · `MCP` 전체 생성 기록(기본 100개 보관)을 검색·필터링·재생하거나 스튜디오로 불러와 재테스트하고 클론 보이스로 저장할 수 있습니다.
-- UI 언어는 영어가 기본이며 한국어가 함께 들어 있고, JSON 언어 팩을 추가할 수 있습니다.
+- 자연어 지시문(`instructions`)으로 목소리를 오디션(`40어절` 이하, 장문은 클론 프로필로 저장)하거나, 마이크 녹음·오디오 업로드·생성된 음성에서 듀얼 핸들 파형 트리밍과 `mlx-whisper` 자동 전사로 클론 보이스 프로필을 만듭니다.
+- 배포 잠금(`published`)으로 외부 앱에 노출할 프로필(`GET /v1/voices?published=true&ready=true`)을 편집·삭제로부터 보호하고, 레퍼런스 음성과 아바타가 포함된 `.zip` 아카이브로 프로필을 내보내거나 가져옵니다.
+- 샘플링 프리셋(`표현형`, `원본`, `균형형`, `안정형`, `기계적`), 텍스트 정규화, 선택형 `ffmpeg` 후처리(앞뒤 무음 트리밍 + EBU R128 라우드니스 정규화, `target_lufs` 요청 > 프로필 > 전역 설정 우선순위), 클론 화자 유사도(`X-Speaker-Similarity` / `speaker_similarity`) 검증을 지원합니다.
+- 긴 대본은 문장·어절(일본어·중국어는 `budoux` 문절) 기준으로 자동 분할하고, `clone`·`custom_voice`는 `batch_generate` GPU 배치로 병렬 합성한 뒤 크로스페이드와 문장/문단 휴지로 이어붙입니다. 웹 스튜디오는 비동기 Job 폴링으로 동작해 Cloudflare 등 프록시 환경에서도 100초 타임아웃 없이 장문을 생성합니다.
+- `Studio` · `API` · `MCP` 전 채널의 생성 결과를 모으는 `/history` 탭(기본 100개 보관)에서 적용 파라미터·소요 시간·단어 타임스탬프 상세 확인, 스튜디오 원클릭 재테스트, 실시간 진행/대기 큐 조회 및 취소를 제공합니다.
+- `src/tts_designer/static/locales/`에 JSON 언어 파일을 추가하면 새 UI 언어를 바로 적용할 수 있습니다(영어·한국어 기본 포함, [새 UI 언어 팩 추가하기](#새-ui-언어-팩-추가하기) 참고).
 
 ![생성 결과, 단어 타임스탬프 및 생성 기록](./docs/images/result-ko.png)
 
@@ -37,6 +36,8 @@ Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호�
 - `POST /v1/audio/speech`: OpenAI SDK와 호환되는 음성 스트림 생성
 - `POST /v1/audio/speech-with-timings`: `audio_base64`와 Whisper 단어별 타임스탬프(`words`) 반환
 - `GET /v1/voices`, `GET /v1/voices/{name}`: 페이징·필터·정렬을 지원하는 보이스 카탈로그 (`published=true&ready=true` 지원)
+- `GET /v1/presets`: 기본 샘플링·휴지·라우드니스 프리셋의 실제 수치 및 현재 서버 기본값 조회
+- `GET /v1/jobs`, `POST /v1/jobs/speech`, `GET /v1/jobs/{job_id}`, `POST /v1/jobs/{job_id}/cancel` (`DELETE /v1/jobs/{job_id}`): 전체 채널의 진행 중·대기 중 작업 조회, 비동기 합성, 취소
 - `GET /v1/status`, `POST /v1/unload`: 큐 상태 확인 및 작업 완료 후 지연 언로드(`mode="if_idle"`)
 
 16GB Apple Silicon 환경을 기준으로 8-bit/4-bit 양자화 모델(`Qwen3-TTS-12Hz-1.7B-*-8bit`, `whisper-large-v3-turbo-q4`)을 기본 사용하며, 단일 TTS 모델 슬롯과 전용 MLX 워커 스레드로 Metal GPU 동시 접근 충돌을 막고 유휴 시간(`IDLE_TIMEOUT_SECONDS`, 기본 300초) 경과 시 RAM에서 모델을 자동으로 내립니다.
@@ -180,11 +181,13 @@ http://127.0.0.1:8880/llms.txt (필요 시 http://127.0.0.1:8880/openapi.json)�
 
 제공 도구:
 
-- `list_voices` / `get_voice` — 보이스 프로필 목록 조회 및 상세 설정 확인
-- `design_voice` — 텍스트 지시문만으로 새 가상 목소리를 만들고 재사용 가능한 `clone` 프로필로 저장
-- `synthesize_speech` — 음성 생성 후 다운로드 가능한 `audio_url` / `timings_url` 반환
-- `start_speech_job` / `get_speech_job` — 장문 합성을 비동기로 실행하고 실시간 진행률(`stage`, `progress`, `elapsed_seconds`) 조회
-- `server_status` / `unload_models` — 로드된 모델 상태 확인 및 RAM 해제
+- `list_voices` / `get_voice`: 보이스 프로필 목록 조회 및 상세 설정 확인
+- `get_presets`: 샘플링·휴지·라우드니스 프리셋 수치 및 현재 서버 기본값 조회
+- `design_voice`: 텍스트 지시문만으로 새 가상 목소리를 만들고 재사용 가능한 `clone` 프로필로 저장
+- `synthesize_speech`: 음성 생성 후 다운로드 가능한 `audio_url` / `timings_url` 반환
+- `start_speech_job` / `get_speech_job`: 장문 합성을 비동기로 실행하고 실시간 진행률(`stage`, `progress`, `elapsed_seconds`) 조회
+- `list_speech_jobs` / `cancel_speech_job`: Studio · API · MCP 전체 진행/대기 작업 목록 조회 및 `job_id` 기준 취소
+- `server_status` / `unload_models`: 로드된 모델 상태 확인 및 RAM 해제
 
 ### OpenAI Python SDK (`POST /v1/audio/speech`)
 

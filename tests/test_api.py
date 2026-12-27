@@ -343,6 +343,7 @@ def test_openapi_tags_and_llms_txt(tmp_path: Path) -> None:
         assert paths["/v1/audio/speech"]["post"]["tags"] == ["TTS API"]
         assert paths["/v1/audio/speech-with-timings"]["post"]["tags"] == ["TTS API"]
         assert paths["/v1/voices"]["get"]["tags"] == ["TTS API"]
+        assert paths["/v1/presets"]["get"]["tags"] == ["TTS API"]
         assert paths["/v1/voices/{name}"]["get"]["tags"] == ["TTS API"]
         assert paths["/voices/{name}/sample"]["get"]["tags"] == ["TTS API"]
         assert paths["/voices/{name}/avatar"]["get"]["tags"] == ["TTS API"]
@@ -352,10 +353,26 @@ def test_openapi_tags_and_llms_txt(tmp_path: Path) -> None:
         assert "/admin/voices" not in paths
         assert "/admin/settings" not in paths
 
+        speech_props = doc["components"]["schemas"]["SpeechRequest"]["properties"]
+        assert "1.15" in speech_props["sampling_preset"]["description"]
+        assert "1000/2000" in speech_props["pause_preset"]["description"]
+        assert "-16" in speech_props["target_lufs"]["description"]
+
+        presets_r = client.get("/v1/presets")
+        assert presets_r.status_code == 200
+        presets_body = presets_r.json()
+        assert len(presets_body["sampling_presets"]) == 5
+        assert len(presets_body["pause_presets"]) == 11
+        assert len(presets_body["loudness_presets"]) == 4
+        assert presets_body["sampling_presets"][0]["name"] == "expressive"
+        assert presets_body["sampling_presets"][0]["temperature"] == 1.15
+        assert presets_body["defaults"]["target_lufs"] == -16.0
+
         llms = client.get("/llms.txt")
         assert llms.status_code == 200
         assert llms.headers["content-type"].startswith("text/plain")
         assert "/v1/voices" in llms.text
+        assert "/v1/presets" in llms.text
         assert "/v1/audio/speech" in llms.text
         assert "/v1/unload" in llms.text
         assert "voice-design" not in llms.text

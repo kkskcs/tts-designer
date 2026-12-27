@@ -8,7 +8,15 @@ from pydantic import BaseModel, Field
 
 from tts_designer.audio import AudioFormat
 from tts_designer.history import HistoryItem, HistorySource
-from tts_designer.voices import PausePreset, SamplingPreset, VoiceGender, VoiceMode
+from tts_designer.voices import (
+    PAUSE_PRESET_HELP,
+    SAMPLING_PRESET_HELP,
+    TARGET_LUFS_HELP,
+    PausePreset,
+    SamplingPreset,
+    VoiceGender,
+    VoiceMode,
+)
 
 
 class SpeechRequest(BaseModel):
@@ -24,20 +32,26 @@ class SpeechRequest(BaseModel):
     gender: VoiceGender | None = None
     save_history: bool | None = None
     normalize_text: bool | None = None
-    sampling_preset: SamplingPreset | None = None
+    sampling_preset: SamplingPreset | None = Field(
+        default=None, description=SAMPLING_PRESET_HELP
+    )
     temperature: float | None = Field(default=None, ge=0.05, le=2.0)
     top_p: float | None = Field(default=None, ge=0.1, le=1.0)
     repetition_penalty: float | None = Field(default=None, ge=1.0, le=2.0)
     trim_silence: bool | None = None
     normalize_loudness: bool | None = None
-    target_lufs: float | None = Field(default=None, ge=-36.0, le=-6.0)
+    target_lufs: float | None = Field(
+        default=None, ge=-36.0, le=-6.0, description=TARGET_LUFS_HELP
+    )
     auto_chunk: bool | None = None
     dynamic_batch: bool | None = None
     chunk_max_words: int | None = Field(default=None, ge=5, le=200)
     chunk_batch_size: int | None = Field(default=None, ge=1, le=16)
     chunk_max_batch_size: int | None = Field(default=None, ge=1, le=32)
     crossfade_ms: int | None = Field(default=None, ge=0, le=500)
-    pause_preset: PausePreset | None = None
+    pause_preset: PausePreset | None = Field(
+        default=None, description=PAUSE_PRESET_HELP
+    )
     sentence_pause_ms: int | None = Field(default=None, ge=0, le=5000)
     paragraph_pause_ms: int | None = Field(default=None, ge=0, le=8000)
 
@@ -430,3 +444,39 @@ class RuntimeSettingsResponse(BaseModel):
     environment: dict[str, str]
     model_presets: dict[str, list[dict[str, str]]]
     storage: StorageInfo
+
+
+class SamplingPresetInfo(BaseModel):
+    """Numeric parameters and usage guidance for a sampling preset."""
+
+    name: SamplingPreset
+    temperature: float
+    top_p: float
+    repetition_penalty: float
+    description: str
+
+
+class PausePresetInfo(BaseModel):
+    """Sentence and paragraph pause durations (ms) for a pause preset."""
+
+    name: PausePreset
+    sentence_pause_ms: int
+    paragraph_pause_ms: int
+
+
+class LoudnessPresetInfo(BaseModel):
+    """Recommended EBU R128 loudness target."""
+
+    name: str
+    target_lufs: float
+    description: str
+
+
+class SynthesisPresetsResponse(BaseModel):
+    """Built-in synthesis presets and current server defaults for AI/API callers."""
+
+    sampling_presets: list[SamplingPresetInfo]
+    pause_presets: list[PausePresetInfo]
+    loudness_presets: list[LoudnessPresetInfo]
+    defaults: dict[str, Any]
+    precedence: dict[str, str]

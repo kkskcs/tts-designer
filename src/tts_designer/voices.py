@@ -59,6 +59,49 @@ SAMPLING_PRESET_VALUES: dict[str, dict[str, Any]] = {
         "repetition_penalty": 1.22,
     },
 }
+SAMPLING_PRESET_DESCRIPTIONS: dict[str, str] = {
+    "expressive": "Higher variation and emotional inflection; best for lively narration or dialogue.",
+    "native": "Upstream Qwen3-TTS default sampling balance.",
+    "balanced": "Slightly tighter sampling and mild repetition penalty for everyday clarity.",
+    "stable": "Consistent pacing and pronunciation across long scripts.",
+    "strict": "Minimal variation and strongest anti-repetition; best for flat/steady reads.",
+}
+LOUDNESS_PRESET_VALUES: dict[str, dict[str, Any]] = {
+    "youtube": {
+        "target_lufs": -14.0,
+        "description": "Loudness target for YouTube, Shorts, and social video.",
+    },
+    "podcast": {
+        "target_lufs": -16.0,
+        "description": "Default balanced loudness for podcasts and general narration.",
+    },
+    "audiobook": {
+        "target_lufs": -19.0,
+        "description": "Softer dynamic range suited for long-form audiobooks.",
+    },
+    "broadcast": {
+        "target_lufs": -23.0,
+        "description": "EBU R128 broadcast standard.",
+    },
+}
+
+SAMPLING_PRESET_HELP = (
+    "Sampling preset: expressive (temp=1.15, top_p=1.0, rep=1.05), "
+    "native (temp=0.9, top_p=1.0, rep=1.05), "
+    "balanced (temp=0.8, top_p=0.95, rep=1.1), "
+    "stable (temp=0.7, top_p=0.9, rep=1.15), "
+    "strict (temp=0.4, top_p=0.8, rep=1.22)."
+)
+PAUSE_PRESET_HELP = (
+    "Sentence/paragraph pause ms preset: "
+    "4xs (100/200), 3xs (200/400), 2xs (400/800), xs (600/1200), s (800/1600), "
+    "m (1000/2000, default), l (1200/2400), xl (1500/3000), "
+    "2xl (1800/3600), 3xl (2100/4200), 4xl (2400/4800)."
+)
+TARGET_LUFS_HELP = (
+    "EBU R128 target loudness (-36.0 to -6.0 LUFS). "
+    "Common targets: -14 (YouTube/Shorts), -16 (Podcast/default), -19 (Audiobook), -23 (Broadcast)."
+)
 VOICE_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
 AVATAR_MAX_BYTES = 5 * 1024 * 1024
 AVATAR_MEDIA_TYPES = {

@@ -57,11 +57,14 @@ from tts_designer.schemas import (
     HealthResponse,
     HistoryListResponse,
     JobListResponse,
+    LoudnessPresetInfo,
     ModelCard,
     ModelsResponse,
+    PausePresetInfo,
     RefAudioUploadResponse,
     RuntimeSettingsResponse,
     RuntimeSettingsUpdateRequest,
+    SamplingPresetInfo,
     SpeechJobRequest,
     SpeechJobResult,
     SpeechJobStatus,
@@ -71,6 +74,7 @@ from tts_designer.schemas import (
     SpeechWithTimingsResponse,
     StorageInfo,
     StorageSwitchRequest,
+    SynthesisPresetsResponse,
     TranscribeResponse,
     UnloadRequest,
     UnloadResponse,
@@ -84,7 +88,9 @@ from tts_designer.schemas import (
 )
 from tts_designer.voices import (
     AVATAR_MEDIA_TYPES,
+    LOUDNESS_PRESET_VALUES,
     PAUSE_PRESET_VALUES,
+    SAMPLING_PRESET_DESCRIPTIONS,
     SAMPLING_PRESET_VALUES,
     VoiceConfigurationError,
     VoiceGender,
@@ -726,6 +732,59 @@ def create_app(
         _prune_finished_jobs()
         return job_id
 
+    def _build_presets_response() -> SynthesisPresetsResponse:
+        return SynthesisPresetsResponse(
+            sampling_presets=[
+                SamplingPresetInfo(
+                    name=name,
+                    temperature=float(vals["temperature"]),
+                    top_p=float(vals["top_p"]),
+                    repetition_penalty=float(vals["repetition_penalty"]),
+                    description=SAMPLING_PRESET_DESCRIPTIONS.get(name, ""),
+                )
+                for name, vals in SAMPLING_PRESET_VALUES.items()
+            ],
+            pause_presets=[
+                PausePresetInfo(
+                    name=name,
+                    sentence_pause_ms=int(vals["sentence_pause_ms"]),
+                    paragraph_pause_ms=int(vals["paragraph_pause_ms"]),
+                )
+                for name, vals in PAUSE_PRESET_VALUES.items()
+            ],
+            loudness_presets=[
+                LoudnessPresetInfo(
+                    name=name,
+                    target_lufs=float(vals["target_lufs"]),
+                    description=str(vals["description"]),
+                )
+                for name, vals in LOUDNESS_PRESET_VALUES.items()
+            ],
+            defaults={
+                "default_language": cfg.default_language,
+                "normalize_text": cfg.normalize_text,
+                "temperature": cfg.temperature,
+                "top_p": cfg.top_p,
+                "repetition_penalty": cfg.repetition_penalty,
+                "trim_silence": cfg.trim_silence,
+                "normalize_loudness": cfg.normalize_loudness,
+                "target_lufs": cfg.target_lufs,
+                "auto_chunk": cfg.auto_chunk,
+                "dynamic_batch": cfg.dynamic_batch,
+                "chunk_max_words": cfg.chunk_max_words,
+                "chunk_batch_size": cfg.chunk_batch_size,
+                "chunk_max_batch_size": cfg.chunk_max_batch_size,
+                "crossfade_ms": cfg.crossfade_ms,
+                "sentence_pause_ms": cfg.sentence_pause_ms,
+                "paragraph_pause_ms": cfg.paragraph_pause_ms,
+            },
+            precedence={
+                "sampling": "explicit numeric param > request sampling_preset > profile sampling_preset > global defaults",
+                "pause": "explicit sentence_pause_ms/paragraph_pause_ms > request pause_preset > profile pause_preset > global defaults",
+                "loudness": "request target_lufs > profile target_lufs > global defaults",
+            },
+        )
+
     mcp_server, mcp_http_app = create_embedded_mcp_server(
         cfg=cfg,
         mgr=mgr,
@@ -760,6 +819,7 @@ def create_app(
         track_sync_job_fn=lambda req, with_timings=False: _track_sync_job(
             req, source="mcp", with_timings=with_timings
         ),
+        get_presets_fn=_build_presets_response,
         get_base_url=lambda: _mcp_base_url_var.get(),
     )
 
@@ -1054,7 +1114,7 @@ def create_app(
             "# tts-designer API\n\n"
             "- OpenAPI JSON: /openapi.json\n"
             "- Swagger UI: /docs\n"
-            "- Key endpoints: GET /v1/voices, POST /v1/audio/speech, "
+            "- Key endpoints: GET /v1/voices, GET /v1/presets, POST /v1/audio/speech, "
             "POST /v1/audio/speech-with-timings, GET /v1/jobs, POST /v1/jobs/{job_id}/cancel, "
             "POST /v1/unload, GET /v1/status\n"
         )
@@ -1126,6 +1186,15 @@ def create_app(
             unload_pending=st.unload_pending,
             unload_in_seconds=st.unload_in_seconds,
         )
+
+    @application.get(
+        "/v1/presets",
+        response_model=SynthesisPresetsResponse,
+        tags=["TTS API"],
+        summary="List built-in sampling, pause, and loudness presets with numeric values and server defaults",
+    )
+    async def list_presets() -> SynthesisPresetsResponse:
+        return _build_presets_response()
 
     @application.get(
         "/v1/models",

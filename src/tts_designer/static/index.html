@@ -721,13 +721,13 @@
             </div>
           </div>
 
-          <section id="hist-live-jobs" class="live-jobs-panel" hidden aria-live="polite">
+          <section id="hist-live-jobs" class="live-jobs-panel" hidden>
             <div class="live-jobs-head">
               <div class="live-jobs-title-wrap">
                 <span class="dot is-busy" aria-hidden="true"></span>
                 <h3 class="live-jobs-title" data-i18n="liveJobs.title">Active &amp; Queued Jobs</h3>
               </div>
-              <span class="mono-badge" id="hist-live-jobs-counts"></span>
+              <span class="mono-badge" id="hist-live-jobs-counts" role="status" aria-atomic="true"></span>
             </div>
             <div id="hist-live-jobs-list" class="live-jobs-list"></div>
           </section>
@@ -943,7 +943,7 @@
                 </button>
               </div>
               <pre class="code-block"><code id="api-snippet-mcp"></code></pre>
-              <p class="help-text" data-i18n="api.mcpToolsHint">Tools: list_voices · get_voice · design_voice · synthesize_speech · start_speech_job · get_speech_job · server_status · unload_models</p>
+              <p class="help-text" data-i18n="api.mcpToolsHint">Tools: list_voices · get_voice · get_presets · design_voice · synthesize_speech · start_speech_job · get_speech_job · list_speech_jobs · cancel_speech_job · server_status · unload_models</p>
             </div>
           </div>
         </section>

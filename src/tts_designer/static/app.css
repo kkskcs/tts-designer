@@ -3919,6 +3919,14 @@ dialog::backdrop {
   color: var(--accent);
 }
 
+.history-text-preview-btn:focus-visible,
+.history-word-chip:focus-visible,
+.source-pill:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 dialog.dialog-lg {
   width: min(760px, calc(100vw - 24px));
   max-height: min(88dvh, 860px);

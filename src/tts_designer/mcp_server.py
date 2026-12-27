@@ -6,12 +6,12 @@ import base64
 import re
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 from starlette.applications import Starlette
 
 from tts_designer.audio import AudioFormat, AudioProcessingError, convert_to_reference_wav
@@ -25,8 +25,12 @@ from tts_designer.schemas import (
     SpeechJobStatusResponse,
     SpeechRequest,
     SpeechWithTimingsRequest,
+    SynthesisPresetsResponse,
 )
 from tts_designer.voices import (
+    PAUSE_PRESET_HELP,
+    SAMPLING_PRESET_HELP,
+    TARGET_LUFS_HELP,
     PausePreset,
     SamplingPreset,
     VoiceConfigurationError,
@@ -53,6 +57,7 @@ def create_embedded_mcp_server(
     list_jobs_fn: Callable[[bool], JobListResponse] | None = None,
     cancel_job_fn: Callable[[str], SpeechJobStatusResponse | None] | None = None,
     track_sync_job_fn: Callable[..., AsyncIterator[Any]] | None = None,
+    get_presets_fn: Callable[[], SynthesisPresetsResponse] | None = None,
     get_base_url: Callable[[], str],
 ) -> tuple[MCPServer, Starlette]:
     """Build an in-process MCPServer and its Starlette Streamable HTTP ASGI app."""
@@ -66,9 +71,12 @@ def create_embedded_mcp_server(
         "tts-designer",
         instructions=(
             "Local Qwen3-TTS Voice Studio & synthesis server. "
-            "Use list_voices to discover profiles, design_voice to create a new reusable "
-            "voice from text instructions, synthesize_speech for short/medium scripts, and "
-            "start_speech_job + get_speech_job for long scripts with live progress tracking."
+            "Use list_voices and get_voice to discover profiles, get_presets to inspect "
+            "sampling/pause/loudness preset values, design_voice to create a new reusable "
+            "voice from text instructions, synthesize_speech for short/medium scripts, "
+            "start_speech_job + get_speech_job for long scripts with live progress tracking, "
+            "list_speech_jobs and cancel_speech_job to inspect or cancel active/queued jobs, "
+            "and server_status / unload_models to check state or free RAM."
         ),
     )
 
@@ -185,9 +193,15 @@ def create_embedded_mcp_server(
         display_name: str = "",
         description: str = "",
         tags: list[str] | None = None,
-        sampling_preset: SamplingPreset | None = None,
-        pause_preset: PausePreset | None = None,
-        target_lufs: float | None = None,
+        sampling_preset: Annotated[
+            SamplingPreset | None, Field(description=SAMPLING_PRESET_HELP)
+        ] = None,
+        pause_preset: Annotated[
+            PausePreset | None, Field(description=PAUSE_PRESET_HELP)
+        ] = None,
+        target_lufs: Annotated[
+            float | None, Field(description=TARGET_LUFS_HELP)
+        ] = None,
         overwrite: bool = False,
     ) -> dict[str, Any]:
         """Design a new synthetic voice from instructions and save it as a reusable clone profile."""
@@ -385,9 +399,15 @@ def create_embedded_mcp_server(
         with_timings: bool = False,
         include_words: bool = True,
         whisper_language: str | None = None,
-        sampling_preset: SamplingPreset | None = None,
-        pause_preset: PausePreset | None = None,
-        target_lufs: float | None = None,
+        sampling_preset: Annotated[
+            SamplingPreset | None, Field(description=SAMPLING_PRESET_HELP)
+        ] = None,
+        pause_preset: Annotated[
+            PausePreset | None, Field(description=PAUSE_PRESET_HELP)
+        ] = None,
+        target_lufs: Annotated[
+            float | None, Field(description=TARGET_LUFS_HELP)
+        ] = None,
         normalize_text: bool | None = None,
         trim_silence: bool | None = None,
         normalize_loudness: bool | None = None,
@@ -580,9 +600,15 @@ def create_embedded_mcp_server(
         gender: VoiceGender | None = None,
         with_timings: bool = False,
         whisper_language: str | None = None,
-        sampling_preset: SamplingPreset | None = None,
-        pause_preset: PausePreset | None = None,
-        target_lufs: float | None = None,
+        sampling_preset: Annotated[
+            SamplingPreset | None, Field(description=SAMPLING_PRESET_HELP)
+        ] = None,
+        pause_preset: Annotated[
+            PausePreset | None, Field(description=PAUSE_PRESET_HELP)
+        ] = None,
+        target_lufs: Annotated[
+            float | None, Field(description=TARGET_LUFS_HELP)
+        ] = None,
         normalize_text: bool | None = None,
         trim_silence: bool | None = None,
         normalize_loudness: bool | None = None,
@@ -641,6 +667,13 @@ def create_embedded_mcp_server(
                 if not include_words:
                     res.pop("words", None)
         return payload
+
+    @mcp.tool()
+    async def get_presets() -> dict[str, Any]:
+        """List built-in sampling, pause, and loudness presets with exact numeric values and current server defaults."""
+        if get_presets_fn is None:
+            raise ToolError("Presets listing is not configured.")
+        return get_presets_fn().model_dump()
 
     @mcp.tool()
     async def list_speech_jobs(

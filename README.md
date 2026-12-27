@@ -23,13 +23,12 @@
 ## Features
 
 The built-in Voice Studio web UI (`/`) covers voice auditioning, profile management, and script reading:
-- Audition new voices from natural-language `instructions` (`Voice Design : New Voice Audition`, capped at 40 words; save as a clone profile for long scripts), or read scripts with saved profiles (`Profile Voice : Read Script`) and clickable word timestamps.
-- Create, edit, duplicate, delete, favorite, and publish-lock (`published`) profiles, drag and drop avatars (auto-cropped and resized to 256×256 square), preview reference audio, and search, filter, sort, or paginate the list.
-- Record from a microphone or upload audio, trim segments with dual waveform handles, and auto-transcribe with `mlx-whisper`.
-- Tune sampling presets (`Expressive`, `Original`, `Balanced`, `Stable`, `Mechanical`), input text normalization, and optional `ffmpeg` post-processing (edge silence trimming + EBU R128 loudness normalization with cascading `target_lufs`: request > profile > global Settings), and inspect `X-Speaker-Similarity` / `speaker_similarity` on clone outputs.
-- Synthesize long scripts automatically with sentence-first, word/phrase-counted chunking (`budoux` phrase segmentation for unspaced Japanese/Chinese), `batch_generate` GPU batching for `clone` and `custom_voice`, configurable crossfade and sentence/paragraph pauses, and async studio job polling so long runs do not time out behind reverse proxies such as Cloudflare.
-- Export and import profiles as portable `.zip` archives, browse and filter unified generation history (`Studio`, `API`, and `MCP` in the dedicated `/history` tab with up to `100` retained items by default), retest in Studio with one click, and save generated audio directly as a clone voice.
-- Switch UI languages at runtime (English by default, Korean included, and custom JSON packs supported).
+- Audition new voices from natural-language `instructions` (`Voice Design : New Voice Audition`, capped at 40 words; save as a clone profile for long scripts), or clone a voice from mic recording, uploaded audio, or any generated sample using dual-handle waveform trimming and `mlx-whisper` auto-transcription.
+- Freeze profiles against edits and deletion with `published` so external callers only consume approved voices (`GET /v1/voices?published=true&ready=true`), and export/import portable `.zip` voice packs with reference audio and avatars.
+- Tune sampling presets (`Expressive`, `Original`, `Balanced`, `Stable`, `Mechanical`), input text normalization, and optional `ffmpeg` post-processing (edge silence trim + EBU R128 loudness normalization with cascading `target_lufs`: request > profile > global Settings), and inspect `X-Speaker-Similarity` / `speaker_similarity` on clone outputs.
+- Synthesize long scripts automatically with sentence-first, word/phrase-counted chunking (`budoux` phrase segmentation for unspaced Japanese/Chinese), `batch_generate` GPU batching for `clone` and `custom_voice`, configurable crossfade and sentence/paragraph pauses, and async Studio job polling to avoid proxy timeouts (such as Cloudflare's 100s limit).
+- Inspect `Studio`, `API`, and `MCP` outputs in the unified `/history` tab (100 retained by default) with full script/parameter details and one-click Studio retest, and watch or cancel running/queued jobs across all channels in the live queue panel.
+- Add custom UI languages by dropping a JSON file into `src/tts_designer/static/locales/` (English and Korean included; see [Adding a new UI language pack](#adding-a-new-ui-language-pack)).
 
 ![Generation Result, Word Timestamps, and History](./docs/images/result-en.png)
 
@@ -37,6 +36,8 @@ The HTTP API serves external applications:
 - `POST /v1/audio/speech` provides OpenAI-compatible audio synthesis.
 - `POST /v1/audio/speech-with-timings` returns `audio_base64` alongside Whisper word timestamps (`words`).
 - `GET /v1/voices` and `GET /v1/voices/{name}` expose a paginated, filterable voice catalog (`published=true&ready=true`).
+- `GET /v1/presets` exposes built-in sampling, pause, and loudness presets with exact numeric values and current server defaults.
+- `GET /v1/jobs`, `POST /v1/jobs/speech`, `GET /v1/jobs/{job_id}`, and `POST /v1/jobs/{job_id}/cancel` (`DELETE /v1/jobs/{job_id}`) inspect and manage running/queued synthesis across all channels.
 - `GET /v1/status` and `POST /v1/unload` report queue state and schedule deferred idle unloads (`mode="if_idle"`).
 
 For 16GB Apple Silicon machines, the server uses 8-bit and 4-bit quantized MLX models by default (`Qwen3-TTS-12Hz-1.7B-*-8bit` and `whisper-large-v3-turbo-q4`), keeps one active TTS model slot on a dedicated MLX worker thread to avoid Metal GPU contention, and unloads idle models from RAM after `IDLE_TIMEOUT_SECONDS` (default `300`s).
@@ -180,11 +181,13 @@ for voice selection and POST /v1/unload {"mode":"if_idle","grace_seconds":5} aft
 
 Available tools:
 
-- `list_voices` / `get_voice` — discover and inspect voice profiles
-- `design_voice` — create a new reusable `clone` voice profile directly from text instructions
-- `synthesize_speech` — generate audio and return downloadable `audio_url` / `timings_url`
-- `start_speech_job` / `get_speech_job` — run long-form synthesis asynchronously with live progress tracking (`stage`, `progress`, `elapsed_seconds`)
-- `server_status` / `unload_models` — check loaded models and free RAM
+- `list_voices` / `get_voice`: discover and inspect voice profiles
+- `get_presets`: inspect built-in sampling, pause, and loudness preset values and current server defaults
+- `design_voice`: create a new reusable `clone` voice profile directly from text instructions
+- `synthesize_speech`: generate audio and return downloadable `audio_url` / `timings_url`
+- `start_speech_job` / `get_speech_job`: run long-form synthesis asynchronously with live progress tracking (`stage`, `progress`, `elapsed_seconds`)
+- `list_speech_jobs` / `cancel_speech_job`: inspect active/queued jobs across Studio, API, and MCP, or cancel a job by `job_id`
+- `server_status` / `unload_models`: check loaded models and free RAM
 
 ### OpenAI Python SDK (`POST /v1/audio/speech`)
 

@@ -3878,6 +3878,7 @@ function renderHistoryTab() {
 }
 
 let _historyDetailItem = null;
+let _historyDetailOpener = null;
 let _historyDetailBound = false;
 
 function _bindHistoryDetailControls() {
@@ -3898,6 +3899,11 @@ function _bindHistoryDetailControls() {
   dialog.addEventListener("close", () => {
     if (audioEl) {
       audioEl.pause();
+    }
+    const opener = _historyDetailOpener;
+    _historyDetailOpener = null;
+    if (opener instanceof HTMLElement && opener.isConnected) {
+      opener.focus();
     }
   });
   if (btnClose) {
@@ -3959,6 +3965,8 @@ async function openHistoryDetailDialog(item) {
   const dialog = document.getElementById("history-detail-dialog");
   if (!dialog) return;
   _bindHistoryDetailControls();
+  _historyDetailOpener =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
   _historyDetailItem = item;
 
   const badgesEl = document.getElementById("hd-badges");

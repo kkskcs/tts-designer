@@ -214,10 +214,12 @@ async def test_mcp_toggle_initialize_and_tools_list(tmp_path: Path) -> None:
                 for mcp_path in ("/mcp", "/mcp/"):
                     tools_resp = await _mcp_rpc(client, "tools/list", path=mcp_path)
                     assert tools_resp.status_code == 200
-                    names = {t["name"] for t in tools_resp.json()["result"]["tools"]}
+                    tools = tools_resp.json()["result"]["tools"]
+                    names = {t["name"] for t in tools}
                     assert names == {
                         "list_voices",
                         "get_voice",
+                        "get_presets",
                         "design_voice",
                         "synthesize_speech",
                         "start_speech_job",
@@ -227,6 +229,11 @@ async def test_mcp_toggle_initialize_and_tools_list(tmp_path: Path) -> None:
                         "server_status",
                         "unload_models",
                     }
+                    synth_tool = next(t for t in tools if t["name"] == "synthesize_speech")
+                    synth_props = synth_tool["inputSchema"]["properties"]
+                    assert "1.15" in synth_props["sampling_preset"]["description"]
+                    assert "1000/2000" in synth_props["pause_preset"]["description"]
+                    assert "-16" in synth_props["target_lufs"]["description"]
 
                 # Disable live -> 404 again
                 upd_off = await client.put("/admin/settings", json={"mcp_enabled": False})
@@ -469,9 +476,13 @@ async def test_mcp_design_voice_status_unload_and_proxy_prefix(tmp_path: Path) -
                 )
                 assert "published" in pub_err["error"]
 
-                # Status & Unload & Jobs
+                # Status & Presets & Unload & Jobs
                 st = await _mcp_call(client, "server_status", {})
                 assert st["status"] == "ok"
+                presets_res = await _mcp_call(client, "get_presets", {})
+                assert len(presets_res["sampling_presets"]) == 5
+                assert len(presets_res["pause_presets"]) == 11
+                assert len(presets_res["loudness_presets"]) == 4
                 jobs_res = await _mcp_call(client, "list_speech_jobs", {})
                 assert jobs_res["running_count"] == 0
                 assert jobs_res["queued_count"] == 0
