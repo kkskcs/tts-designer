@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import threading
+import time
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
@@ -362,6 +363,8 @@ def create_app(
             return cleaned
         return cleaned[: max_len - 1].rstrip() + "…"
 
+    _MAX_FINISHED_JOB_AUDIO_BYTES = 64 * 1024 * 1024
+
     def _prune_finished_jobs() -> None:
         finished = [
             jid
@@ -371,6 +374,19 @@ def create_app(
         while len(finished) > 32:
             oldest = finished.pop(0)
             speech_jobs.pop(oldest, None)
+
+        retained_bytes = sum(
+            len(speech_jobs[jid].audio_bytes)
+            for jid in finished
+            if speech_jobs[jid].audio_bytes is not None
+        )
+        for jid in finished:
+            if retained_bytes <= _MAX_FINISHED_JOB_AUDIO_BYTES:
+                break
+            job_obj = speech_jobs[jid]
+            if job_obj.audio_bytes is not None:
+                retained_bytes -= len(job_obj.audio_bytes)
+                job_obj.audio_bytes = None
 
     def _queue_positions() -> dict[str, int]:
         pos: dict[str, int] = {}
@@ -1065,7 +1081,13 @@ def create_app(
     static_dir.mkdir(parents=True, exist_ok=True)
     application.mount("/static", _NoCacheStaticFiles(directory=static_dir), name="static")
 
+    _asset_ver_cache: tuple[float, str] | None = None
+
     def _static_asset_version() -> str:
+        nonlocal _asset_ver_cache
+        now = time.monotonic()
+        if _asset_ver_cache is not None and (now - _asset_ver_cache[0]) < 2.0:
+            return _asset_ver_cache[1]
         digest = hashlib.sha1()
         for entry in sorted(static_dir.rglob("*")):
             if not entry.is_file() or entry.name.startswith("."):
@@ -1076,7 +1098,9 @@ def create_app(
                 continue
             rel = entry.relative_to(static_dir).as_posix()
             digest.update(f"{rel}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
-        return digest.hexdigest()[:10]
+        val = digest.hexdigest()[:10]
+        _asset_ver_cache = (now, val)
+        return val
 
     import yaml
 
@@ -2388,9 +2412,10 @@ def create_app(
         if not src_path.is_file():
             raise VoiceNotFoundError("Source reference audio file not found.")
 
+        src_raw = await asyncio.to_thread(src_path.read_bytes)
         wav_bytes, _dur = await mgr.run_in_worker(
             trim_audio_to_reference_wav,
-            src_path.read_bytes(),
+            src_raw,
             "ref.wav",
             payload.start_sec,
             payload.end_sec,
@@ -2782,64 +2807,69 @@ def create_app(
         except VoiceNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
-        buf = io.BytesIO()
-        voice_dir = reg.get_voice_dir(profile.name)
+        def _build_voice_zip() -> bytes:
+            buf = io.BytesIO()
+            voice_dir = reg.get_voice_dir(profile.name)
 
-        with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-            written: set[str] = set()
-            if voice_dir.is_dir():
-                for file_path in sorted(voice_dir.rglob("*")):
-                    if not file_path.is_file() or file_path.name.startswith("."):
-                        continue
-                    rel = file_path.relative_to(voice_dir).as_posix()
-                    if rel == "profile.yaml":
-                        continue
-                    zf.write(file_path, arcname=rel)
-                    written.add(rel)
+            with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+                written: set[str] = set()
+                if voice_dir.is_dir():
+                    for file_path in sorted(voice_dir.rglob("*")):
+                        if not file_path.is_file() or file_path.name.startswith("."):
+                            continue
+                        rel = file_path.relative_to(voice_dir).as_posix()
+                        if rel == "profile.yaml":
+                            continue
+                        zf.write(file_path, arcname=rel)
+                        written.add(rel)
 
-            export_ref: str | None = None
-            if profile.ref_audio:
-                ref_path = reg.resolve_ref_audio_path(profile.ref_audio, profile.name)
-                if ref_path.is_file():
-                    if voice_dir.is_dir() and ref_path.is_relative_to(voice_dir):
-                        export_ref = ref_path.relative_to(voice_dir).as_posix()
-                    else:
-                        arc_ref = f"ref{ref_path.suffix.lower() or '.wav'}"
-                        if arc_ref not in written:
-                            zf.write(ref_path, arcname=arc_ref)
-                            written.add(arc_ref)
-                        export_ref = arc_ref
+                export_ref: str | None = None
+                if profile.ref_audio:
+                    ref_path = reg.resolve_ref_audio_path(profile.ref_audio, profile.name)
+                    if ref_path.is_file():
+                        if voice_dir.is_dir() and ref_path.is_relative_to(voice_dir):
+                            export_ref = ref_path.relative_to(voice_dir).as_posix()
+                        else:
+                            arc_ref = f"ref{ref_path.suffix.lower() or '.wav'}"
+                            if arc_ref not in written:
+                                zf.write(ref_path, arcname=arc_ref)
+                                written.add(arc_ref)
+                            export_ref = arc_ref
 
-            export_av: str | None = None
-            if profile.avatar:
-                av_path = reg.resolve_avatar_path(profile.avatar, profile.name)
-                if av_path.is_file():
-                    if voice_dir.is_dir() and av_path.is_relative_to(voice_dir):
-                        export_av = av_path.relative_to(voice_dir).as_posix()
-                    else:
-                        arc_av = f"avatar{av_path.suffix.lower() or '.png'}"
-                        if arc_av not in written:
-                            zf.write(av_path, arcname=arc_av)
-                            written.add(arc_av)
-                        export_av = arc_av
+                export_av: str | None = None
+                if profile.avatar:
+                    av_path = reg.resolve_avatar_path(profile.avatar, profile.name)
+                    if av_path.is_file():
+                        if voice_dir.is_dir() and av_path.is_relative_to(voice_dir):
+                            export_av = av_path.relative_to(voice_dir).as_posix()
+                        else:
+                            arc_av = f"avatar{av_path.suffix.lower() or '.png'}"
+                            if arc_av not in written:
+                                zf.write(av_path, arcname=arc_av)
+                                written.add(arc_av)
+                            export_av = arc_av
 
-            export_prof = profile.model_copy(
-                update={
-                    "ref_audio": export_ref,
-                    "avatar": export_av,
-                }
-            )
-            entry = export_prof.model_dump(exclude_none=True)
-            for opt_k in ("display_name", "description", "tags", "favorite", "published"):
-                if not entry.get(opt_k):
-                    entry.pop(opt_k, None)
-            zf.writestr(
-                "profile.yaml",
-                yaml.safe_dump(entry, allow_unicode=True, sort_keys=False),
-            )
+                export_prof = profile.model_copy(
+                    update={
+                        "ref_audio": export_ref,
+                        "avatar": export_av,
+                    }
+                )
+                entry = export_prof.model_dump(exclude_none=True)
+                for opt_k in ("display_name", "description", "tags", "favorite", "published"):
+                    if not entry.get(opt_k):
+                        entry.pop(opt_k, None)
+                zf.writestr(
+                    "profile.yaml",
+                    yaml.safe_dump(entry, allow_unicode=True, sort_keys=False),
+                )
+
+            return buf.getvalue()
+
+        zip_bytes = await asyncio.to_thread(_build_voice_zip)
 
         return Response(
-            content=buf.getvalue(),
+            content=zip_bytes,
             media_type="application/zip",
             headers={
                 "Content-Disposition": f'attachment; filename="{profile.name}.zip"',
@@ -2867,159 +2897,171 @@ def create_app(
                 detail="ZIP archive exceeds 50 MB limit.",
             )
 
-        try:
-            zf_ctx = zipfile.ZipFile(io.BytesIO(raw_bytes), mode="r")
-        except zipfile.BadZipFile as exc:
+        def _parse_zip_archive() -> tuple[dict[str, Any], bytes | None, str | None, bytes | None]:
+            try:
+                zf_ctx = zipfile.ZipFile(io.BytesIO(raw_bytes), mode="r")
+            except zipfile.BadZipFile as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid ZIP archive.",
+                ) from exc
+
+            with zf_ctx as zf:
+                total_uncompressed = 0
+                raw_entries: dict[str, zipfile.ZipInfo] = {}
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    arc = info.filename.replace("\\", "/").lstrip("./")
+                    parts = [p for p in arc.split("/") if p]
+                    if not parts or arc.startswith("/") or ".." in parts:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Unsafe path in ZIP archive: {info.filename}",
+                        )
+                    if parts[0] == "__MACOSX" or any(p.startswith(".") for p in parts):
+                        continue
+                    total_uncompressed += info.file_size
+                    if total_uncompressed > max_uncompressed:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="ZIP contents exceed 100 MB limit.",
+                        )
+                    raw_entries[arc] = info
+
+                entries_by_name = raw_entries
+                if raw_entries:
+                    top_dirs = {k.split("/", 1)[0] for k in raw_entries if "/" in k}
+                    has_root_files = any("/" not in k for k in raw_entries)
+                    if not has_root_files and len(top_dirs) == 1:
+                        wrapper = next(iter(top_dirs)) + "/"
+                        entries_by_name = {
+                            k.removeprefix(wrapper): v for k, v in raw_entries.items()
+                        }
+
+                if "profile.yaml" in entries_by_name:
+                    try:
+                        parsed_manifest = yaml.safe_load(
+                            zf.read(entries_by_name["profile.yaml"]).decode("utf-8")
+                        )
+                    except Exception as exc:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Failed to parse profile.yaml: {exc}",
+                        ) from exc
+                elif "voice.json" in entries_by_name:
+                    try:
+                        parsed_manifest = json.loads(
+                            zf.read(entries_by_name["voice.json"]).decode("utf-8")
+                        )
+                    except Exception as exc:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Failed to parse voice.json: {exc}",
+                        ) from exc
+                else:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="ZIP archive must contain 'profile.yaml' (or 'voice.json').",
+                    )
+
+                if not isinstance(parsed_manifest, dict):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Profile metadata must be a mapping/object.",
+                    )
+
+                ref_raw_bytes: bytes | None = None
+                ref_key_name: str | None = None
+                ref_entry_name = parsed_manifest.get("ref_audio") or parsed_manifest.get("ref_audio_file")
+                if not ref_entry_name and "ref.wav" in entries_by_name:
+                    ref_entry_name = "ref.wav"
+                if isinstance(ref_entry_name, str) and ref_entry_name.strip():
+                    ref_key = ref_entry_name.strip().lstrip("./")
+                    if ref_key not in entries_by_name and "/" in ref_key:
+                        ref_key = Path(ref_key).name
+                    if ref_key in entries_by_name:
+                        ref_raw_bytes = zf.read(entries_by_name[ref_key])
+                        ref_key_name = ref_key
+
+                avatar_raw_bytes: bytes | None = None
+                avatar_entry_name = parsed_manifest.get("avatar") or parsed_manifest.get("avatar_file")
+                if not avatar_entry_name:
+                    avatar_entry_name = next(
+                        (k for k in entries_by_name if k.startswith("avatar.")), None
+                    )
+                if isinstance(avatar_entry_name, str) and avatar_entry_name.strip():
+                    av_key = avatar_entry_name.strip().lstrip("./")
+                    if av_key not in entries_by_name and "/" in av_key:
+                        av_key = Path(av_key).name
+                    if av_key in entries_by_name:
+                        avatar_raw_bytes = zf.read(entries_by_name[av_key])
+
+                return parsed_manifest, ref_raw_bytes, ref_key_name, avatar_raw_bytes
+
+        manifest, ref_raw, ref_key, avatar_raw = await asyncio.to_thread(_parse_zip_archive)
+
+        raw_mode = manifest.get("mode")
+        if raw_mode not in ("clone", "custom_voice", "voice_design"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid ZIP archive.",
+                detail=f"Unsupported voice mode: {raw_mode!r}",
+            )
+
+        requested_name = (
+            new_name.strip()
+            if new_name and new_name.strip()
+            else str(manifest.get("name") or "").strip()
+        )
+        try:
+            target_name = validate_voice_name(requested_name)
+        except VoiceConfigurationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
             ) from exc
 
-        with zf_ctx as zf:
-            total_uncompressed = 0
-            raw_entries: dict[str, zipfile.ZipInfo] = {}
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                arc = info.filename.replace("\\", "/").lstrip("./")
-                parts = [p for p in arc.split("/") if p]
-                if not parts or arc.startswith("/") or ".." in parts:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Unsafe path in ZIP archive: {info.filename}",
-                    )
-                if parts[0] == "__MACOSX" or any(p.startswith(".") for p in parts):
-                    continue
-                total_uncompressed += info.file_size
-                if total_uncompressed > max_uncompressed:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="ZIP contents exceed 100 MB limit.",
-                    )
-                raw_entries[arc] = info
+        orig_target_name = target_name
+        if reg.voice_exists(target_name):
+            if on_conflict == "error":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Voice '{target_name}' already exists.",
+                )
+            base = target_name[:40]
+            candidate = f"{base}_import"
+            idx = 2
+            while reg.voice_exists(candidate):
+                suffix = f"_import_{idx}"
+                candidate = f"{target_name[: 48 - len(suffix)]}{suffix}"
+                idx += 1
+            target_name = candidate
 
-            entries_by_name = raw_entries
-            if raw_entries:
-                top_dirs = {k.split("/", 1)[0] for k in raw_entries if "/" in k}
-                has_root_files = any("/" not in k for k in raw_entries)
-                if not has_root_files and len(top_dirs) == 1:
-                    wrapper = next(iter(top_dirs)) + "/"
-                    entries_by_name = {
-                        k.removeprefix(wrapper): v for k, v in raw_entries.items()
-                    }
-
-            if "profile.yaml" in entries_by_name:
-                try:
-                    manifest = yaml.safe_load(
-                        zf.read(entries_by_name["profile.yaml"]).decode("utf-8")
-                    )
-                except Exception as exc:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Failed to parse profile.yaml: {exc}",
-                    ) from exc
-            elif "voice.json" in entries_by_name:
-                try:
-                    manifest = json.loads(
-                        zf.read(entries_by_name["voice.json"]).decode("utf-8")
-                    )
-                except Exception as exc:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Failed to parse voice.json: {exc}",
-                    ) from exc
+        ref_rel_saved: str | None = None
+        if ref_raw is not None and ref_key is not None:
+            if Path(ref_key).suffix.lower() == ".wav":
+                wav_bytes = ref_raw
             else:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="ZIP archive must contain 'profile.yaml' (or 'voice.json').",
-                )
+                try:
+                    wav_bytes, _dur = await mgr.run_in_worker(
+                        convert_to_reference_wav, ref_raw, ref_key
+                    )
+                except AudioProcessingError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=str(exc),
+                    ) from exc
+            ref_rel_saved = reg.save_reference_audio(target_name, wav_bytes)
 
-            if not isinstance(manifest, dict):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Profile metadata must be a mapping/object.",
-                )
-
-            raw_mode = manifest.get("mode")
-            if raw_mode not in ("clone", "custom_voice", "voice_design"):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Unsupported voice mode: {raw_mode!r}",
-                )
-
-            requested_name = (
-                new_name.strip()
-                if new_name and new_name.strip()
-                else str(manifest.get("name") or "").strip()
-            )
+        avatar_rel_saved: str | None = None
+        if avatar_raw is not None:
             try:
-                target_name = validate_voice_name(requested_name)
+                avatar_rel_saved = reg.save_avatar_image(target_name, avatar_raw)
             except VoiceConfigurationError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=str(exc),
                 ) from exc
-
-            orig_target_name = target_name
-            if reg.voice_exists(target_name):
-                if on_conflict == "error":
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail=f"Voice '{target_name}' already exists.",
-                    )
-                base = target_name[:40]
-                candidate = f"{base}_import"
-                idx = 2
-                while reg.voice_exists(candidate):
-                    suffix = f"_import_{idx}"
-                    candidate = f"{target_name[: 48 - len(suffix)]}{suffix}"
-                    idx += 1
-                target_name = candidate
-
-            ref_rel_saved: str | None = None
-            ref_entry_name = manifest.get("ref_audio") or manifest.get("ref_audio_file")
-            if not ref_entry_name and "ref.wav" in entries_by_name:
-                ref_entry_name = "ref.wav"
-            if isinstance(ref_entry_name, str) and ref_entry_name.strip():
-                ref_key = ref_entry_name.strip().lstrip("./")
-                if ref_key not in entries_by_name and "/" in ref_key:
-                    ref_key = Path(ref_key).name
-                if ref_key in entries_by_name:
-                    ref_raw = zf.read(entries_by_name[ref_key])
-                    if Path(ref_key).suffix.lower() == ".wav":
-                        wav_bytes = ref_raw
-                    else:
-                        try:
-                            wav_bytes, _dur = await mgr.run_in_worker(
-                                convert_to_reference_wav, ref_raw, ref_key
-                            )
-                        except AudioProcessingError as exc:
-                            raise HTTPException(
-                                status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=str(exc),
-                            ) from exc
-                    ref_rel_saved = reg.save_reference_audio(target_name, wav_bytes)
-
-            avatar_rel_saved: str | None = None
-            avatar_entry_name = manifest.get("avatar") or manifest.get("avatar_file")
-            if not avatar_entry_name:
-                avatar_entry_name = next(
-                    (k for k in entries_by_name if k.startswith("avatar.")), None
-                )
-            if isinstance(avatar_entry_name, str) and avatar_entry_name.strip():
-                av_key = avatar_entry_name.strip().lstrip("./")
-                if av_key not in entries_by_name and "/" in av_key:
-                    av_key = Path(av_key).name
-                if av_key in entries_by_name:
-                    try:
-                        avatar_rel_saved = reg.save_avatar_image(
-                            target_name, zf.read(entries_by_name[av_key])
-                        )
-                    except VoiceConfigurationError as exc:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=str(exc),
-                        ) from exc
 
         speaker_val = manifest.get("speaker")
         instruct_val = manifest.get("instruct")
@@ -3165,9 +3207,10 @@ def create_app(
                         detail="Source reference audio file not found.",
                     )
                 try:
+                    src_raw = await asyncio.to_thread(src_path.read_bytes)
                     trimmed_wav_bytes, _dur = await mgr.run_in_worker(
                         trim_audio_to_reference_wav,
-                        src_path.read_bytes(),
+                        src_raw,
                         "ref.wav",
                         payload.start_sec,
                         payload.end_sec,
@@ -3422,7 +3465,7 @@ def create_app(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Source reference audio file not found.",
                 )
-            raw_bytes = src_path.read_bytes()
+            raw_bytes = await asyncio.to_thread(src_path.read_bytes)
             src_name = "ref.wav"
         elif source_history_id:
             hist_path = hist_store.get_audio_path(source_history_id)
@@ -3431,7 +3474,7 @@ def create_app(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"History audio '{source_history_id}' not found.",
                 )
-            raw_bytes = hist_path.read_bytes()
+            raw_bytes = await asyncio.to_thread(hist_path.read_bytes)
             src_name = hist_path.name
         else:
             raise HTTPException(
@@ -3639,7 +3682,7 @@ def create_app(
         count = hist_store.clear_all(source=source)
         return {"deleted": count}
 
-    def _build_runtime_settings_response() -> RuntimeSettingsResponse:
+    async def _build_runtime_settings_response() -> RuntimeSettingsResponse:
         env = detect_runtime_environment()
         effective = (
             active_backend.name
@@ -3651,6 +3694,7 @@ def create_app(
         else:
             preset_key = "torch" if effective in ("cuda", "torch") else "mlx"
             presets_map = MODEL_PRESETS[preset_key]
+        storage_data = await asyncio.to_thread(build_storage_info, cfg)
         return RuntimeSettingsResponse(
             tts_backend=cfg.tts_backend,
             tts_custom_voice_model=cfg.tts_custom_voice_model,
@@ -3681,7 +3725,7 @@ def create_app(
             paragraph_pause_ms=cfg.paragraph_pause_ms,
             environment=env,
             model_presets=presets_map,
-            storage=StorageInfo(**build_storage_info(cfg)),
+            storage=StorageInfo(**storage_data),
         )
 
     @application.get(
@@ -3690,7 +3734,7 @@ def create_app(
         include_in_schema=False,
     )
     async def admin_get_settings() -> RuntimeSettingsResponse:
-        return _build_runtime_settings_response()
+        return await _build_runtime_settings_response()
 
     @application.put(
         "/admin/settings",
@@ -3711,7 +3755,7 @@ def create_app(
         hist_store.set_max_items(cfg.history_max_items)
         if changed_models:
             await mgr.unload_all(reason="settings_updated")
-        return _build_runtime_settings_response()
+        return await _build_runtime_settings_response()
 
     @application.post(
         "/admin/storage/switch",
@@ -3788,7 +3832,7 @@ def create_app(
             overridden_env=initial_env_data_root,
         )
         mgr.log_event(f"Switched data folder and reloaded: {new_root}", stage="idle")
-        return _build_runtime_settings_response()
+        return await _build_runtime_settings_response()
 
     class _MCPASGIHandler:
         async def __call__(self, scope, receive, send) -> None:
