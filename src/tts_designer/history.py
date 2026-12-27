@@ -17,6 +17,7 @@ from tts_designer.audio import AudioFormat
 from tts_designer.db import AppDatabase, build_search_clause
 
 HistorySource = Literal["studio", "api", "mcp"]
+HistoryStatus = Literal["done", "error", "cancelled"]
 
 
 class HistoryItem(BaseModel):
@@ -25,6 +26,8 @@ class HistoryItem(BaseModel):
     id: str
     created_at: str
     source: HistorySource = "studio"
+    status: HistoryStatus = "done"
+    error: str | None = None
     voice: str
     voice_label: str
     is_voice_design: bool = False
@@ -41,7 +44,7 @@ class HistoryItem(BaseModel):
     generation_time_sec: float | None = None
     chunk_count: int = 1
     request_params: dict[str, Any] | None = None
-    audio_url: str
+    audio_url: str | None = None
 
 
 def _history_search_text(item: HistoryItem) -> str:
@@ -51,6 +54,7 @@ def _history_search_text(item: HistoryItem) -> str:
             item.voice,
             item.voice_label,
             item.instructions or "",
+            item.error or "",
         ]
     )
 
@@ -61,6 +65,12 @@ def _row_to_history_item(row: sqlite3.Row) -> HistoryItem:
     source: HistorySource = (
         raw_source if raw_source in ("studio", "api", "mcp") else "studio"
     )
+    raw_status = row["status"] if "status" in keys else "done"
+    status_val: HistoryStatus = (
+        raw_status if raw_status in ("done", "error", "cancelled") else "done"
+    )
+    raw_error = row["error"] if "error" in keys else None
+    error_val = str(raw_error) if raw_error else None
     raw_params = row["request_params_json"] if "request_params_json" in keys else None
     request_params: dict[str, Any] | None = None
     if isinstance(raw_params, str) and raw_params.strip():
@@ -72,10 +82,14 @@ def _row_to_history_item(row: sqlite3.Row) -> HistoryItem:
             request_params = None
     raw_gen_time = row["generation_time_sec"] if "generation_time_sec" in keys else None
     raw_chunks = row["chunk_count"] if "chunk_count" in keys else 1
+    raw_audio_url = str(row["audio_url"] or "") if "audio_url" in keys else ""
+    audio_url = raw_audio_url if (status_val == "done" and raw_audio_url) else None
     return HistoryItem(
         id=row["id"],
         created_at=row["created_at"],
         source=source,
+        status=status_val,
+        error=error_val,
         voice=row["voice"],
         voice_label=row["voice_label"],
         is_voice_design=bool(row["is_voice_design"]),
@@ -94,7 +108,7 @@ def _row_to_history_item(row: sqlite3.Row) -> HistoryItem:
         generation_time_sec=float(raw_gen_time) if raw_gen_time is not None else None,
         chunk_count=max(1, int(raw_chunks)) if raw_chunks is not None else 1,
         request_params=request_params,
-        audio_url=row["audio_url"],
+        audio_url=audio_url,
     )
 
 
@@ -140,16 +154,18 @@ class HistoryStore:
         conn.execute(
             """
             INSERT INTO history (
-                id, created_at, seq, source, voice, voice_label, is_voice_design,
+                id, created_at, seq, source, status, error, voice, voice_label, is_voice_design,
                 voice_design_engine, gender, language, instructions, text,
                 response_format, duration_sec, sample_rate, has_timings,
                 timings_json, speaker_similarity, generation_time_sec,
                 chunk_count, request_params_json, audio_url, search_text
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 created_at = excluded.created_at,
                 seq = excluded.seq,
                 source = excluded.source,
+                status = excluded.status,
+                error = excluded.error,
                 voice = excluded.voice,
                 voice_label = excluded.voice_label,
                 is_voice_design = excluded.is_voice_design,
@@ -175,6 +191,8 @@ class HistoryStore:
                 item.created_at,
                 seq,
                 item.source,
+                item.status,
+                item.error,
                 item.voice,
                 item.voice_label,
                 1 if item.is_voice_design else 0,
@@ -192,7 +210,7 @@ class HistoryStore:
                 item.generation_time_sec,
                 max(1, int(item.chunk_count)),
                 request_params_json,
-                item.audio_url,
+                item.audio_url or "",
                 search_text,
             ),
         )
@@ -263,6 +281,8 @@ class HistoryStore:
         self,
         *,
         source: HistorySource = "studio",
+        status: HistoryStatus = "done",
+        error: str | None = None,
         voice: str,
         voice_label: str,
         is_voice_design: bool,
@@ -272,9 +292,9 @@ class HistoryStore:
         instructions: str | None,
         text: str,
         response_format: AudioFormat,
-        duration_sec: float,
-        sample_rate: int,
-        audio_bytes: bytes,
+        duration_sec: float = 0.0,
+        sample_rate: int = 24000,
+        audio_bytes: bytes | None = None,
         timings_payload: dict[str, Any] | None = None,
         speaker_similarity: float | None = None,
         generation_time_sec: float | None = None,
@@ -285,16 +305,18 @@ class HistoryStore:
             self._history_dir.mkdir(parents=True, exist_ok=True)
             ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
             item_id = f"{ts}-{secrets.token_hex(3)}"
-            item_dir = (self._history_dir / item_id).resolve()
-            item_dir.mkdir(parents=True, exist_ok=True)
 
-            audio_file = item_dir / f"audio.{response_format}"
-            audio_file.write_bytes(audio_bytes)
+            has_audio = audio_bytes is not None and status == "done"
+            if has_audio:
+                item_dir = (self._history_dir / item_id).resolve()
+                item_dir.mkdir(parents=True, exist_ok=True)
+                audio_file = item_dir / f"audio.{response_format}"
+                audio_file.write_bytes(audio_bytes)
 
-            has_timings = timings_payload is not None
+            has_timings = has_audio and timings_payload is not None
             timings_json = (
                 json.dumps(timings_payload, ensure_ascii=False)
-                if timings_payload is not None
+                if has_timings and timings_payload is not None
                 else None
             )
 
@@ -302,6 +324,8 @@ class HistoryStore:
                 id=item_id,
                 created_at=datetime.now(timezone.utc).isoformat(),
                 source=source,
+                status=status,
+                error=error,
                 voice=voice,
                 voice_label=voice_label,
                 is_voice_design=is_voice_design,
@@ -322,7 +346,7 @@ class HistoryStore:
                 ),
                 chunk_count=max(1, int(chunk_count)),
                 request_params=request_params,
-                audio_url=f"/history/{item_id}/audio",
+                audio_url=f"/history/{item_id}/audio" if has_audio else None,
             )
             with self._db.transaction() as conn:
                 seq_row = conn.execute(
@@ -343,16 +367,20 @@ class HistoryStore:
         q: str | None = None,
         voice: str | None = None,
         source: HistorySource | None = None,
+        status: HistoryStatus | None = None,
         response_format: str | None = None,
         has_timings: bool | None = None,
     ) -> tuple[list[HistoryItem], int]:
-        """Query history items with optional source/voice/format filters, FTS5/REGEXP search, and pagination."""
+        """Query history items with optional source/status/voice/format filters, FTS5/REGEXP search, and pagination."""
         clauses: list[str] = []
         params: list[Any] = []
 
         if source is not None:
             clauses.append("h.source = ?")
             params.append(source)
+        if status is not None:
+            clauses.append("h.status = ?")
+            params.append(status)
         if voice is not None and voice.strip():
             clauses.append("LOWER(h.voice) = ?")
             params.append(voice.strip().lower())
@@ -417,7 +445,7 @@ class HistoryStore:
 
     def get_audio_path(self, item_id: str) -> Path | None:
         item = self.get_item(item_id)
-        if item is None:
+        if item is None or item.status != "done" or not item.audio_url:
             return None
         p = (self._history_dir / item.id / f"audio.{item.response_format}").resolve()
         return p if p.is_file() else None

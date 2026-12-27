@@ -212,7 +212,7 @@ async def test_job_queue_listing_and_cancel_queued_and_running(tmp_path: Path) -
 
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
             base_url="http://testserver",
         ) as client:
             # Start Job A (multi-chunk) from studio
@@ -299,8 +299,13 @@ async def test_job_queue_listing_and_cancel_queued_and_running(tmp_path: Path) -
             assert jc["status"] == "done"
 
             hist = (await client.get("/admin/history")).json()["items"]
-            assert len(hist) == 1
-            assert hist[0]["id"] == jc["result"]["history_id"]
+            assert len(hist) == 3
+            done_items = [h for h in hist if h["status"] == "done"]
+            cancelled_items = [h for h in hist if h["status"] == "cancelled"]
+            assert len(done_items) == 1
+            assert done_items[0]["id"] == jc["result"]["history_id"]
+            assert len(cancelled_items) == 2
+            assert all(h["audio_url"] is None and h["error"] == "Cancelled by user." for h in cancelled_items)
 
 
 @pytest.mark.asyncio
@@ -343,7 +348,7 @@ async def test_cancel_sync_api_speech_returns_499(tmp_path: Path) -> None:
 
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
             base_url="http://testserver",
         ) as client:
             speech_task = asyncio.create_task(
@@ -376,7 +381,12 @@ async def test_cancel_sync_api_speech_returns_499(tmp_path: Path) -> None:
             release.set()
             speech_resp = await speech_task
             assert speech_resp.status_code == 499
-            assert (await client.get("/admin/history")).json()["items"] == []
+            hist_items = (await client.get("/admin/history")).json()["items"]
+            assert len(hist_items) == 1
+            assert hist_items[0]["source"] == "api"
+            assert hist_items[0]["status"] == "cancelled"
+            assert hist_items[0]["audio_url"] is None
+            assert hist_items[0]["error"] == "Cancelled by user."
 
 
 @pytest.mark.asyncio
@@ -423,7 +433,7 @@ async def test_multichunk_job_intermediate_chunk_previews_and_cleanup(tmp_path: 
 
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
             base_url="http://testserver",
         ) as client:
             r = await client.post(
@@ -539,3 +549,105 @@ def test_speech_job_store_prunes_audio_bytes_under_ram_cap(tmp_path: Path) -> No
     assert store.get(j1).result is not None
     assert store.get(j2).audio_bytes is None
     assert store.get(j3).audio_bytes == b"c" * 600
+
+
+@pytest.mark.asyncio
+async def test_failed_async_and_sync_jobs_recorded_in_history(tmp_path: Path) -> None:
+    class _FailingModel:
+        sample_rate = 24000
+
+        def generate_custom_voice(self, **_kwargs):
+            raise RuntimeError("TTS model omitted a sequence in batch output.")
+
+    settings = Settings(
+        _env_file=None,
+        project_root=tmp_path,
+        history_dir=tmp_path / "history",
+        idle_timeout_seconds=0.0,
+    )
+    reg = VoiceRegistry(tmp_path)
+    reg.upsert_profile(
+        VoiceProfile(
+            name="sohee",
+            mode="custom_voice",
+            gender="female",
+            speaker="Sohee",
+            language="Korean",
+        )
+    )
+    mgr = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda _mid: _FailingModel(),
+        cache_clearer=lambda: None,
+    )
+    eng = TTSEngine(settings, mgr, reg)
+    app = create_app(settings=settings, manager=mgr, registry=reg, engine=eng)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://testserver",
+        ) as client:
+            # 1. Async studio job failure with save_history=True -> recorded with status="error"
+            r_async = await client.post(
+                "/admin/jobs/speech",
+                json={
+                    "model": "qwen3-tts",
+                    "voice": "sohee",
+                    "input": "실패 기록 테스트 문장입니다.",
+                    "response_format": "mp3",
+                    "save_history": True,
+                },
+            )
+            assert r_async.status_code == 202
+            job_id = r_async.json()["job_id"]
+
+            for _ in range(100):
+                job = (await client.get(f"/admin/jobs/{job_id}")).json()
+                if job["status"] == "error":
+                    break
+                await asyncio.sleep(0.01)
+            assert job["status"] == "error"
+
+            # 2. Async studio job failure with save_history=False -> NOT recorded
+            r_skip = await client.post(
+                "/admin/jobs/speech",
+                json={
+                    "model": "qwen3-tts",
+                    "voice": "sohee",
+                    "input": "저장 안 함 테스트",
+                    "response_format": "mp3",
+                    "save_history": False,
+                },
+            )
+            skip_id = r_skip.json()["job_id"]
+            for _ in range(100):
+                j_skip = (await client.get(f"/admin/jobs/{skip_id}")).json()
+                if j_skip["status"] == "error":
+                    break
+                await asyncio.sleep(0.01)
+
+            # 3. Sync API failure with save_history=True -> recorded with source="api", status="error"
+            r_sync = await client.post(
+                "/v1/audio/speech",
+                json={
+                    "model": "qwen3-tts",
+                    "voice": "sohee",
+                    "input": "API 실패 기록 테스트",
+                    "response_format": "wav",
+                    "save_history": True,
+                },
+            )
+            assert r_sync.status_code == 500
+
+            err_hist = (await client.get("/admin/history?status=error")).json()
+            assert err_hist["total"] == 2
+            items = err_hist["items"]
+            assert items[0]["source"] == "api"
+            assert items[0]["status"] == "error"
+            assert items[0]["audio_url"] is None
+            assert "omitted a sequence" in (items[0]["error"] or "")
+            assert items[1]["source"] == "studio"
+            assert items[1]["status"] == "error"
+            assert items[1]["audio_url"] is None
+            assert (await client.get(f"/v1/history/{items[0]['id']}/audio")).status_code == 404

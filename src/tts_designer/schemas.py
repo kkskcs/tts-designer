@@ -7,7 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from tts_designer.audio import AudioFormat
-from tts_designer.history import HistoryItem, HistorySource
+from tts_designer.history import HistoryItem, HistorySource, HistoryStatus
 from tts_designer.voices import (
     PAUSE_PRESET_HELP,
     SAMPLING_PRESET_HELP,

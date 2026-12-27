@@ -492,11 +492,13 @@ export async function trackStudioJob(initialJob, meta, { autoplay = true } = {})
     state.activeJobQueuePos = null;
 
     if (job.status === "cancelled") {
+      loadHistory();
       showToast(tr("liveJobs.cancelled"));
       return;
     }
 
     if (job.status === "error" || !job.result) {
+      loadHistory();
       throw new Error(job.error || tr("common.requestFailed", { status: job.error_status || 500 }));
     }
 

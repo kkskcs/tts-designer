@@ -8,7 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from tts_designer.audio import AudioFormat
-from tts_designer.history import HistorySource
+from tts_designer.history import HistorySource, HistoryStatus
 from tts_designer.mcp.context import MCPToolContext
 
 
@@ -65,6 +65,7 @@ def register_system_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
         q: str | None = None,
         voice: str | None = None,
         source: HistorySource | None = None,
+        status: HistoryStatus | None = None,
         response_format: AudioFormat | None = None,
         has_timings: bool | None = None,
     ) -> dict[str, Any]:
@@ -77,6 +78,7 @@ def register_system_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
             q=q,
             voice=voice,
             source=source,
+            status=status,
             response_format=response_format,
             has_timings=has_timings,
         )
@@ -91,6 +93,8 @@ def register_system_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                     "id": item.id,
                     "created_at": item.created_at,
                     "source": item.source,
+                    "status": item.status,
+                    "error": item.error,
                     "voice": item.voice,
                     "voice_label": item.voice_label,
                     "gender": item.gender,
@@ -102,7 +106,11 @@ def register_system_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                     "chunk_count": item.chunk_count,
                     "speaker_similarity": item.speaker_similarity,
                     "has_timings": item.has_timings,
-                    "audio_url": ctx.abs_url(f"/v1/history/{item.id}/audio"),
+                    "audio_url": (
+                        ctx.abs_url(f"/v1/history/{item.id}/audio")
+                        if item.audio_url
+                        else None
+                    ),
                     "timings_url": (
                         ctx.abs_url(f"/v1/history/{item.id}/timings")
                         if item.has_timings

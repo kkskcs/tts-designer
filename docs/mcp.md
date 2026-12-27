@@ -59,7 +59,7 @@ VoiceDesign synthesis is stochastic. Audition candidates without creating profil
 | `deprecate_voice` | `name`, `deprecated` (`true`/`false`) | Soft-deprecate or restore a voice profile |
 | `duplicate_voice` | `source_name`, `new_name`, `display_name`, `tags`, presets, `start_sec`, `end_sec`, `auto_transcribe` | Duplicate a profile with optional reference trimming and preset overrides |
 | `clip_voice` | `source_name`, `start_sec`, `end_sec`, `new_name`, `ref_text`, `auto_transcribe`, presets, `overwrite` | Trim a `clone` voice's reference audio in-place or into a new profile |
-| `list_history` | `limit`, `offset`, `q`, `voice`, `source`, `response_format`, `has_timings` | Search and browse Generation History (read-only) across Studio, API, and MCP |
+| `list_history` | `limit`, `offset`, `q`, `voice`, `source`, `status`, `response_format`, `has_timings` | Search and browse Generation History (read-only) across Studio, API, and MCP |
 | `synthesize_speech` | `text`, `voice` (or `'voice-design'`), `response_format`, `speed`, `language`, `instructions`, `gender`, `with_timings`, presets, `save_history` | Synchronously synthesize speech and return `job_id`, `history_id`, `audio_url`, and optional `timings_url`/`words` |
 | `start_speech_job` | Same synthesis options as `synthesize_speech` | Start an async speech synthesis job for long scripts (returns `job_id`) |
 | `get_speech_job` | `job_id` | Poll async job status, live `stage`/`progress`, and download URLs |

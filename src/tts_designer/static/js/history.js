@@ -7,6 +7,21 @@ import { openVoiceDialogFromHistory, renderVoiceSelect, stopReferenceAudio, sync
 import { buildSimilarityBadge, renderPresetChips, renderResultMeta, renderWordTokens, saveStudioPrefs, setPlaygroundMode, syncInstructionsAvailability } from "./studio.js";
 import { switchTab } from "./main.js";
 
+export function isHistoryAudioReady(item) {
+  return (item?.status || "done") === "done" && Boolean(item?.audio_url);
+}
+
+export function buildHistoryStatusBadge(status) {
+  const s = status || "done";
+  if (s === "error") {
+    return { text: tr("historyTab.statusError"), className: "history-status-error" };
+  }
+  if (s === "cancelled") {
+    return { text: tr("historyTab.statusCancelled"), className: "history-status-cancelled" };
+  }
+  return { text: tr("historyTab.statusDone"), className: "" };
+}
+
 export async function loadHistory({ prefetched = null } = {}) {
   try {
     const resp = await (prefetched || apiFetch("admin/history?source=studio"));
@@ -22,6 +37,10 @@ export async function loadHistory({ prefetched = null } = {}) {
 }
 
 export async function selectHistoryItem(item, { autoplay = true } = {}) {
+  if (!isHistoryAudioReady(item)) {
+    openHistoryDetailDialog(item);
+    return;
+  }
   stopReferenceAudio();
   if (!el.audioPlayer.paused) {
     el.audioPlayer.pause();
@@ -203,6 +222,10 @@ export function closeHistoryTabPlayer() {
 }
 
 export function playHistoryTabItem(item) {
+  if (!isHistoryAudioReady(item)) {
+    openHistoryDetailDialog(item);
+    return;
+  }
   if (!el.histTabAudio || !el.histTabPlayerBar || !el.histTabPlayerMeta) return;
   state.historyTab.playingId = item.id;
   el.histTabPlayerBar.hidden = false;
@@ -324,8 +347,12 @@ export function renderHistoryTab() {
     el.histTabTbody.appendChild(trRow);
   } else {
     for (const item of ht.items) {
+      const ready = isHistoryAudioReady(item);
+      const itemStatus = item.status || "done";
       const row = document.createElement("tr");
       if (item.id === ht.playingId) row.classList.add("is-playing");
+      if (itemStatus === "error") row.classList.add("is-error");
+      if (itemStatus === "cancelled") row.classList.add("is-cancelled");
 
       const tdTime = document.createElement("td");
       tdTime.className = "history-time-cell";
@@ -360,6 +387,12 @@ export function renderHistoryTab() {
       previewText.className = "history-text-preview";
       previewText.textContent = String(item.text || "").replace(/\s+/g, " ").trim();
       previewBtn.appendChild(previewText);
+      if (!ready && item.error) {
+        const errLine = document.createElement("span");
+        errLine.className = "history-error-preview";
+        errLine.textContent = String(item.error);
+        previewBtn.appendChild(errLine);
+      }
       tdText.appendChild(previewBtn);
       row.appendChild(tdText);
 
@@ -367,21 +400,33 @@ export function renderHistoryTab() {
       tdAudio.className = "history-audio-cell";
       const audioMeta = document.createElement("div");
       audioMeta.className = "history-audio-meta";
-      const fmtBadge = document.createElement("span");
-      fmtBadge.className = "mono-badge";
-      fmtBadge.textContent = `${String(item.response_format || "mp3").toUpperCase()} · ${Number(item.duration_sec || 0).toFixed(1)}s`;
-      audioMeta.appendChild(fmtBadge);
-      if ((item.chunk_count || 1) > 1) {
-        const chunkBadge = document.createElement("span");
-        chunkBadge.className = "mono-badge";
-        chunkBadge.textContent = tr("historyTab.chunksBadge", { count: item.chunk_count });
-        audioMeta.appendChild(chunkBadge);
-      }
-      if (item.has_timings) {
-        const timBadge = document.createElement("span");
-        timBadge.className = "badge badge-accent";
-        timBadge.textContent = tr("historyTab.timingsBadge");
-        audioMeta.appendChild(timBadge);
+      if (ready) {
+        const fmtBadge = document.createElement("span");
+        fmtBadge.className = "mono-badge";
+        fmtBadge.textContent = `${String(item.response_format || "mp3").toUpperCase()} · ${Number(item.duration_sec || 0).toFixed(1)}s`;
+        audioMeta.appendChild(fmtBadge);
+        if ((item.chunk_count || 1) > 1) {
+          const chunkBadge = document.createElement("span");
+          chunkBadge.className = "mono-badge";
+          chunkBadge.textContent = tr("historyTab.chunksBadge", { count: item.chunk_count });
+          audioMeta.appendChild(chunkBadge);
+        }
+        if (item.has_timings) {
+          const timBadge = document.createElement("span");
+          timBadge.className = "badge badge-accent";
+          timBadge.textContent = tr("historyTab.timingsBadge");
+          audioMeta.appendChild(timBadge);
+        }
+      } else {
+        const statusInfo = buildHistoryStatusBadge(itemStatus);
+        const statusBadge = document.createElement("span");
+        statusBadge.className = `mono-badge ${statusInfo.className}`;
+        statusBadge.textContent = statusInfo.text;
+        audioMeta.appendChild(statusBadge);
+        const fmtBadge = document.createElement("span");
+        fmtBadge.className = "mono-badge";
+        fmtBadge.textContent = String(item.response_format || "mp3").toUpperCase();
+        audioMeta.appendChild(fmtBadge);
       }
       tdAudio.appendChild(audioMeta);
       row.appendChild(tdAudio);
@@ -417,7 +462,10 @@ export function renderHistoryTab() {
       setIconButton(btnPlay, "play", tr("historyTab.playInline"), {
         className: "btn btn-secondary btn-icon",
       });
-      btnPlay.addEventListener("click", () => playHistoryTabItem(item));
+      btnPlay.disabled = !ready;
+      btnPlay.addEventListener("click", () => {
+        if (ready) playHistoryTabItem(item);
+      });
       actions.appendChild(btnPlay);
 
       const btnDetail = document.createElement("button");
@@ -444,26 +492,39 @@ export function renderHistoryTab() {
       setIconButton(btnPin, "userPlus", tr("result.saveAsClone"), {
         className: "btn btn-secondary btn-icon",
       });
-      btnPin.addEventListener("click", () => openVoiceDialogFromHistory(item));
+      btnPin.disabled = !ready;
+      btnPin.addEventListener("click", () => {
+        if (ready) openVoiceDialogFromHistory(item);
+      });
       actions.appendChild(btnPin);
 
-      const linkDownload = document.createElement("a");
-      linkDownload.className = "btn btn-secondary btn-icon";
-      linkDownload.href = appUrl(item.audio_url);
-      linkDownload.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
-      linkDownload.innerHTML = ICONS.fileAudio;
-      linkDownload.dataset.tooltip = tr("result.downloadAudio");
-      linkDownload.setAttribute("aria-label", tr("result.downloadAudio"));
-      actions.appendChild(linkDownload);
+      if (ready) {
+        const linkDownload = document.createElement("a");
+        linkDownload.className = "btn btn-secondary btn-icon";
+        linkDownload.href = appUrl(item.audio_url);
+        linkDownload.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
+        linkDownload.innerHTML = ICONS.fileAudio;
+        linkDownload.dataset.tooltip = tr("result.downloadAudio");
+        linkDownload.setAttribute("aria-label", tr("result.downloadAudio"));
+        actions.appendChild(linkDownload);
+      } else {
+        const btnDownloadDisabled = document.createElement("button");
+        btnDownloadDisabled.type = "button";
+        setIconButton(btnDownloadDisabled, "fileAudio", tr("result.downloadAudio"), {
+          className: "btn btn-secondary btn-icon",
+        });
+        btnDownloadDisabled.disabled = true;
+        actions.appendChild(btnDownloadDisabled);
+      }
 
       const btnDownTimings = document.createElement("button");
       btnDownTimings.type = "button";
       setIconButton(btnDownTimings, "fileJson", tr("result.downloadTimings"), {
         className: "btn btn-secondary btn-icon",
       });
-      btnDownTimings.disabled = !item.has_timings;
+      btnDownTimings.disabled = !(ready && item.has_timings);
       btnDownTimings.addEventListener("click", () => {
-        if (item.has_timings) downloadHistoryTimings(item);
+        if (ready && item.has_timings) downloadHistoryTimings(item);
       });
       actions.appendChild(btnDownTimings);
 
@@ -585,6 +646,8 @@ export async function openHistoryDetailDialog(item) {
   _historyDetailItem = item;
 
   const badgesEl = document.getElementById("hd-badges");
+  const playerWrap = document.getElementById("hd-player-wrap");
+  const errorBanner = document.getElementById("hd-error-banner");
   const audioEl = document.getElementById("hd-audio");
   const metaGrid = document.getElementById("hd-meta-grid");
   const textEl = document.getElementById("hd-text");
@@ -594,17 +657,28 @@ export async function openHistoryDetailDialog(item) {
   const timingsSec = document.getElementById("hd-timings-section");
   const timingsWords = document.getElementById("hd-timings-words");
   const dlLink = document.getElementById("btn-hd-download");
+  const cloneBtn = document.getElementById("btn-hd-clone");
   const timingsDlBtn = document.getElementById("btn-hd-timings-dl");
+
+  const ready = isHistoryAudioReady(item);
+  const itemStatus = item.status || "done";
+  const statusInfo = buildHistoryStatusBadge(itemStatus);
 
   if (badgesEl) {
     badgesEl.textContent = "";
+    if (!ready) {
+      const stBadge = document.createElement("span");
+      stBadge.className = `mono-badge ${statusInfo.className}`;
+      stBadge.textContent = statusInfo.text;
+      badgesEl.appendChild(stBadge);
+    }
     const srcKey = ["studio", "api", "mcp"].includes(item.source) ? item.source : "studio";
     const srcBadge = document.createElement("span");
     srcBadge.className = `mono-badge source-badge-${srcKey}`;
     srcBadge.textContent = getSourceLabel(srcKey);
     badgesEl.appendChild(srcBadge);
 
-    if (item.has_timings) {
+    if (ready && item.has_timings) {
       const timBadge = document.createElement("span");
       timBadge.className = "badge badge-accent";
       timBadge.textContent = tr("historyTab.timingsBadge");
@@ -612,9 +686,24 @@ export async function openHistoryDetailDialog(item) {
     }
   }
 
+  if (playerWrap) {
+    playerWrap.hidden = !ready;
+  }
+  if (errorBanner) {
+    const showErr = !ready && Boolean(item.error);
+    errorBanner.hidden = !showErr;
+    errorBanner.textContent = showErr ? `${tr("historyDetail.errorTitle")}: ${item.error}` : "";
+  }
+
   if (audioEl) {
-    audioEl.src = appUrl(item.audio_url);
-    audioEl.load();
+    if (ready) {
+      audioEl.src = appUrl(item.audio_url);
+      audioEl.load();
+    } else {
+      audioEl.pause();
+      audioEl.removeAttribute("src");
+      audioEl.load();
+    }
   }
 
   if (metaGrid) {
@@ -622,10 +711,14 @@ export async function openHistoryDetailDialog(item) {
     const simBadgeInfo = buildSimilarityBadge(item.speaker_similarity);
     const metaRows = [
       [tr("historyDetail.metaTime"), formatHistoryTime(item.created_at) || "-"],
+      [tr("historyDetail.metaStatus"), statusInfo.text],
       [tr("historyDetail.metaSource"), getSourceLabel(item.source || "studio")],
       [tr("historyDetail.metaVoice"), item.voice_label || item.voice || "-"],
       [tr("historyDetail.metaLang"), item.language || "-"],
-      [tr("historyDetail.metaDuration"), `${Number(item.duration_sec || 0).toFixed(2)}s`],
+      [
+        tr("historyDetail.metaDuration"),
+        ready ? `${Number(item.duration_sec || 0).toFixed(2)}s` : "-",
+      ],
       [
         tr("historyDetail.metaGenTime"),
         item.generation_time_sec != null ? `${Number(item.generation_time_sec).toFixed(2)}s` : "-",
@@ -705,15 +798,23 @@ export async function openHistoryDetailDialog(item) {
   }
 
   if (dlLink) {
-    dlLink.href = appUrl(item.audio_url);
-    dlLink.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
+    dlLink.hidden = !ready;
+    if (ready) {
+      dlLink.href = appUrl(item.audio_url);
+      dlLink.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
+    } else {
+      dlLink.removeAttribute("href");
+    }
+  }
+  if (cloneBtn) {
+    cloneBtn.hidden = !ready;
   }
   if (timingsDlBtn) {
-    timingsDlBtn.hidden = !item.has_timings;
+    timingsDlBtn.hidden = !(ready && item.has_timings);
   }
 
   if (timingsSec && timingsWords) {
-    if (!item.has_timings) {
+    if (!ready || !item.has_timings) {
       timingsSec.hidden = true;
       timingsWords.textContent = "";
     } else {
@@ -769,8 +870,12 @@ export function renderHistoryList() {
   }
 
   for (const item of state.history) {
+    const ready = isHistoryAudioReady(item);
+    const itemStatus = item.status || "done";
     const row = document.createElement("article");
     row.className = item.id === state.activeHistoryId ? "history-item is-active" : "history-item";
+    if (itemStatus === "error") row.classList.add("is-error");
+    if (itemStatus === "cancelled") row.classList.add("is-cancelled");
 
     const head = document.createElement("div");
     head.className = "history-item-head";
@@ -788,14 +893,21 @@ export function renderHistoryList() {
     voiceBadge.textContent = item.voice_label || item.voice;
     meta.appendChild(voiceBadge);
 
-    const durBadge = document.createElement("span");
-    durBadge.className = "mono-badge";
-    durBadge.textContent = `${String(item.response_format || "mp3").toUpperCase()} · ${Number(item.duration_sec || 0).toFixed(1)}s`;
-    durBadge.dataset.tooltip = tr("historyDetail.metaDuration");
-
     const results = document.createElement("div");
     results.className = "history-item-results";
-    results.appendChild(durBadge);
+    if (ready) {
+      const durBadge = document.createElement("span");
+      durBadge.className = "mono-badge";
+      durBadge.textContent = `${String(item.response_format || "mp3").toUpperCase()} · ${Number(item.duration_sec || 0).toFixed(1)}s`;
+      durBadge.dataset.tooltip = tr("historyDetail.metaDuration");
+      results.appendChild(durBadge);
+    } else {
+      const statusInfo = buildHistoryStatusBadge(itemStatus);
+      const statusBadge = document.createElement("span");
+      statusBadge.className = `mono-badge ${statusInfo.className}`;
+      statusBadge.textContent = statusInfo.text;
+      results.appendChild(statusBadge);
+    }
 
     if (item.generation_time_sec != null) {
       const genBadge = document.createElement("span");
@@ -830,7 +942,10 @@ export function renderHistoryList() {
     setIconButton(btnPlay, "play", tr("history.playLoad"), {
       className: "btn btn-secondary btn-icon",
     });
-    btnPlay.addEventListener("click", () => selectHistoryItem(item, { autoplay: true }));
+    btnPlay.disabled = !ready;
+    btnPlay.addEventListener("click", () => {
+      if (ready) selectHistoryItem(item, { autoplay: true });
+    });
     actions.appendChild(btnPlay);
 
     const btnDetail = document.createElement("button");
@@ -854,26 +969,39 @@ export function renderHistoryList() {
     setIconButton(btnPin, "userPlus", tr("result.saveAsClone"), {
       className: "btn btn-secondary btn-icon",
     });
-    btnPin.addEventListener("click", () => openVoiceDialogFromHistory(item));
+    btnPin.disabled = !ready;
+    btnPin.addEventListener("click", () => {
+      if (ready) openVoiceDialogFromHistory(item);
+    });
     actions.appendChild(btnPin);
 
-    const linkDownload = document.createElement("a");
-    linkDownload.className = "btn btn-secondary btn-icon";
-    linkDownload.href = appUrl(item.audio_url);
-    linkDownload.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
-    linkDownload.innerHTML = ICONS.fileAudio;
-    linkDownload.dataset.tooltip = tr("result.downloadAudio");
-    linkDownload.setAttribute("aria-label", tr("result.downloadAudio"));
-    actions.appendChild(linkDownload);
+    if (ready) {
+      const linkDownload = document.createElement("a");
+      linkDownload.className = "btn btn-secondary btn-icon";
+      linkDownload.href = appUrl(item.audio_url);
+      linkDownload.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
+      linkDownload.innerHTML = ICONS.fileAudio;
+      linkDownload.dataset.tooltip = tr("result.downloadAudio");
+      linkDownload.setAttribute("aria-label", tr("result.downloadAudio"));
+      actions.appendChild(linkDownload);
+    } else {
+      const btnDownloadDisabled = document.createElement("button");
+      btnDownloadDisabled.type = "button";
+      setIconButton(btnDownloadDisabled, "fileAudio", tr("result.downloadAudio"), {
+        className: "btn btn-secondary btn-icon",
+      });
+      btnDownloadDisabled.disabled = true;
+      actions.appendChild(btnDownloadDisabled);
+    }
 
     const btnDownTimings = document.createElement("button");
     btnDownTimings.type = "button";
     setIconButton(btnDownTimings, "fileJson", tr("result.downloadTimings"), {
       className: "btn btn-secondary btn-icon",
     });
-    btnDownTimings.disabled = !item.has_timings;
+    btnDownTimings.disabled = !(ready && item.has_timings);
     btnDownTimings.addEventListener("click", () => {
-      if (item.has_timings) downloadHistoryTimings(item);
+      if (ready && item.has_timings) downloadHistoryTimings(item);
     });
     actions.appendChild(btnDownTimings);
 
@@ -897,6 +1025,12 @@ export function renderHistoryList() {
     text.textContent = item.text;
 
     row.append(head, sub, text);
+    if (!ready && item.error) {
+      const errEl = document.createElement("p");
+      errEl.className = "history-item-error";
+      errEl.textContent = item.error;
+      row.appendChild(errEl);
+    }
     el.historyList.appendChild(row);
   }
 }

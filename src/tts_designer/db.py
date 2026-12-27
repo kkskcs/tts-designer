@@ -179,6 +179,8 @@ class AppDatabase:
                 generation_time_sec REAL,
                 chunk_count INTEGER NOT NULL DEFAULT 1,
                 request_params_json TEXT,
+                status TEXT NOT NULL DEFAULT 'done',
+                error TEXT,
                 audio_url TEXT NOT NULL,
                 search_text TEXT NOT NULL DEFAULT ''
             );
@@ -247,7 +249,12 @@ class AppDatabase:
             conn.execute("ALTER TABLE history ADD COLUMN chunk_count INTEGER NOT NULL DEFAULT 1")
         if "request_params_json" not in history_cols:
             conn.execute("ALTER TABLE history ADD COLUMN request_params_json TEXT")
+        if "status" not in history_cols:
+            conn.execute("ALTER TABLE history ADD COLUMN status TEXT NOT NULL DEFAULT 'done'")
+        if "error" not in history_cols:
+            conn.execute("ALTER TABLE history ADD COLUMN error TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_history_source ON history(source)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_history_status ON history(status)")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

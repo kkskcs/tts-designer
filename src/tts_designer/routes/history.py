@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 
 from tts_designer.audio import MEDIA_TYPES
-from tts_designer.history import HistorySource
+from tts_designer.history import HistorySource, HistoryStatus
 from tts_designer.routes import AppContext
 from tts_designer.schemas import AudioFormat, HistoryItem, HistoryListResponse
 
@@ -46,6 +46,7 @@ def register_history_routes(application: FastAPI, ctx: AppContext) -> None:
         q: str | None = Query(default=None),
         voice: str | None = Query(default=None),
         source: HistorySource | None = Query(default=None),
+        status_filter: HistoryStatus | None = Query(default=None, alias="status"),
         response_format: AudioFormat | None = Query(default=None),
         has_timings: bool | None = Query(default=None),
     ) -> HistoryListResponse:
@@ -56,11 +57,20 @@ def register_history_routes(application: FastAPI, ctx: AppContext) -> None:
             q=q,
             voice=voice,
             source=source,
+            status=status_filter,
             response_format=response_format,
             has_timings=has_timings,
         )
         items = [
-            item.model_copy(update={"audio_url": f"{root_path}/v1/history/{item.id}/audio"})
+            item.model_copy(
+                update={
+                    "audio_url": (
+                        f"{root_path}/v1/history/{item.id}/audio"
+                        if item.audio_url
+                        else None
+                    )
+                }
+            )
             for item in items
         ]
         return HistoryListResponse(
@@ -83,7 +93,15 @@ def register_history_routes(application: FastAPI, ctx: AppContext) -> None:
                 status_code=status.HTTP_404_NOT_FOUND, detail="History item not found."
             )
         root_path = ctx.request_root_path(request)
-        return item.model_copy(update={"audio_url": f"{root_path}/v1/history/{item.id}/audio"})
+        return item.model_copy(
+            update={
+                "audio_url": (
+                    f"{root_path}/v1/history/{item.id}/audio"
+                    if item.audio_url
+                    else None
+                )
+            }
+        )
 
     @application.get(
         "/v1/history/{item_id}/audio",
@@ -113,6 +131,7 @@ def register_history_routes(application: FastAPI, ctx: AppContext) -> None:
         q: str | None = Query(default=None),
         voice: str | None = Query(default=None),
         source: HistorySource | None = Query(default=None),
+        status_filter: HistoryStatus | None = Query(default=None, alias="status"),
         response_format: AudioFormat | None = Query(default=None),
         has_timings: bool | None = Query(default=None),
     ) -> HistoryListResponse:
@@ -123,12 +142,15 @@ def register_history_routes(application: FastAPI, ctx: AppContext) -> None:
             q=q,
             voice=voice,
             source=source,
+            status=status_filter,
             response_format=response_format,
             has_timings=has_timings,
         )
         if root_path:
             items = [
-                item.model_copy(update={"audio_url": f"{root_path}{item.audio_url}"})
+                item.model_copy(
+                    update={"audio_url": f"{root_path}{item.audio_url}" if item.audio_url else None}
+                )
                 for item in items
             ]
         return HistoryListResponse(

@@ -260,3 +260,53 @@ def test_presets_and_runtime_settings_stores_direct(tmp_path: Path) -> None:
     assert cfg2.default_language == "Korean"
     assert cfg2.history_max_items == 50
     db.close()
+
+
+def test_legacy_history_table_migrates_status_and_error_columns(tmp_path: Path) -> None:
+    import sqlite3
+
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE history (
+            id TEXT PRIMARY KEY,
+            created_at TEXT NOT NULL,
+            seq INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT 'studio',
+            voice TEXT NOT NULL,
+            voice_label TEXT NOT NULL,
+            is_voice_design INTEGER NOT NULL DEFAULT 0,
+            voice_design_engine TEXT,
+            gender TEXT,
+            language TEXT NOT NULL DEFAULT 'Korean',
+            instructions TEXT,
+            text TEXT NOT NULL,
+            response_format TEXT NOT NULL DEFAULT 'mp3',
+            duration_sec REAL NOT NULL DEFAULT 0.0,
+            sample_rate INTEGER NOT NULL DEFAULT 24000,
+            has_timings INTEGER NOT NULL DEFAULT 0,
+            timings_json TEXT,
+            speaker_similarity REAL,
+            generation_time_sec REAL,
+            chunk_count INTEGER NOT NULL DEFAULT 1,
+            request_params_json TEXT,
+            audio_url TEXT NOT NULL,
+            search_text TEXT NOT NULL DEFAULT ''
+        );
+        INSERT INTO history (id, created_at, voice, voice_label, text, audio_url)
+        VALUES ('old-1', '2026-01-01T00:00:00+00:00', 'sohee', 'Sohee', 'hello', '/history/old-1/audio');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    db = AppDatabase(db_path)
+    store = HistoryStore(tmp_path / "history", tmp_path, db=db)
+    items = store.list_items()
+    assert len(items) == 1
+    assert items[0].id == "old-1"
+    assert items[0].status == "done"
+    assert items[0].error is None
+    assert items[0].audio_url == "/history/old-1/audio"
+    db.close()

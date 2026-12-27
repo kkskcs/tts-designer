@@ -60,10 +60,37 @@ class SpeechJob:
     cancel_event: threading.Event = field(default_factory=threading.Event)
     cancel_async_event: asyncio.Event = field(default_factory=asyncio.Event)
     is_sync: bool = False
+    request: SpeechRequest | None = None
+    history_recorded: bool = False
     chunks_lock: threading.Lock = field(default_factory=threading.Lock)
     chunk_items: list[JobChunkInfo] = field(default_factory=list)
     chunk_wavs: dict[int, bytes] = field(default_factory=dict)
     chunk_callbacks: ChunkProgressCallbacks | None = None
+
+
+def _extract_request_params(req: SpeechRequest) -> dict[str, Any] | None:
+    keys = (
+        "speed",
+        "sampling_preset",
+        "temperature",
+        "top_p",
+        "repetition_penalty",
+        "pause_preset",
+        "sentence_pause_ms",
+        "paragraph_pause_ms",
+        "normalize_text",
+        "trim_silence",
+        "normalize_loudness",
+        "target_lufs",
+        "auto_chunk",
+        "dynamic_batch",
+        "chunk_max_words",
+        "chunk_batch_size",
+        "crossfade_ms",
+        "whisper_language",
+    )
+    params = {k: getattr(req, k, None) for k in keys if getattr(req, k, None) is not None}
+    return params or None
 
 
 class SpeechJobStore:
@@ -320,6 +347,7 @@ class SpeechJobStore:
             job.error = "Cancelled by user."
             job.error_status = 499
             job.finished_at = datetime.now(timezone.utc).isoformat()
+            self._record_job_terminal_failure(job)
             self._mgr.log_event(
                 f"Cancelled queued job ({job.source} · {job.voice_label or job.voice})",
                 stage="idle",
@@ -357,6 +385,7 @@ class SpeechJobStore:
             instructions=req.instructions,
             created_at=datetime.now(timezone.utc).isoformat(),
             is_sync=True,
+            request=req,
         )
         self.jobs[job_id] = job
         job.chunk_callbacks = self.make_chunk_callbacks(job)
@@ -364,6 +393,7 @@ class SpeechJobStore:
             yield job
             if job.status not in ("done", "error", "cancelled"):
                 job.status = "done"
+                job.history_recorded = True
         except SynthesisCancelledError:
             job.status = "cancelled"
             job.error = "Cancelled by user."
@@ -384,10 +414,79 @@ class SpeechJobStore:
             job.error = str(exc) or "Speech synthesis failed."
             raise
         finally:
-            self.clear_job_chunks(job)
             if job.finished_at is None:
                 job.finished_at = datetime.now(timezone.utc).isoformat()
+            if job.status in ("error", "cancelled"):
+                self._record_job_terminal_failure(job)
+            self.clear_job_chunks(job)
             self.prune_finished_jobs()
+
+    def _record_job_terminal_failure(self, job: SpeechJob) -> str | None:
+        if job.history_recorded or job.request is None or job.status not in ("error", "cancelled"):
+            return None
+        req = job.request
+        should_save = (
+            (req.save_history is not False)
+            if job.source == "studio"
+            else (
+                req.save_history
+                if req.save_history is not None
+                else self._cfg.record_external_history
+            )
+        )
+        job.history_recorded = True
+        if not should_save:
+            return None
+
+        is_vd = req.voice.strip().lower() in ("voice-design", "__voice_design__")
+        resolved_gender = req.gender
+        resolved_lang = req.language
+        if is_vd:
+            voice_label = "VoiceDesign"
+        else:
+            try:
+                p = self._reg.get_profile(job.voice)
+                voice_label = p.display_name or p.name
+                if resolved_gender is None:
+                    resolved_gender = p.gender
+                if not resolved_lang:
+                    resolved_lang = p.language
+            except VoiceNotFoundError:
+                voice_label = job.voice
+
+        gen_time: float | None = None
+        if job.started_at and job.finished_at:
+            try:
+                t0 = datetime.fromisoformat(job.started_at)
+                t1 = datetime.fromisoformat(job.finished_at)
+                gen_time = max(0.0, round((t1 - t0).total_seconds(), 3))
+            except ValueError:
+                gen_time = None
+
+        with job.chunks_lock:
+            chunk_count = max(1, len(job.chunk_items))
+
+        item = self._hist_store.add_entry(
+            source=job.source,
+            status=job.status,
+            error=job.error,
+            voice=job.voice,
+            voice_label=voice_label,
+            is_voice_design=is_vd,
+            voice_design_engine=None,
+            gender=resolved_gender,
+            language=resolved_lang or self._cfg.default_language,
+            instructions=req.instructions,
+            text=req.input,
+            response_format=req.response_format,
+            duration_sec=0.0,
+            sample_rate=24000,
+            audio_bytes=None,
+            generation_time_sec=gen_time,
+            chunk_count=chunk_count,
+            request_params=_extract_request_params(req),
+        )
+        return item.id
 
     def _record_job_history(
         self,
@@ -548,6 +647,7 @@ class SpeechJobStore:
                     generation_time_sec=synth.generation_time_sec,
                 )
             job.status = "done"
+            job.history_recorded = True
         except SynthesisCancelledError:
             job.status = "cancelled"
             job.error = "Cancelled by user."
@@ -578,8 +678,10 @@ class SpeechJobStore:
             job.error = str(exc) or "Speech synthesis failed."
             job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
         finally:
-            self.clear_job_chunks(job)
             job.finished_at = datetime.now(timezone.utc).isoformat()
+            if job.status in ("error", "cancelled"):
+                self._record_job_terminal_failure(job)
+            self.clear_job_chunks(job)
             self.prune_finished_jobs()
 
     def start_job(
@@ -603,6 +705,7 @@ class SpeechJobStore:
             language=payload.language,
             instructions=payload.instructions,
             created_at=datetime.now(timezone.utc).isoformat(),
+            request=payload,
         )
         self.jobs[job_id] = job
         job.task = asyncio.create_task(self._run_job(job, payload, source=source))
