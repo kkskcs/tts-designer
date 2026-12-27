@@ -9,9 +9,11 @@ from tts_designer.audio import (
     AudioProcessingError,
     apply_postprocess,
     apply_speed,
+    convert_to_reference_wav,
     duration_seconds,
     encode_audio,
     normalize_audio,
+    trim_audio_to_reference_wav,
 )
 
 
@@ -195,3 +197,47 @@ def test_encode_all_browser_formats_accurate_duration(tmp_path, fmt: str) -> Non
     assert float(probe["format"]["duration"]) == pytest.approx(6.0, abs=0.15)
     if fmt == "aac":
         assert probe["streams"][0]["codec_name"] == "aac"
+
+
+def test_convert_to_reference_wav_levels_quiet_audio_and_trims_edges() -> None:
+    import io
+    import soundfile as sf
+
+    sr = 24000
+    silence = np.zeros(int(sr * 0.6), dtype=np.float32)
+    t = np.linspace(0.0, 1.0, sr, endpoint=False)
+    quiet = (0.02 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    padded = np.concatenate([silence, quiet, silence])
+
+    buf = io.BytesIO()
+    sf.write(buf, padded, sr, format="WAV", subtype="PCM_16")
+    out_bytes, dur = convert_to_reference_wav(buf.getvalue(), "quiet.wav")
+    assert 1.10 <= dur <= 1.35
+
+    out_audio, out_sr = sf.read(io.BytesIO(out_bytes), dtype="float32")
+    assert out_sr == sr
+    quiet_rms = float(np.sqrt(np.mean(quiet**2)))
+    out_rms = float(np.sqrt(np.mean(out_audio**2)))
+    assert out_rms > quiet_rms * 5.0
+    assert float(np.max(np.abs(out_audio))) <= 0.86
+
+
+def test_trim_audio_to_reference_wav_levels_without_changing_span() -> None:
+    import io
+    import soundfile as sf
+
+    sr = 24000
+    t = np.linspace(0.0, 3.0, sr * 3, endpoint=False)
+    quiet = (0.02 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+
+    buf = io.BytesIO()
+    sf.write(buf, quiet, sr, format="WAV", subtype="PCM_16")
+    out_bytes, dur = trim_audio_to_reference_wav(buf.getvalue(), "quiet.wav", 0.5, 2.0)
+    assert dur == pytest.approx(1.5, abs=0.02)
+
+    out_audio, out_sr = sf.read(io.BytesIO(out_bytes), dtype="float32")
+    assert out_sr == sr
+    quiet_rms = float(np.sqrt(np.mean(quiet**2)))
+    out_rms = float(np.sqrt(np.mean(out_audio**2)))
+    assert out_rms > quiet_rms * 5.0
+    assert float(np.max(np.abs(out_audio))) <= 0.86

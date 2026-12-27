@@ -305,7 +305,6 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                     language=eff_language,
                     gender=eff_gender,
                     trim_silence=False,
-                    normalize_loudness=False,
                     auto_chunk=False,
                     save_history=False,
                 )

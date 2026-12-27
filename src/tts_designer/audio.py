@@ -343,6 +343,45 @@ def encode_audio(audio: np.ndarray, sample_rate: int, fmt: AudioFormat) -> bytes
     raise AudioProcessingError(f"Unsupported audio format: {fmt}")
 
 
+def _prepare_reference_audio(
+    audio: np.ndarray,
+    sample_rate: int,
+    *,
+    trim_edges: bool = True,
+    target_rms_db: float = -18.0,
+    max_peak_db: float = -1.5,
+    max_gain_db: float = 18.0,
+) -> np.ndarray:
+    """Optionally trim outer dead air and apply linear RMS leveling with peak protection."""
+    norm = normalize_audio(audio)
+    out = norm
+    if trim_edges:
+        trimmed = _trim_edge_silence(
+            norm, sample_rate, threshold_db=-50.0, lead_sec=0.05, tail_sec=0.15
+        )
+        if duration_seconds(trimmed, sample_rate) >= 0.5 or duration_seconds(norm, sample_rate) < 0.5:
+            out = trimmed
+
+    peak = float(np.max(np.abs(out)))
+    if peak < 1e-4:
+        return out
+
+    active_thresh = min(10.0 ** (-45.0 / 20.0), peak * 0.1)
+    active = out[np.abs(out) >= active_thresh]
+    if active.size == 0:
+        return out
+
+    active_rms = float(np.sqrt(np.mean(active**2)))
+    if active_rms <= 1e-6:
+        return out
+
+    target_rms = 10.0 ** (target_rms_db / 20.0)
+    max_peak = 10.0 ** (max_peak_db / 20.0)
+    max_gain = 10.0 ** (max_gain_db / 20.0)
+    gain = min(target_rms / active_rms, max_peak / peak, max_gain)
+    return normalize_audio(out * gain)
+
+
 def convert_to_reference_wav(
     raw_bytes: bytes, filename: str = "upload.webm", max_duration_sec: float = 60.0
 ) -> tuple[bytes, float]:
@@ -394,13 +433,13 @@ def convert_to_reference_wav(
     except Exception as exc:
         raise AudioProcessingError(f"Converted WAV could not be read: {exc}") from exc
 
-    norm = normalize_audio(audio)
-    dur = duration_seconds(norm, sr)
+    prepared = _prepare_reference_audio(audio, sr, trim_edges=True)
+    dur = duration_seconds(prepared, sr)
     if dur < 0.5 or dur > max_duration_sec:
         raise AudioProcessingError(
             f"Reference audio duration must be between 0.5s and {max_duration_sec:.0f}s (got {dur:.2f}s)."
         )
-    return wav_bytes, dur
+    return _to_wav_bytes(prepared, sr), dur
 
 
 def trim_audio_to_reference_wav(
@@ -468,10 +507,10 @@ def trim_audio_to_reference_wav(
     except Exception as exc:
         raise AudioProcessingError(f"Trimmed WAV could not be read: {exc}") from exc
 
-    norm = normalize_audio(audio)
-    dur = duration_seconds(norm, sr)
+    prepared = _prepare_reference_audio(audio, sr, trim_edges=False)
+    dur = duration_seconds(prepared, sr)
     if dur < 0.5 or dur > 60.0:
         raise AudioProcessingError(
             f"Trimmed audio duration must be between 0.5s and 60.0s (got {dur:.2f}s)."
         )
-    return wav_bytes, dur
+    return _to_wav_bytes(prepared, sr), dur
