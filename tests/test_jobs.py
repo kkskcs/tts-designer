@@ -377,3 +377,114 @@ async def test_cancel_sync_api_speech_returns_499(tmp_path: Path) -> None:
             speech_resp = await speech_task
             assert speech_resp.status_code == 499
             assert (await client.get("/admin/history")).json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_multichunk_job_intermediate_chunk_previews_and_cleanup(tmp_path: Path) -> None:
+    chunk1_done = threading.Event()
+    release_chunk2 = threading.Event()
+    call_count = 0
+
+    class _ChunkPreviewModel:
+        sample_rate = 24000
+
+        def generate_custom_voice(self, **_kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 2:
+                chunk1_done.set()
+                release_chunk2.wait(timeout=3.0)
+            t = np.linspace(0.0, 0.12, int(24000 * 0.12), endpoint=False)
+            yield _FakeJobResult((0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32))
+
+    settings = Settings(
+        _env_file=None,
+        project_root=tmp_path,
+        history_dir=tmp_path / "history",
+        idle_timeout_seconds=0.0,
+    )
+    reg = VoiceRegistry(tmp_path)
+    reg.upsert_profile(
+        VoiceProfile(
+            name="sohee",
+            mode="custom_voice",
+            gender="female",
+            speaker="Sohee",
+            language="Korean",
+        )
+    )
+    mgr = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda _mid: _ChunkPreviewModel(),
+        cache_clearer=lambda: None,
+    )
+    eng = TTSEngine(settings, mgr, reg)
+    app = create_app(settings=settings, manager=mgr, registry=reg, engine=eng)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            r = await client.post(
+                "/admin/jobs/speech",
+                json={
+                    "model": "qwen3-tts",
+                    "voice": "sohee",
+                    "input": (
+                        "첫 번째 문장입니다. 이 문장은 다섯 단어 이상으로 길게 작성된 첫 번째 청크입니다.\n\n"
+                        "두 번째 문장입니다. 이 문장도 다섯 단어 이상으로 길게 작성된 두 번째 청크입니다."
+                    ),
+                    "chunk_max_words": 5,
+                    "chunk_batch_size": 1,
+                    "response_format": "wav",
+                    "save_history": False,
+                },
+            )
+            assert r.status_code == 202
+            job_id = r.json()["job_id"]
+
+            for _ in range(100):
+                if chunk1_done.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert chunk1_done.is_set()
+
+            admin_status = (await client.get(f"/admin/jobs/{job_id}")).json()
+            assert admin_status["status"] == "running"
+            chunks = admin_status["chunks"]
+            assert isinstance(chunks, list) and len(chunks) >= 2
+            assert [c["index"] for c in chunks] == list(range(len(chunks)))
+
+            done_chunks = [c for c in chunks if c["status"] == "done"]
+            pending_chunks = [c for c in chunks if c["status"] != "done"]
+            assert len(done_chunks) == 1
+            assert len(pending_chunks) == len(chunks) - 1
+            done_idx = done_chunks[0]["index"]
+            not_done_idx = pending_chunks[0]["index"]
+
+            assert done_chunks[0]["duration_sec"] > 0
+            assert done_chunks[0]["audio_url"] == f"/admin/jobs/{job_id}/chunks/{done_idx}"
+            assert pending_chunks[0]["audio_url"] is None
+
+            wav_resp = await client.get(f"/admin/jobs/{job_id}/chunks/{done_idx}")
+            assert wav_resp.status_code == 200
+            assert wav_resp.headers["content-type"].startswith("audio/wav")
+            assert wav_resp.content[:4] == b"RIFF"
+
+            missing_resp = await client.get(f"/admin/jobs/{job_id}/chunks/{not_done_idx}")
+            assert missing_resp.status_code == 404
+
+            v1_status = (await client.get(f"/v1/jobs/{job_id}")).json()
+            assert isinstance(v1_status["chunks"], list) and len(v1_status["chunks"]) == len(chunks)
+            assert all(c["audio_url"] is None for c in v1_status["chunks"])
+
+            release_chunk2.set()
+            for _ in range(100):
+                fin = (await client.get(f"/admin/jobs/{job_id}")).json()
+                if fin["status"] == "done":
+                    break
+                await asyncio.sleep(0.02)
+            assert fin["status"] == "done"
+            assert fin["chunks"] is None
+            assert (await client.get(f"/admin/jobs/{job_id}/chunks/{done_idx}")).status_code == 404

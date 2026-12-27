@@ -112,6 +112,20 @@ class SpeechJobResult(BaseModel):
     words: list[WordTiming] | None = None
 
 
+JobChunkStatus = Literal["pending", "running", "done"]
+
+
+class JobChunkInfo(BaseModel):
+    """Status and optional preview metadata for a chunk in a multi-chunk job."""
+
+    index: int
+    text: str
+    status: JobChunkStatus = "pending"
+    duration_sec: float | None = None
+    speaker_similarity: float | None = None
+    audio_url: str | None = None
+
+
 SpeechJobStatus = Literal[
     "queued", "running", "cancelling", "done", "error", "cancelled"
 ]
@@ -138,6 +152,7 @@ class SpeechJobStatusResponse(BaseModel):
     detail: str | None = None
     progress: float | None = None
     elapsed_seconds: float | None = None
+    chunks: list[JobChunkInfo] | None = None
     result: SpeechJobResult | None = None
 
 

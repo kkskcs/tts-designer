@@ -594,6 +594,18 @@
                   <span class="mono-badge" id="progress-pct" hidden>0%</span>
                 </div>
                 <progress id="progress-bar" max="100"></progress>
+                <div id="progress-chunks" class="progress-chunks" hidden>
+                  <button type="button" id="btn-progress-chunks-toggle" class="progress-chunks-toggle" aria-expanded="true" aria-controls="progress-chunks-list">
+                    <span class="progress-chunks-toggle-left">
+                      <svg class="progress-chunks-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="6 9 12 15 18 9"/>
+                      </svg>
+                      <span class="progress-chunks-title" data-i18n="result.chunksTitle">Chunk Previews</span>
+                    </span>
+                    <span class="mono-badge" id="progress-chunks-count">0 / 0</span>
+                  </button>
+                  <div id="progress-chunks-list" class="progress-chunks-list"></div>
+                </div>
               </div>
 
               <div id="result-card" class="result-card">

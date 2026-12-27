@@ -397,19 +397,27 @@ main {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 210px;
+  max-height: 420px;
   overflow-y: auto;
 }
 
 .live-job-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
+  min-width: 0;
+}
+
+.live-job-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -2209,6 +2217,168 @@ select:user-invalid {
   100% {
     background-position: -120% 0;
   }
+}
+
+.progress-chunks {
+  border-top: 1px solid color-mix(in srgb, var(--accent-solid) 20%, var(--border));
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.progress-chunks[hidden] {
+  display: none;
+}
+
+.progress-chunks-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.progress-chunks-toggle:hover .progress-chunks-title {
+  color: var(--accent-fg);
+}
+
+.progress-chunks-toggle:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.progress-chunks-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.progress-chunks-chevron {
+  flex-shrink: 0;
+  color: var(--fg-muted);
+  transition: transform 160ms ease;
+  transform: rotate(-90deg);
+}
+
+.progress-chunks-toggle[aria-expanded="true"] .progress-chunks-chevron {
+  transform: rotate(0deg);
+}
+
+.progress-chunks-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.progress-chunks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.progress-chunks-list[hidden] {
+  display: none;
+}
+
+.live-job-chunks {
+  border-top: 1px solid color-mix(in srgb, var(--accent-solid) 20%, var(--border));
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.live-job-chunks[hidden] {
+  display: none;
+}
+
+.progress-chunk-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  min-width: 0;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.progress-chunk-row.is-running {
+  border-color: color-mix(in srgb, var(--accent-solid) 60%, var(--border));
+  background: color-mix(in srgb, var(--accent-solid) 6%, var(--surface));
+}
+
+.progress-chunk-row.is-playing {
+  border-color: var(--accent-solid);
+  background: color-mix(in srgb, var(--accent-solid) 11%, var(--surface));
+}
+
+.chunk-play-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.chunk-play-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.chunk-play-btn.is-playing {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: #ffffff;
+}
+
+.chunk-play-btn:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+
+.chunk-idx-badge {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.chunk-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chunk-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.chunk-status-pending {
+  color: var(--fg-muted);
+}
+
+.chunk-status-running {
+  color: var(--accent-solid);
+  border-color: color-mix(in srgb, var(--accent-solid) 45%, var(--border));
 }
 
 /* Activity Log & Cache Badges */

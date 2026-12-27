@@ -51,6 +51,15 @@ class SynthesisCancelledError(RuntimeError):
     """Raised when a synthesis job is cooperatively cancelled."""
 
 
+@dataclass
+class ChunkProgressCallbacks:
+    """Optional hooks invoked from the synthesis worker thread for multi-chunk jobs."""
+
+    on_planned: Callable[[list[str]], None] | None = None
+    on_batch_started: Callable[[list[int]], None] | None = None
+    on_chunk_done: Callable[[int, np.ndarray, int, float | None], None] | None = None
+
+
 def _check_cancelled(cancel_event: threading.Event | None) -> None:
     if cancel_event is not None and cancel_event.is_set():
         raise SynthesisCancelledError("Speech synthesis cancelled.")
@@ -455,6 +464,7 @@ class TTSEngine:
         request: SpeechRequest,
         profile: VoiceProfile,
         cancel_event: threading.Event | None = None,
+        chunk_callbacks: ChunkProgressCallbacks | None = None,
     ) -> SynthesisResult:
         started_at = time.monotonic()
         _check_cancelled(cancel_event)
@@ -630,6 +640,8 @@ class TTSEngine:
                 f"Splitting text into {total_chunks} chunks (max {eff_max_words} words, pause {eff_sent_ms}/{eff_para_ms}ms{batch_note})",
                 stage="synthesizing",
             )
+            if chunk_callbacks is not None and chunk_callbacks.on_planned is not None:
+                chunk_callbacks.on_planned([tc.text for tc in text_chunks])
             audio_parts: list[np.ndarray] = []
             chunk_sims: list[tuple[float, int]] = []
             sample_rate = int(getattr(model, "sample_rate", 24000))
@@ -651,6 +663,8 @@ class TTSEngine:
                         model_id=model_id,
                         progress=(done_chunks / total_chunks) * 100.0,
                     )
+                    if chunk_callbacks is not None and chunk_callbacks.on_batch_started is not None:
+                        chunk_callbacks.on_batch_started([orig_idx for orig_idx, _ in batch_slice])
                     if len(batch_slice) == 1:
                         part_audio, part_sr = self._generate_single_chunk(
                             model,
@@ -680,12 +694,15 @@ class TTSEngine:
                     _check_cancelled(cancel_event)
                     for (orig_idx, _tc), part_audio in zip(batch_slice, batch_audios, strict=True):
                         audio_parts_slots[orig_idx] = part_audio
+                        sim: float | None = None
                         if profile.mode == "clone" and ref_path is not None:
                             sim = self._compute_clone_similarity(
                                 model, model_id, ref_path, part_audio, part_sr
                             )
                             if sim is not None:
                                 chunk_sims.append((sim, len(part_audio)))
+                        if chunk_callbacks is not None and chunk_callbacks.on_chunk_done is not None:
+                            chunk_callbacks.on_chunk_done(orig_idx, part_audio, part_sr, sim)
                     done_chunks = batch_end
                 audio_parts = [p for p in audio_parts_slots if p is not None]
             else:
@@ -697,6 +714,8 @@ class TTSEngine:
                         model_id=model_id,
                         progress=((idx - 1) / total_chunks) * 100.0,
                     )
+                    if chunk_callbacks is not None and chunk_callbacks.on_batch_started is not None:
+                        chunk_callbacks.on_batch_started([idx - 1])
                     part_audio, part_sr = self._generate_single_chunk(
                         model,
                         profile,
@@ -711,12 +730,15 @@ class TTSEngine:
                     sample_rate = part_sr
                     _check_cancelled(cancel_event)
                     audio_parts.append(part_audio)
+                    sim = None
                     if profile.mode == "clone" and ref_path is not None:
                         sim = self._compute_clone_similarity(
                             model, model_id, ref_path, part_audio, part_sr
                         )
                         if sim is not None:
                             chunk_sims.append((sim, len(part_audio)))
+                    if chunk_callbacks is not None and chunk_callbacks.on_chunk_done is not None:
+                        chunk_callbacks.on_chunk_done(idx - 1, part_audio, part_sr, sim)
 
             if chunk_sims:
                 total_weight = sum(w for _, w in chunk_sims)
@@ -1016,6 +1038,7 @@ class TTSEngine:
         cancel_event: threading.Event | None = None,
         cancel_waiter: asyncio.Event | None = None,
         on_acquire: Callable[[], None] | None = None,
+        chunk_callbacks: ChunkProgressCallbacks | None = None,
     ) -> SynthesisResult:
         """Synthesize speech audio bytes."""
         _check_cancelled(cancel_event)
@@ -1026,7 +1049,11 @@ class TTSEngine:
                 on_acquire=on_acquire,
             ):
                 return await self._manager.run_in_worker(
-                    self._synthesize_sync, request, profile, cancel_event
+                    self._synthesize_sync,
+                    request,
+                    profile,
+                    cancel_event,
+                    chunk_callbacks,
                 )
         except asyncio.CancelledError as exc:
             if cancel_event is not None and cancel_event.is_set():
@@ -1040,6 +1067,7 @@ class TTSEngine:
         cancel_event: threading.Event | None = None,
         cancel_waiter: asyncio.Event | None = None,
         on_acquire: Callable[[], None] | None = None,
+        chunk_callbacks: ChunkProgressCallbacks | None = None,
     ) -> SpeechWithTimingsResponse:
         """Synthesize speech and extract Whisper word-level timestamps."""
         started_at = time.monotonic()
@@ -1051,7 +1079,11 @@ class TTSEngine:
                 on_acquire=on_acquire,
             ):
                 synth: SynthesisResult = await self._manager.run_in_worker(
-                    self._synthesize_sync, request, profile, cancel_event
+                    self._synthesize_sync,
+                    request,
+                    profile,
+                    cancel_event,
+                    chunk_callbacks,
                 )
                 _check_cancelled(cancel_event)
                 whisper_lang = request.whisper_language

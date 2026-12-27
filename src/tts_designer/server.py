@@ -33,11 +33,13 @@ from tts_designer.audio import (
     AudioFormat,
     AudioProcessingError,
     convert_to_reference_wav,
+    duration_seconds,
+    encode_audio,
     trim_audio_to_reference_wav,
 )
 from tts_designer.config import Settings, get_settings, normalize_root_path
 from tts_designer.db import AppDatabase
-from tts_designer.engine import SynthesisCancelledError, TTSEngine
+from tts_designer.engine import ChunkProgressCallbacks, SynthesisCancelledError, TTSEngine
 from tts_designer.history import HistorySource, HistoryStore
 from tts_designer.manager import ModelManager
 from tts_designer.mcp_server import create_embedded_mcp_server
@@ -56,6 +58,7 @@ from tts_designer.schemas import (
     AvatarUploadResponse,
     HealthResponse,
     HistoryListResponse,
+    JobChunkInfo,
     JobListResponse,
     LoudnessPresetInfo,
     ModelCard,
@@ -271,9 +274,60 @@ def create_app(
         cancel_event: threading.Event = field(default_factory=threading.Event)
         cancel_async_event: asyncio.Event = field(default_factory=asyncio.Event)
         is_sync: bool = False
+        chunks_lock: threading.Lock = field(default_factory=threading.Lock)
+        chunk_items: list[JobChunkInfo] = field(default_factory=list)
+        chunk_wavs: dict[int, bytes] = field(default_factory=dict)
+        chunk_callbacks: ChunkProgressCallbacks | None = None
 
     speech_jobs: dict[str, _SpeechJob] = {}
     _mcp_base_url_var: ContextVar[str] = ContextVar("tts_designer_mcp_base_url", default="")
+
+    def _make_chunk_callbacks(job: _SpeechJob) -> ChunkProgressCallbacks:
+        def _on_planned(texts: list[str]) -> None:
+            with job.chunks_lock:
+                job.chunk_wavs.clear()
+                job.chunk_items = [
+                    JobChunkInfo(index=idx, text=text, status="pending")
+                    for idx, text in enumerate(texts)
+                ]
+
+        def _on_batch_started(indices: list[int]) -> None:
+            with job.chunks_lock:
+                for idx in indices:
+                    if 0 <= idx < len(job.chunk_items) and job.chunk_items[idx].status == "pending":
+                        job.chunk_items[idx] = job.chunk_items[idx].model_copy(
+                            update={"status": "running"}
+                        )
+
+        def _on_chunk_done(
+            index: int,
+            audio_np,
+            sample_rate: int,
+            speaker_similarity: float | None,
+        ) -> None:
+            wav_bytes = encode_audio(audio_np, sample_rate, "wav")
+            dur = round(duration_seconds(audio_np, sample_rate), 2)
+            sim = round(float(speaker_similarity), 4) if speaker_similarity is not None else None
+            with job.chunks_lock:
+                job.chunk_wavs[index] = wav_bytes
+                if 0 <= index < len(job.chunk_items):
+                    job.chunk_items[index] = job.chunk_items[index].model_copy(
+                        update={
+                            "status": "done",
+                            "duration_sec": dur,
+                            "speaker_similarity": sim,
+                        }
+                    )
+
+        return ChunkProgressCallbacks(
+            on_planned=_on_planned,
+            on_batch_started=_on_batch_started,
+            on_chunk_done=_on_chunk_done,
+        )
+
+    def _clear_job_chunks(job: _SpeechJob) -> None:
+        with job.chunks_lock:
+            job.chunk_wavs.clear()
 
     def _resolve_job_voice_label(voice: str) -> str:
         if voice.strip().lower() in ("voice-design", "__voice_design__"):
@@ -331,12 +385,31 @@ def create_app(
         detail: str | None = None
         progress: float | None = None
         elapsed_seconds: float | None = None
+        chunks: list[JobChunkInfo] | None = None
         if job.status in ("running", "cancelling"):
             st = mgr.status()
             stage = st.stage
             detail = st.detail
             progress = st.progress
             elapsed_seconds = st.elapsed_seconds
+            with job.chunks_lock:
+                if len(job.chunk_items) >= 2:
+                    chunks = [
+                        item.model_copy(
+                            update={
+                                "audio_url": (
+                                    f"{base}/admin/jobs/{job.job_id}/chunks/{item.index}"
+                                    if (
+                                        url_prefix == "/admin"
+                                        and item.status == "done"
+                                        and item.index in job.chunk_wavs
+                                    )
+                                    else None
+                                )
+                            }
+                        )
+                        for item in job.chunk_items
+                    ]
         elif job.status == "queued" and queue_pos is None:
             queue_pos = _queue_positions().get(job.job_id)
 
@@ -359,6 +432,7 @@ def create_app(
             detail=detail,
             progress=progress,
             elapsed_seconds=elapsed_seconds,
+            chunks=chunks,
             result=res,
         )
 
@@ -454,6 +528,7 @@ def create_app(
             is_sync=True,
         )
         speech_jobs[job_id] = job
+        job.chunk_callbacks = _make_chunk_callbacks(job)
         try:
             yield job
             if job.status not in ("done", "error", "cancelled"):
@@ -478,6 +553,7 @@ def create_app(
             job.error = str(exc) or "Speech synthesis failed."
             raise
         finally:
+            _clear_job_chunks(job)
             if job.finished_at is None:
                 job.finished_at = datetime.now(timezone.utc).isoformat()
             _prune_finished_jobs()
@@ -554,6 +630,7 @@ def create_app(
                 job.status = "running"
                 job.started_at = datetime.now(timezone.utc).isoformat()
 
+        chunk_callbacks = _make_chunk_callbacks(job)
         try:
             if req.with_timings:
                 resp = await eng.synthesize_with_timings(
@@ -561,6 +638,7 @@ def create_app(
                     cancel_event=job.cancel_event,
                     cancel_waiter=job.cancel_async_event,
                     on_acquire=_on_acquire,
+                    chunk_callbacks=chunk_callbacks,
                 )
                 audio_bytes = base64.b64decode(resp.audio_base64)
                 timings_payload = {
@@ -607,6 +685,7 @@ def create_app(
                     cancel_event=job.cancel_event,
                     cancel_waiter=job.cancel_async_event,
                     on_acquire=_on_acquire,
+                    chunk_callbacks=chunk_callbacks,
                 )
                 hist_id = _record_job_history(
                     req,
@@ -666,6 +745,7 @@ def create_app(
             job.error = str(exc) or "Speech synthesis failed."
             job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
         finally:
+            _clear_job_chunks(job)
             job.finished_at = datetime.now(timezone.utc).isoformat()
             _prune_finished_jobs()
 
@@ -1413,6 +1493,7 @@ def create_app(
                     cancel_event=job.cancel_event,
                     cancel_waiter=job.cancel_async_event,
                     on_acquire=_on_acquire,
+                    chunk_callbacks=job.chunk_callbacks,
                 )
         except SynthesisCancelledError as exc:
             raise HTTPException(status_code=499, detail=str(exc)) from exc
@@ -1478,6 +1559,7 @@ def create_app(
                     cancel_event=job.cancel_event,
                     cancel_waiter=job.cancel_async_event,
                     on_acquire=_on_acquire,
+                    chunk_callbacks=job.chunk_callbacks,
                 )
         except SynthesisCancelledError as exc:
             raise HTTPException(status_code=499, detail=str(exc)) from exc
@@ -1536,6 +1618,26 @@ def create_app(
                     headers={"Cache-Control": "no-cache"},
                 )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.")
+
+    def _get_job_chunk_audio_response(job_id: str, chunk_index: int):
+        job = speech_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Job not found.",
+            )
+        with job.chunks_lock:
+            wav_bytes = job.chunk_wavs.get(chunk_index)
+        if wav_bytes is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Chunk preview is not available.",
+            )
+        return Response(
+            content=wav_bytes,
+            media_type="audio/wav",
+            headers={"Cache-Control": "no-store"},
+        )
 
     def _get_job_timings_payload(job_id: str) -> dict:
         job = speech_jobs.get(job_id)
@@ -1735,6 +1837,13 @@ def create_app(
     )
     async def admin_get_speech_job_timings(job_id: str) -> dict:
         return _get_job_timings_payload(job_id)
+
+    @application.get(
+        "/admin/jobs/{job_id}/chunks/{chunk_index}",
+        include_in_schema=False,
+    )
+    async def admin_get_speech_job_chunk_audio(job_id: str, chunk_index: int):
+        return _get_job_chunk_audio_response(job_id, chunk_index)
 
     @application.post(
         "/v1/unload",

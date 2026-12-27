@@ -84,6 +84,12 @@ const state = {
   activeJobId: null,
   activeJobStatus: null,
   activeJobQueuePos: null,
+  activeJobChunks: null,
+  activeJobChunksJobId: null,
+  studioChunksOpen: true,
+  liveJobChunksOpen: {},
+  chunkPreviewAudio: null,
+  chunkPreviewKey: null,
   liveJobs: [],
   lastActiveJobCount: 0,
   lastActivityLogKey: null,
@@ -191,6 +197,10 @@ const el = {
   progressDetail: document.getElementById("progress-detail"),
   progressPct: document.getElementById("progress-pct"),
   progressBar: document.getElementById("progress-bar"),
+  progressChunks: document.getElementById("progress-chunks"),
+  btnProgressChunksToggle: document.getElementById("btn-progress-chunks-toggle"),
+  progressChunksCount: document.getElementById("progress-chunks-count"),
+  progressChunksList: document.getElementById("progress-chunks-list"),
   cacheBadges: document.getElementById("cache-badges"),
   activityLogList: document.getElementById("activity-log-list"),
 
@@ -647,6 +657,230 @@ function syncGenerateButtonState() {
   }
 }
 
+function setChunkPlayIcon(btn, isPlaying) {
+  btn.textContent = "";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "12");
+  svg.setAttribute("height", "12");
+  svg.setAttribute("fill", "currentColor");
+  svg.setAttribute("aria-hidden", "true");
+  if (isPlaying) {
+    const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    rect.setAttribute("x", "6");
+    rect.setAttribute("y", "6");
+    rect.setAttribute("width", "12");
+    rect.setAttribute("height", "12");
+    rect.setAttribute("rx", "1.5");
+    svg.appendChild(rect);
+  } else {
+    const poly = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+    poly.setAttribute("points", "6 4 20 12 6 20 6 4");
+    svg.appendChild(poly);
+  }
+  btn.appendChild(svg);
+}
+
+function findLiveChunk(jobId, chunkIndex) {
+  if (!jobId) return null;
+  if (state.activeJobChunksJobId === jobId && Array.isArray(state.activeJobChunks)) {
+    const found = state.activeJobChunks.find((c) => c.index === chunkIndex);
+    if (found) return found;
+  }
+  if (Array.isArray(state.liveJobs)) {
+    const job = state.liveJobs.find((j) => j.job_id === jobId);
+    if (job && Array.isArray(job.chunks)) {
+      return job.chunks.find((c) => c.index === chunkIndex) || null;
+    }
+  }
+  return null;
+}
+
+function syncChunkPreviewButtons() {
+  const rows = document.querySelectorAll(".progress-chunk-row");
+  rows.forEach((row) => {
+    const key = row.dataset.chunkKey || "";
+    const playing = Boolean(state.chunkPreviewKey && key === state.chunkPreviewKey);
+    row.classList.toggle("is-playing", playing);
+    const btn = row.querySelector(".chunk-play-btn");
+    if (!btn) return;
+    btn.classList.toggle("is-playing", playing);
+    setChunkPlayIcon(btn, playing);
+    const num = Number(row.dataset.chunkIndex || 0) + 1;
+    const label = playing ? tr("result.chunkStop", { num }) : tr("result.chunkPlay", { num });
+    btn.dataset.tooltip = label;
+    btn.setAttribute("aria-label", label);
+  });
+}
+
+function stopChunkPreview() {
+  if (state.chunkPreviewAudio) {
+    try {
+      state.chunkPreviewAudio.pause();
+      state.chunkPreviewAudio.removeAttribute("src");
+    } catch (_) {}
+    state.chunkPreviewAudio = null;
+  }
+  state.chunkPreviewKey = null;
+  syncChunkPreviewButtons();
+}
+
+function toggleChunkPreview(jobId, chunk) {
+  if (!jobId || !chunk || chunk.status !== "done") return;
+  const key = `${jobId}:${chunk.index}`;
+  if (state.chunkPreviewKey === key && state.chunkPreviewAudio) {
+    stopChunkPreview();
+    return;
+  }
+  stopChunkPreview();
+  if (el.audioPlayer && !el.audioPlayer.paused) {
+    el.audioPlayer.pause();
+  }
+  if (el.histTabAudio && !el.histTabAudio.paused) {
+    el.histTabAudio.pause();
+  }
+  const audioUrl = appUrl(`admin/jobs/${encodeURIComponent(jobId)}/chunks/${chunk.index}`);
+  const audio = new Audio(audioUrl);
+  state.chunkPreviewAudio = audio;
+  state.chunkPreviewKey = key;
+  syncChunkPreviewButtons();
+
+  const cleanup = () => {
+    if (state.chunkPreviewAudio !== audio) return;
+    state.chunkPreviewAudio = null;
+    state.chunkPreviewKey = null;
+    syncChunkPreviewButtons();
+  };
+  audio.addEventListener("ended", cleanup);
+  audio.addEventListener("error", () => {
+    cleanup();
+    showToast(tr("result.chunkPlayFailed"), true);
+  });
+  audio.play().catch(() => {
+    cleanup();
+    showToast(tr("result.chunkPlayFailed"), true);
+  });
+}
+
+function renderChunkRowsInto(container, jobId, chunks) {
+  if (!container || !jobId || !Array.isArray(chunks)) return;
+  const needsRebuild =
+    container.dataset.jobId !== jobId ||
+    container.children.length !== chunks.length;
+
+  if (needsRebuild) {
+    container.textContent = "";
+    container.dataset.jobId = jobId;
+    chunks.forEach((chunk) => {
+      const row = document.createElement("div");
+      row.className = "progress-chunk-row";
+      row.dataset.chunkIndex = String(chunk.index);
+      row.dataset.chunkKey = `${jobId}:${chunk.index}`;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-secondary btn-icon chunk-play-btn";
+      btn.addEventListener("click", () => {
+        const targetJobId = container.dataset.jobId || jobId;
+        const current = findLiveChunk(targetJobId, chunk.index);
+        if (current) toggleChunkPreview(targetJobId, current);
+      });
+
+      const idxBadge = document.createElement("span");
+      idxBadge.className = "mono-badge chunk-idx-badge";
+      idxBadge.textContent = `#${chunk.index + 1}`;
+
+      const textEl = document.createElement("span");
+      textEl.className = "chunk-text";
+      textEl.textContent = chunk.text || "";
+      textEl.title = chunk.text || "";
+
+      const meta = document.createElement("span");
+      meta.className = "chunk-meta";
+
+      row.append(btn, idxBadge, textEl, meta);
+      container.appendChild(row);
+    });
+  }
+
+  chunks.forEach((chunk, idx) => {
+    const row = container.children[idx];
+    if (!row) return;
+    const key = `${jobId}:${chunk.index}`;
+    const isDone = chunk.status === "done";
+    const isRunning = chunk.status === "running";
+    const isPlaying = Boolean(state.chunkPreviewKey && state.chunkPreviewKey === key);
+
+    row.dataset.chunkKey = key;
+    row.className =
+      "progress-chunk-row" +
+      (isRunning ? " is-running" : isDone ? " is-done" : " is-pending") +
+      (isPlaying ? " is-playing" : "");
+
+    const btn = row.querySelector(".chunk-play-btn");
+    if (btn) {
+      btn.disabled = !isDone;
+      btn.classList.toggle("is-playing", isPlaying);
+      setChunkPlayIcon(btn, isPlaying);
+      const num = chunk.index + 1;
+      const label = isPlaying ? tr("result.chunkStop", { num }) : tr("result.chunkPlay", { num });
+      btn.dataset.tooltip = label;
+      btn.setAttribute("aria-label", label);
+    }
+
+    const meta = row.querySelector(".chunk-meta");
+    if (meta) {
+      meta.textContent = "";
+      if (isDone) {
+        if (chunk.duration_sec != null) {
+          const durBadge = document.createElement("span");
+          durBadge.className = "mono-badge";
+          durBadge.textContent = `${Number(chunk.duration_sec).toFixed(1)}s`;
+          meta.appendChild(durBadge);
+        }
+        const simBadgeData = buildSimilarityBadge(chunk.speaker_similarity);
+        if (simBadgeData) {
+          const simBadge = document.createElement("span");
+          simBadge.className = `mono-badge ${simBadgeData.className}`;
+          simBadge.textContent = `${Math.round(Number(chunk.speaker_similarity) * 100)}%`;
+          simBadge.title = simBadgeData.text;
+          meta.appendChild(simBadge);
+        }
+      } else {
+        const stBadge = document.createElement("span");
+        stBadge.className = `mono-badge ${isRunning ? "chunk-status-running" : "chunk-status-pending"}`;
+        stBadge.textContent = isRunning ? tr("result.chunkRunning") : tr("result.chunkPending");
+        meta.appendChild(stBadge);
+      }
+    }
+  });
+}
+
+function renderProgressChunks() {
+  if (!el.progressChunks || !el.progressChunksList || !el.progressChunksCount) return;
+  const chunks = state.activeJobChunks;
+  const jobId = state.activeJobChunksJobId;
+  const hideForQueued = state.isGenerating && state.activeJobStatus === "queued";
+  if (hideForQueued || !jobId || !Array.isArray(chunks) || chunks.length < 2) {
+    el.progressChunks.hidden = true;
+    el.progressChunksList.textContent = "";
+    delete el.progressChunksList.dataset.jobId;
+    return;
+  }
+
+  const doneCount = chunks.filter((c) => c.status === "done").length;
+  el.progressChunksCount.textContent = tr("result.chunksCount", {
+    done: doneCount,
+    total: chunks.length,
+  });
+  el.progressChunks.hidden = false;
+  if (el.btnProgressChunksToggle) {
+    el.btnProgressChunksToggle.setAttribute("aria-expanded", String(Boolean(state.studioChunksOpen)));
+  }
+  el.progressChunksList.hidden = !state.studioChunksOpen;
+  renderChunkRowsInto(el.progressChunksList, jobId, chunks);
+}
+
 function renderProgressPanel(data) {
   const isBusy = Boolean(data.busy) || state.isGenerating;
   el.progressPanel.hidden = !isBusy;
@@ -662,7 +896,13 @@ function renderProgressPanel(data) {
         : tr("result.cancelJob");
     }
   }
-  if (!isBusy) return;
+  if (!isBusy) {
+    stopChunkPreview();
+    state.activeJobChunks = null;
+    state.activeJobChunksJobId = null;
+    renderProgressChunks();
+    return;
+  }
 
   if (state.isGenerating && state.activeJobStatus === "queued") {
     el.progressDetail.textContent = tr("liveJobs.queuedWaiting", {
@@ -674,6 +914,7 @@ function renderProgressPanel(data) {
     el.stepModel.className = "stage-step";
     el.stepSynth.className = "stage-step";
     el.stepWhisper.className = "stage-step";
+    renderProgressChunks();
     return;
   }
 
@@ -2173,6 +2414,8 @@ async function trackStudioJob(initialJob, meta, { autoplay = true } = {}) {
   state.activeJobId = job.job_id;
   state.activeJobStatus = job.status || "queued";
   state.activeJobQueuePos = job.queue_position ?? null;
+  state.activeJobChunks = Array.isArray(job.chunks) ? job.chunks : null;
+  state.activeJobChunksJobId = job.job_id;
   syncGenerateButtonState();
   saveActiveJobSession({ jobId: job.job_id, ...meta });
 
@@ -2184,6 +2427,7 @@ async function trackStudioJob(initialJob, meta, { autoplay = true } = {}) {
     elapsed_seconds: job.elapsed_seconds ?? 0,
     progress: job.progress ?? null,
   });
+  renderProgressChunks();
   scheduleNextPoll(500);
 
   try {
@@ -2192,6 +2436,9 @@ async function trackStudioJob(initialJob, meta, { autoplay = true } = {}) {
     while (job.status === "queued" || job.status === "running" || job.status === "cancelling") {
       state.activeJobStatus = job.status;
       state.activeJobQueuePos = job.queue_position ?? null;
+      state.activeJobChunks = Array.isArray(job.chunks) ? job.chunks : null;
+      state.activeJobChunksJobId = job.job_id;
+      renderProgressChunks();
       if (job.status === "queued" || job.status === "cancelling") {
         renderProgressPanel({ busy: true, stage: job.stage || "idle", detail: job.detail });
       }
@@ -2285,6 +2532,10 @@ async function trackStudioJob(initialJob, meta, { autoplay = true } = {}) {
   } catch (err) {
     showToast(err.message, true);
   } finally {
+    stopChunkPreview();
+    state.activeJobChunks = null;
+    state.activeJobChunksJobId = null;
+    renderProgressChunks();
     clearActiveJobSession();
     state.isGenerating = false;
     state.activeJobId = null;
@@ -2386,6 +2637,10 @@ async function handleGenerateSubmit(e) {
       instructions: payload.instructions || "",
     });
   } catch (err) {
+    stopChunkPreview();
+    state.activeJobChunks = null;
+    state.activeJobChunksJobId = null;
+    renderProgressChunks();
     clearActiveJobSession();
     state.isGenerating = false;
     state.activeJobId = null;
@@ -3498,6 +3753,193 @@ async function clearHistoryTab() {
   }
 }
 
+function createLiveJobRow(job) {
+  const row = document.createElement("div");
+  row.dataset.jobId = job.job_id;
+
+  const top = document.createElement("div");
+  top.className = "live-job-row-top";
+
+  const main = document.createElement("div");
+  main.className = "live-job-main";
+
+  const meta = document.createElement("div");
+  meta.className = "live-job-meta";
+
+  const statusBadge = document.createElement("span");
+  const srcBadge = document.createElement("span");
+  const voiceBadge = document.createElement("span");
+  voiceBadge.className = "badge";
+  const fmtBadge = document.createElement("span");
+  fmtBadge.className = "mono-badge";
+  meta.append(statusBadge, srcBadge, voiceBadge, fmtBadge);
+
+  const textEl = document.createElement("div");
+  textEl.className = "live-job-text";
+
+  const detailEl = document.createElement("div");
+  detailEl.className = "live-job-detail";
+
+  main.append(meta, textEl, detailEl);
+
+  const actions = document.createElement("div");
+  actions.className = "live-job-actions";
+  const btnCancel = document.createElement("button");
+  btnCancel.type = "button";
+  btnCancel.className = "btn btn-danger-outline btn-xs";
+  btnCancel.addEventListener("click", () => cancelJobById(job.job_id));
+  actions.appendChild(btnCancel);
+
+  top.append(main, actions);
+
+  const chunksWrap = document.createElement("div");
+  chunksWrap.className = "live-job-chunks";
+  chunksWrap.hidden = true;
+
+  const chunksListEl = document.createElement("div");
+  chunksListEl.className = "progress-chunks-list";
+  chunksListEl.id = `live-job-chunks-${job.job_id}`;
+  chunksListEl.hidden = true;
+
+  const toggleBtn = document.createElement("button");
+  toggleBtn.type = "button";
+  toggleBtn.className = "progress-chunks-toggle";
+  toggleBtn.setAttribute("aria-expanded", "false");
+  toggleBtn.setAttribute("aria-controls", chunksListEl.id);
+
+  const toggleLeft = document.createElement("span");
+  toggleLeft.className = "progress-chunks-toggle-left";
+
+  const chevron = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  chevron.setAttribute("class", "progress-chunks-chevron");
+  chevron.setAttribute("viewBox", "0 0 24 24");
+  chevron.setAttribute("width", "14");
+  chevron.setAttribute("height", "14");
+  chevron.setAttribute("fill", "none");
+  chevron.setAttribute("stroke", "currentColor");
+  chevron.setAttribute("stroke-width", "2");
+  chevron.setAttribute("stroke-linecap", "round");
+  chevron.setAttribute("stroke-linejoin", "round");
+  chevron.setAttribute("aria-hidden", "true");
+  const poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+  poly.setAttribute("points", "6 9 12 15 18 9");
+  chevron.appendChild(poly);
+
+  const titleSpan = document.createElement("span");
+  titleSpan.className = "progress-chunks-title";
+  toggleLeft.append(chevron, titleSpan);
+
+  const countBadge = document.createElement("span");
+  countBadge.className = "mono-badge";
+
+  toggleBtn.append(toggleLeft, countBadge);
+  toggleBtn.addEventListener("click", () => {
+    const nextOpen = !Boolean(state.liveJobChunksOpen[job.job_id]);
+    state.liveJobChunksOpen[job.job_id] = nextOpen;
+    toggleBtn.setAttribute("aria-expanded", String(nextOpen));
+    chunksListEl.hidden = !nextOpen;
+  });
+
+  chunksWrap.append(toggleBtn, chunksListEl);
+  row.append(top, chunksWrap);
+
+  row._refs = {
+    statusBadge,
+    srcBadge,
+    voiceBadge,
+    fmtBadge,
+    textEl,
+    detailEl,
+    btnCancel,
+    chunksWrap,
+    toggleBtn,
+    titleSpan,
+    countBadge,
+    chunksListEl,
+  };
+  return row;
+}
+
+function patchLiveJobRow(row, job) {
+  const refs = row._refs;
+  row.className =
+    job.status === "cancelling"
+      ? "live-job-row is-cancelling"
+      : job.status === "running"
+        ? "live-job-row is-running"
+        : "live-job-row is-queued";
+
+  const statusCls =
+    job.status === "cancelling"
+      ? "live-job-status-cancelling"
+      : job.status === "running"
+        ? "live-job-status-running"
+        : "live-job-status-queued";
+  refs.statusBadge.className = `mono-badge ${statusCls}`;
+  if (job.status === "cancelling") {
+    refs.statusBadge.textContent = tr("liveJobs.cancelling");
+  } else if (job.status === "running") {
+    refs.statusBadge.textContent = tr("liveJobs.running");
+  } else {
+    refs.statusBadge.textContent = tr("liveJobs.queuedPos", { pos: job.queue_position || 1 });
+  }
+
+  const srcKey = ["studio", "api", "mcp"].includes(job.source) ? job.source : "studio";
+  refs.srcBadge.className = `mono-badge source-badge-${srcKey}`;
+  refs.srcBadge.textContent = getSourceLabel(srcKey);
+
+  refs.voiceBadge.textContent = job.voice_label || job.voice || "-";
+
+  if (job.response_format) {
+    refs.fmtBadge.hidden = false;
+    refs.fmtBadge.textContent = String(job.response_format).toUpperCase();
+  } else {
+    refs.fmtBadge.hidden = true;
+  }
+
+  refs.textEl.textContent = job.text_preview || tr("liveJobs.noPreview");
+
+  if (job.status === "running" || job.status === "cancelling") {
+    const detailParts = [];
+    if (job.detail) detailParts.push(job.detail);
+    if (job.progress != null) detailParts.push(`${Math.round(Number(job.progress))}%`);
+    if (job.elapsed_seconds != null) detailParts.push(`${Number(job.elapsed_seconds).toFixed(1)}s`);
+    refs.detailEl.hidden = detailParts.length === 0;
+    refs.detailEl.textContent = detailParts.join(" · ");
+  } else {
+    refs.detailEl.hidden = true;
+    refs.detailEl.textContent = "";
+  }
+
+  refs.btnCancel.disabled = job.status === "cancelling";
+  refs.btnCancel.textContent =
+    job.status === "cancelling" ? tr("result.cancelling") : tr("liveJobs.cancel");
+
+  const hasChunks =
+    (job.status === "running" || job.status === "cancelling") &&
+    Array.isArray(job.chunks) &&
+    job.chunks.length >= 2;
+  if (!hasChunks) {
+    refs.chunksWrap.hidden = true;
+    refs.chunksListEl.hidden = true;
+    refs.chunksListEl.textContent = "";
+    delete refs.chunksListEl.dataset.jobId;
+    return;
+  }
+
+  const isOpen = Boolean(state.liveJobChunksOpen[job.job_id]);
+  const doneCount = job.chunks.filter((c) => c.status === "done").length;
+  refs.chunksWrap.hidden = false;
+  refs.titleSpan.textContent = tr("result.chunksTitle");
+  refs.countBadge.textContent = tr("result.chunksCount", {
+    done: doneCount,
+    total: job.chunks.length,
+  });
+  refs.toggleBtn.setAttribute("aria-expanded", String(isOpen));
+  refs.chunksListEl.hidden = !isOpen;
+  renderChunkRowsInto(refs.chunksListEl, job.job_id, job.chunks);
+}
+
 function renderLiveJobs(runningCount = 0, queuedCount = 0) {
   const jobs = Array.isArray(state.liveJobs) ? state.liveJobs : [];
   const totalActive = jobs.length;
@@ -3516,91 +3958,32 @@ function renderLiveJobs(runningCount = 0, queuedCount = 0) {
     });
   }
 
-  el.histLiveJobsList.textContent = "";
-  for (const job of jobs) {
-    const row = document.createElement("div");
-    row.className =
-      job.status === "cancelling"
-        ? "live-job-row is-cancelling"
-        : job.status === "running"
-          ? "live-job-row is-running"
-          : "live-job-row is-queued";
+  const activeIds = new Set(jobs.map((j) => j.job_id));
+  Object.keys(state.liveJobChunksOpen).forEach((jid) => {
+    if (!activeIds.has(jid)) delete state.liveJobChunksOpen[jid];
+  });
 
-    const main = document.createElement("div");
-    main.className = "live-job-main";
-
-    const meta = document.createElement("div");
-    meta.className = "live-job-meta";
-
-    const statusBadge = document.createElement("span");
-    const statusCls =
-      job.status === "cancelling"
-        ? "live-job-status-cancelling"
-        : job.status === "running"
-          ? "live-job-status-running"
-          : "live-job-status-queued";
-    statusBadge.className = `mono-badge ${statusCls}`;
-    if (job.status === "cancelling") {
-      statusBadge.textContent = tr("liveJobs.cancelling");
-    } else if (job.status === "running") {
-      statusBadge.textContent = tr("liveJobs.running");
+  const existingById = new Map();
+  Array.from(el.histLiveJobsList.children).forEach((child) => {
+    const jid = child.dataset?.jobId;
+    if (jid && activeIds.has(jid)) {
+      existingById.set(jid, child);
     } else {
-      statusBadge.textContent = tr("liveJobs.queuedPos", { pos: job.queue_position || 1 });
+      child.remove();
     }
-    meta.appendChild(statusBadge);
+  });
 
-    const srcKey = ["studio", "api", "mcp"].includes(job.source) ? job.source : "studio";
-    const srcBadge = document.createElement("span");
-    srcBadge.className = `mono-badge source-badge-${srcKey}`;
-    srcBadge.textContent = getSourceLabel(srcKey);
-    meta.appendChild(srcBadge);
-
-    const voiceBadge = document.createElement("span");
-    voiceBadge.className = "badge";
-    voiceBadge.textContent = job.voice_label || job.voice || "-";
-    meta.appendChild(voiceBadge);
-
-    if (job.response_format) {
-      const fmtBadge = document.createElement("span");
-      fmtBadge.className = "mono-badge";
-      fmtBadge.textContent = String(job.response_format).toUpperCase();
-      meta.appendChild(fmtBadge);
+  jobs.forEach((job, idx) => {
+    let row = existingById.get(job.job_id);
+    if (!row) {
+      row = createLiveJobRow(job);
     }
-
-    main.appendChild(meta);
-
-    const textEl = document.createElement("div");
-    textEl.className = "live-job-text";
-    textEl.textContent = job.text_preview || tr("liveJobs.noPreview");
-    main.appendChild(textEl);
-
-    if (job.status === "running" || job.status === "cancelling") {
-      const detailParts = [];
-      if (job.detail) detailParts.push(job.detail);
-      if (job.progress != null) detailParts.push(`${Math.round(Number(job.progress))}%`);
-      if (job.elapsed_seconds != null) detailParts.push(`${Number(job.elapsed_seconds).toFixed(1)}s`);
-      if (detailParts.length > 0) {
-        const detailEl = document.createElement("div");
-        detailEl.className = "live-job-detail";
-        detailEl.textContent = detailParts.join(" · ");
-        main.appendChild(detailEl);
-      }
+    patchLiveJobRow(row, job);
+    const currentAtIdx = el.histLiveJobsList.children[idx];
+    if (currentAtIdx !== row) {
+      el.histLiveJobsList.insertBefore(row, currentAtIdx || null);
     }
-
-    const actions = document.createElement("div");
-    actions.className = "live-job-actions";
-    const btnCancel = document.createElement("button");
-    btnCancel.type = "button";
-    btnCancel.className = "btn btn-danger-outline btn-xs";
-    btnCancel.disabled = job.status === "cancelling";
-    btnCancel.textContent =
-      job.status === "cancelling" ? tr("result.cancelling") : tr("liveJobs.cancel");
-    btnCancel.addEventListener("click", () => cancelJobById(job.job_id));
-    actions.appendChild(btnCancel);
-
-    row.append(main, actions);
-    el.histLiveJobsList.appendChild(row);
-  }
+  });
 }
 
 async function loadLiveJobs() {
@@ -3613,6 +3996,28 @@ async function loadLiveJobs() {
     state.liveJobs = active;
     state.lastActiveJobCount = active.length;
     renderLiveJobs(Number(data.running_count || 0), Number(data.queued_count || 0));
+
+    if (state.isGenerating && state.activeJobId) {
+      const ownJob = active.find((j) => j.job_id === state.activeJobId);
+      if (ownJob && Array.isArray(ownJob.chunks) && ownJob.chunks.length >= 2) {
+        state.activeJobChunks = ownJob.chunks;
+        state.activeJobChunksJobId = ownJob.job_id;
+        renderProgressChunks();
+      }
+    } else {
+      const runningJob = active.find(
+        (j) => j.status === "running" || j.status === "cancelling"
+      );
+      if (runningJob && Array.isArray(runningJob.chunks) && runningJob.chunks.length >= 2) {
+        state.activeJobChunks = runningJob.chunks;
+        state.activeJobChunksJobId = runningJob.job_id;
+      } else {
+        if (state.chunkPreviewAudio) stopChunkPreview();
+        state.activeJobChunks = null;
+        state.activeJobChunksJobId = null;
+      }
+      renderProgressChunks();
+    }
 
     if (prevCount > 0 && active.length < prevCount) {
       loadHistory();
@@ -5435,8 +5840,14 @@ async function init() {
   el.ttsForm.addEventListener("submit", handleGenerateSubmit);
 
   el.audioPlayer.addEventListener("play", () => {
+    stopChunkPreview();
     stopReferenceAudio();
     startSyncLoop();
+  });
+  el.histTabAudio?.addEventListener("play", stopChunkPreview);
+  el.btnProgressChunksToggle?.addEventListener("click", () => {
+    state.studioChunksOpen = !state.studioChunksOpen;
+    renderProgressChunks();
   });
   el.audioPlayer.addEventListener("pause", () => {
     stopSyncLoop();

@@ -452,6 +452,7 @@ def create_embedded_mcp_server(
                             cancel_event=job.cancel_event,
                             cancel_waiter=job.cancel_async_event,
                             on_acquire=_on_acquire,
+                            chunk_callbacks=getattr(job, "chunk_callbacks", None),
                         )
                 else:
                     resp = await eng.synthesize_with_timings(req)
@@ -533,6 +534,7 @@ def create_embedded_mcp_server(
                         cancel_event=job.cancel_event,
                         cancel_waiter=job.cancel_async_event,
                         on_acquire=_on_acquire_basic,
+                        chunk_callbacks=getattr(job, "chunk_callbacks", None),
                     )
             else:
                 synth = await eng.synthesize(req_basic)
