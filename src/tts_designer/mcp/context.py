@@ -36,7 +36,7 @@ class MCPToolContext:
     start_job_fn: Callable[[SpeechJobRequest], Any]
     register_temp_audio_fn: Callable[..., str]
     get_job_response_fn: Callable[[str], SpeechJobStatusResponse | None]
-    list_jobs_fn: Callable[[bool], JobListResponse] | None
+    list_jobs_fn: Callable[..., JobListResponse] | None
     cancel_job_fn: Callable[[str], SpeechJobStatusResponse | None] | None
     track_sync_job_fn: Callable[..., AsyncIterator[Any]] | None
     get_presets_fn: Callable[[], SynthesisPresetsResponse] | None

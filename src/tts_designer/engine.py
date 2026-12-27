@@ -23,6 +23,7 @@ from tts_designer.audio import (
     duration_seconds,
     encode_audio,
     normalize_audio,
+    probe_encoded_duration,
     stitch_audio_chunks,
 )
 from tts_designer.backends import InferenceBackend
@@ -712,6 +713,9 @@ class TTSEngine:
         encoded_bytes = encode_audio(audio_np, sample_rate, request.response_format)
         _check_cancelled(cancel_event)
         dur = duration_seconds(audio_np, sample_rate)
+        probed_dur = probe_encoded_duration(encoded_bytes, request.response_format)
+        if probed_dur is not None:
+            dur = max(dur, probed_dur)
         self._manager.log_event(
             f"Speech generated ({dur:.2f}s · {request.response_format.upper()})",
             stage="encoding",

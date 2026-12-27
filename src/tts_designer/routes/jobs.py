@@ -11,6 +11,17 @@ from tts_designer.schemas import JobListResponse, SpeechJobRequest, SpeechJobSta
 
 
 def register_job_routes(application: FastAPI, ctx: AppContext) -> None:
+    def _parse_job_ids(raw_ids: list[str] | None) -> list[str] | None:
+        if not raw_ids:
+            return None
+        parsed: list[str] = []
+        for entry in raw_ids:
+            for part in str(entry).split(","):
+                clean = part.strip()
+                if clean:
+                    parsed.append(clean)
+        return parsed or None
+
     def _get_job_audio_response(job_id: str):
         job = ctx.job_store.get(job_id)
         if job is None or job.status != "done" or job.result is None:
@@ -66,11 +77,15 @@ def register_job_routes(application: FastAPI, ctx: AppContext) -> None:
     async def api_list_speech_jobs(
         request: Request,
         include_recent: bool = Query(default=False),
+        limit: int = Query(default=20, ge=1, le=500),
+        ids: list[str] | None = Query(default=None),
     ) -> JobListResponse:
         return ctx.job_store.list_response(
             root_path=ctx.request_root_path(request),
             url_prefix="/v1",
             include_recent=include_recent,
+            limit=limit,
+            ids=_parse_job_ids(ids),
         )
 
     @application.post(
@@ -165,11 +180,15 @@ def register_job_routes(application: FastAPI, ctx: AppContext) -> None:
     async def admin_list_speech_jobs(
         request: Request,
         include_recent: bool = Query(default=False),
+        limit: int = Query(default=20, ge=1, le=500),
+        ids: list[str] | None = Query(default=None),
     ) -> JobListResponse:
         return ctx.job_store.list_response(
             root_path=ctx.request_root_path(request),
             url_prefix="/admin",
             include_recent=include_recent,
+            limit=limit,
+            ids=_parse_job_ids(ids),
         )
 
     @application.post(

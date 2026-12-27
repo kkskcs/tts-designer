@@ -174,6 +174,7 @@ def register_speech_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                             "language": resp.language,
                             "duration_sec": resp.duration_sec,
                             "sample_rate": resp.sample_rate,
+                            "speaker_similarity": resp.speaker_similarity,
                             "text": resp.text,
                             "words": words_dump,
                         }
@@ -237,6 +238,7 @@ def register_speech_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                         "language": resp.language,
                         "duration_sec": resp.duration_sec,
                         "sample_rate": resp.sample_rate,
+                        "speaker_similarity": resp.speaker_similarity,
                         "text": resp.text,
                         "words": words_dump,
                     }
@@ -503,11 +505,13 @@ def register_speech_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
     @mcp.tool()
     async def list_speech_jobs(
         include_recent: bool = False,
+        limit: int = 20,
+        ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """List currently running and queued speech synthesis jobs across Studio, HTTP API, and MCP."""
         if ctx.list_jobs_fn is None:
             raise ToolError("Job listing is not configured.")
-        return ctx.list_jobs_fn(include_recent).model_dump(exclude_none=False)
+        return ctx.list_jobs_fn(include_recent, limit, ids).model_dump(exclude_none=False)
 
     @mcp.tool()
     async def cancel_speech_job(

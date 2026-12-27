@@ -226,10 +226,12 @@ def create_app(
             if (found_job := job_store.get(jid)) is not None
             else None
         ),
-        list_jobs_fn=lambda include_recent=False: job_store.list_response(
+        list_jobs_fn=lambda include_recent=False, limit=20, ids=None: job_store.list_response(
             public_base_url=_mcp_base_url_var.get(),
             url_prefix="/v1",
             include_recent=include_recent,
+            limit=limit,
+            ids=ids,
         ),
         cancel_job_fn=lambda jid: (
             job_store.to_response(

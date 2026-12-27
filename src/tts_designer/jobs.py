@@ -104,7 +104,7 @@ class SpeechJobStore:
         reg: VoiceRegistry,
         eng: TTSEngine,
         hist_store: HistoryStore,
-        max_finished_jobs: int = 32,
+        max_finished_jobs: int = 500,
         max_finished_audio_bytes: int = 64 * 1024 * 1024,
     ) -> None:
         self._cfg = cfg
@@ -295,12 +295,24 @@ class SpeechJobStore:
         public_base_url: str = "",
         url_prefix: str = "/admin",
         include_recent: bool = True,
+        limit: int = 20,
+        ids: list[str] | None = None,
     ) -> JobListResponse:
+        safe_limit = max(1, min(int(limit), 500))
+        id_set = {jid.strip() for jid in ids if jid and jid.strip()} if ids else None
         q_pos = self._queue_positions()
         running_jobs = [
-            job for job in self.jobs.values() if job.status in ("running", "cancelling")
+            job
+            for job in self.jobs.values()
+            if job.status in ("running", "cancelling")
+            and (id_set is None or job.job_id in id_set)
         ]
-        queued_jobs = [job for job in self.jobs.values() if job.status == "queued"]
+        queued_jobs = [
+            job
+            for job in self.jobs.values()
+            if job.status == "queued"
+            and (id_set is None or job.job_id in id_set)
+        ]
         active = [
             self.to_response(
                 job,
@@ -312,13 +324,14 @@ class SpeechJobStore:
             for job in (*running_jobs, *queued_jobs)
         ]
         recent: list[SpeechJobStatusResponse] = []
-        if include_recent:
+        if include_recent or id_set is not None:
             terminal = [
                 job
                 for job in self.jobs.values()
                 if job.status in ("done", "error", "cancelled")
+                and (id_set is None or job.job_id in id_set)
             ]
-            for job in reversed(terminal[-10:]):
+            for job in reversed(terminal[-safe_limit:]):
                 recent.append(
                     self.to_response(
                         job,
@@ -578,6 +591,7 @@ class SpeechJobStore:
                     "language": resp.language,
                     "duration_sec": resp.duration_sec,
                     "sample_rate": resp.sample_rate,
+                    "speaker_similarity": resp.speaker_similarity,
                     "text": resp.text,
                     "words": [w.model_dump() for w in resp.words],
                 }

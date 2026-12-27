@@ -282,6 +282,7 @@ def register_speech_routes(application: FastAPI, ctx: AppContext) -> None:
             "language": resp.language,
             "duration_sec": resp.duration_sec,
             "sample_rate": resp.sample_rate,
+            "speaker_similarity": resp.speaker_similarity,
             "text": resp.text,
             "words": [w.model_dump() for w in resp.words],
         }

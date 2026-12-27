@@ -13,6 +13,7 @@ from tts_designer.audio import (
     duration_seconds,
     encode_audio,
     normalize_audio,
+    probe_encoded_duration,
     trim_audio_to_reference_wav,
 )
 
@@ -222,6 +223,19 @@ def test_convert_to_reference_wav_levels_quiet_audio_and_trims_edges() -> None:
     assert float(np.max(np.abs(out_audio))) <= 0.86
 
 
+def test_probe_encoded_duration_matches_mp3_ffprobe() -> None:
+    sr = 24000
+    wav = _sine_wave(1.0, sr)
+    wav_bytes = encode_audio(wav, sr, "wav")
+    mp3_bytes = encode_audio(wav, sr, "mp3")
+
+    assert probe_encoded_duration(wav_bytes, "wav") is None
+    probed = probe_encoded_duration(mp3_bytes, "mp3")
+    assert probed is not None
+    assert probed >= 1.0
+    assert probed <= 1.15
+
+
 def test_trim_audio_to_reference_wav_levels_without_changing_span() -> None:
     import io
     import soundfile as sf
@@ -241,3 +255,16 @@ def test_trim_audio_to_reference_wav_levels_without_changing_span() -> None:
     out_rms = float(np.sqrt(np.mean(out_audio**2)))
     assert out_rms > quiet_rms * 5.0
     assert float(np.max(np.abs(out_audio))) <= 0.86
+
+
+def test_probe_encoded_duration_matches_mp3_ffprobe() -> None:
+    sr = 24000
+    wav = _sine_wave(1.0, sr)
+    wav_bytes = encode_audio(wav, sr, "wav")
+    mp3_bytes = encode_audio(wav, sr, "mp3")
+
+    assert probe_encoded_duration(wav_bytes, "wav") is None
+    probed = probe_encoded_duration(mp3_bytes, "mp3")
+    assert probed is not None
+    assert probed >= 1.0
+    assert probed <= 1.15

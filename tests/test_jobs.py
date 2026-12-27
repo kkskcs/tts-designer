@@ -651,3 +651,79 @@ async def test_failed_async_and_sync_jobs_recorded_in_history(tmp_path: Path) ->
             assert items[1]["status"] == "error"
             assert items[1]["audio_url"] is None
             assert (await client.get(f"/v1/history/{items[0]['id']}/audio")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_list_jobs_supports_ids_filter_and_limit(tmp_path: Path) -> None:
+    class _FastModel:
+        sample_rate = 24000
+
+        def generate_custom_voice(self, **_kwargs):
+            t = np.linspace(0.0, 0.08, 1920, endpoint=False)
+            yield _FakeJobResult((0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32))
+
+    settings = Settings(
+        _env_file=None,
+        project_root=tmp_path,
+        history_dir=tmp_path / "history",
+        idle_timeout_seconds=0.0,
+    )
+    reg = VoiceRegistry(tmp_path)
+    reg.upsert_profile(
+        VoiceProfile(
+            name="vivian",
+            mode="custom_voice",
+            gender="female",
+            speaker="Vivian",
+            language="English",
+        )
+    )
+    mgr = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda _mid: _FastModel(),
+        cache_clearer=lambda: None,
+    )
+    eng = TTSEngine(settings, mgr, reg)
+    app = create_app(settings=settings, manager=mgr, registry=reg, engine=eng)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            created_ids: list[str] = []
+            for idx in range(15):
+                resp = await client.post(
+                    "/v1/jobs/speech",
+                    json={
+                        "model": "qwen3-tts",
+                        "voice": "vivian",
+                        "input": f"Job {idx}",
+                        "response_format": "wav",
+                        "save_history": False,
+                    },
+                )
+                assert resp.status_code == 202
+                created_ids.append(resp.json()["job_id"])
+
+            for _ in range(150):
+                all_done = (
+                    await client.get("/v1/jobs?include_recent=true&limit=200")
+                ).json()
+                if len(all_done["recent"]) == 15 and all_done["active"] == []:
+                    break
+                await asyncio.sleep(0.02)
+
+            r_lim5 = (await client.get("/v1/jobs?include_recent=true&limit=5")).json()
+            assert len(r_lim5["recent"]) == 5
+            assert [j["job_id"] for j in r_lim5["recent"]] == list(reversed(created_ids[-5:]))
+
+            r_lim200 = (await client.get("/v1/jobs?include_recent=true&limit=200")).json()
+            assert len(r_lim200["recent"]) == 15
+
+            pick = [created_ids[2], created_ids[11]]
+            r_csv = (await client.get(f"/v1/jobs?ids={pick[0]},{pick[1]}")).json()
+            assert [j["job_id"] for j in r_csv["recent"]] == [pick[1], pick[0]]
+
+            r_rep = (await client.get(f"/v1/jobs?ids={pick[0]}&ids={pick[1]}")).json()
+            assert [j["job_id"] for j in r_rep["recent"]] == [pick[1], pick[0]]

@@ -343,6 +343,44 @@ def encode_audio(audio: np.ndarray, sample_rate: int, fmt: AudioFormat) -> bytes
     raise AudioProcessingError(f"Unsupported audio format: {fmt}")
 
 
+def probe_encoded_duration(encoded_bytes: bytes, fmt: AudioFormat) -> float | None:
+    """Measure encoded container duration via ffprobe for lossy formats (mp3/opus/aac)."""
+    if not encoded_bytes or fmt not in ("mp3", "opus", "aac"):
+        return None
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return None
+
+    suffix = {"mp3": ".mp3", "opus": ".ogg", "aac": ".m4a"}[fmt]
+    with tempfile.TemporaryDirectory() as tmpdir:
+        media_path = Path(tmpdir) / f"out{suffix}"
+        media_path.write_bytes(encoded_bytes)
+        proc = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(media_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    if proc.returncode != 0:
+        return None
+    try:
+        dur = float(proc.stdout.strip())
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(dur) or dur <= 0.0:
+        return None
+    return round(dur, 3)
+
+
 def _prepare_reference_audio(
     audio: np.ndarray,
     sample_rate: int,
