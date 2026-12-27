@@ -230,6 +230,16 @@ tts-designer MCP로 유튜브 다큐 스타일에 어울리는 중후하고 신�
 없을 때까지 다듬은 뒤 통과한 테이크 그대로 클론 프로필로 저장하고, 같은 대본으로 비교 테스트해 줘.
 ```
 
+### 기본 제공 에이전트 스킬 (`skills/`)
+
+이 레포 안에서는 `.agents/skills/`가 상대 심볼릭 링크로 미리 연결돼 있어 바로 인식됩니다. 다른 프로젝트에서도 전역으로 쓰려면 [skills/README.md](./skills/README.md)의 하네스별 설치 명령어(Antigravity · Claude Code · Codex)를 참고하세요:
+
+| 스킬 | 역할 | 문서 |
+|---|---|---|
+| `tts-voice-casting` | 자연어 뉘앙스·인터뷰 → 오디션 → 직접 청취 → 클론 프로필 저장 | [skills/tts-voice-casting/SKILL.md](./skills/tts-voice-casting/SKILL.md) |
+| `tts-voice-street-casting` | 레퍼런스 영상·오디오·URL → 5축 음향 분석 → 반복 A/B 오디션 → 원본 복제 없는 새 프로필 캐스팅 | [skills/tts-voice-street-casting/SKILL.md](./skills/tts-voice-street-casting/SKILL.md) |
+| `tts-run` | 대본 + 프로필 ID 또는 목소리 묘사 → 완성 오디오(MP3 등 + 선택 타임스탬프) 즉시 생성 | [skills/tts-run/SKILL.md](./skills/tts-run/SKILL.md) |
+
 ### OpenAI Python SDK (`POST /v1/audio/speech`)
 
 ```python

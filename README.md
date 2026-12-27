@@ -231,6 +231,16 @@ until there are no sighs or artifacts, save the winning takes as clone profiles,
 a short side-by-side comparison test.
 ```
 
+### Bundled Agent Skills (`skills/`)
+
+Inside this repository, `.agents/skills/` is pre-linked for automatic workspace discovery. To install these MCP-powered skills globally for use in other projects, see [skills/README.md](./skills/README.md) (`ln -s` commands for Antigravity, Claude Code, and Codex):
+
+| Skill | Workflow | Definition |
+|---|---|---|
+| `tts-voice-casting` | Natural-language vocal brief (or guided interview) → Audition → Listen → Clone profile | [skills/tts-voice-casting/SKILL.md](./skills/tts-voice-casting/SKILL.md) |
+| `tts-voice-street-casting` | Reference video/audio/URL → 5-axis analysis → Iterative A/B auditions → Clean original profile (no direct cloning) | [skills/tts-voice-street-casting/SKILL.md](./skills/tts-voice-street-casting/SKILL.md) |
+| `tts-run` | Script + profile ID or voice description → Finished audio (+ optional Whisper timestamps) | [skills/tts-run/SKILL.md](./skills/tts-run/SKILL.md) |
+
 ### OpenAI Python SDK (`POST /v1/audio/speech`)
 
 ```python
