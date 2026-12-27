@@ -267,18 +267,39 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
 
         js = client.get("/static/app.js")
         assert js.status_code == 200
-        assert "speech-with-timings" in js.text
-        assert "기본 지정" not in js.text
-        assert "api_key" not in js.text
-        assert "voxcpm2" not in js.text.lower()
-        assert "supertonic" not in js.text.lower()
-        assert "pushState" in js.text
-        assert "popstate" in js.text
-        assert "clearGenerationResult" in js.text
-        assert "processAvatarFile" in js.text
-        assert 'fetch("/' not in js.text
-        assert 'apiFetch("/' not in js.text
-        assert 'apiFetch(`/' not in js.text
+        assert 'import "./js/main.js";' in js.text
+
+        js_modules = [
+            "state",
+            "dom",
+            "core",
+            "jobs",
+            "trimmer",
+            "voices",
+            "studio",
+            "history",
+            "settings",
+            "main",
+        ]
+        all_js_parts: list[str] = [js.text]
+        for mod_name in js_modules:
+            mod_resp = client.get(f"/static/js/{mod_name}.js")
+            assert mod_resp.status_code == 200
+            all_js_parts.append(mod_resp.text)
+        all_js = "\n".join(all_js_parts)
+
+        assert "speech-with-timings" in all_js
+        assert "기본 지정" not in all_js
+        assert "api_key" not in all_js
+        assert "voxcpm2" not in all_js.lower()
+        assert "supertonic" not in all_js.lower()
+        assert "pushState" in all_js
+        assert "popstate" in all_js
+        assert "clearGenerationResult" in all_js
+        assert "processAvatarFile" in all_js
+        assert 'fetch("/' not in all_js
+        assert 'apiFetch("/' not in all_js
+        assert 'apiFetch(`/' not in all_js
 
         for path in (
             "/studio",
