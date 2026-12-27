@@ -164,6 +164,28 @@ and integrate tts-designer into this project. Use GET /v1/voices?published=true&
 for voice selection and POST /v1/unload {"mode":"if_idle","grace_seconds":5} after batches.
 ```
 
+### MCP server (`/mcp` Streamable HTTP)
+
+`tts-designer` embeds a Streamable HTTP MCP server at `/mcp` (disabled by default; enable **Enable MCP server (`/mcp`)** in Settings or set `MCP_ENABLED=true`). Any MCP-compatible agent client on macOS, Linux, Windows, or Docker can connect over HTTP with zero local package installation:
+
+```json
+{
+  "mcpServers": {
+    "tts-designer": {
+      "url": "http://127.0.0.1:8880/mcp"
+    }
+  }
+}
+```
+
+Available tools:
+
+- `list_voices` / `get_voice` — discover and inspect voice profiles
+- `design_voice` — create a new reusable `clone` voice profile directly from text instructions
+- `synthesize_speech` — generate audio and return downloadable `audio_url` / `timings_url`
+- `start_speech_job` / `get_speech_job` — run long-form synthesis asynchronously with live progress tracking (`stage`, `progress`, `elapsed_seconds`)
+- `server_status` / `unload_models` — check loaded models and free RAM
+
 ### OpenAI Python SDK (`POST /v1/audio/speech`)
 
 ```python
@@ -223,10 +245,6 @@ Model weights are not pre-downloaded during setup. On the first synthesis or tra
 - `IDLE_TIMEOUT_SECONDS=300` automatically unloads models after 5 minutes of inactivity.
 - To free RAM immediately after a batch, run `uv run tts-designer unload` or call `POST /v1/unload` (`mode: "now"` or `"if_idle"`).
 - If memory is tight or you want faster generation, switch to `Qwen3-TTS 0.6B CustomVoice`, `Qwen3-TTS 0.6B Base`, and `Whisper small` in Settings or `.env`.
-
-## Roadmap
-
-- Lightweight MCP server wrapper (`tts-designer mcp`) for direct agent tool calls
 
 ## License and third-party notices
 

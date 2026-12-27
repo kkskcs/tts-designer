@@ -30,7 +30,12 @@ Creating, editing, cloning, and publishing voices is managed directly by the use
 | `GET /voices/{name}/avatar` | Fetch the voice's avatar image (if available) |
 | `POST /v1/audio/speech` | Synthesize speech audio (returns binary audio stream) |
 | `POST /v1/audio/speech-with-timings` | Synthesize speech + `mlx-whisper` word-level timestamps |
+| `POST /v1/jobs/speech` | Start an async speech synthesis job (`202`, returns `job_id`) |
+| `GET /v1/jobs/{job_id}` | Poll async job status, live `stage`/`progress`, and download URLs |
+| `GET /v1/jobs/{job_id}/audio` | Download completed async job audio |
+| `GET /v1/jobs/{job_id}/timings` | Download completed async job word timestamps JSON |
 | `POST /v1/unload` | Unload models (`mode: "if_idle" \| "now"`, `grace_seconds: 0..300`) |
+| `POST /mcp` | Server-embedded Streamable HTTP MCP endpoint (when `MCP_ENABLED=true` or enabled in Settings) |
 
 ### `GET /v1/voices` query parameters
 

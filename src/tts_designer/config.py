@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     tts_host: str = "127.0.0.1"
     tts_port: int = 8880
     tts_root_path: str = ""
+    mcp_enabled: bool = False
 
     tts_custom_voice_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
     tts_base_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"

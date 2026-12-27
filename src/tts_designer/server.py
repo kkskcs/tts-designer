@@ -13,6 +13,7 @@ import shutil
 import uuid
 import zipfile
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,8 +22,9 @@ from typing import Literal
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
 from tts_designer.audio import (
     MEDIA_TYPES,
@@ -35,6 +37,7 @@ from tts_designer.db import AppDatabase
 from tts_designer.engine import TTSEngine
 from tts_designer.history import HistoryStore
 from tts_designer.manager import ModelManager
+from tts_designer.mcp_server import create_embedded_mcp_server
 from tts_designer.presets import DesignPreset, PresetsFile, PresetStore, ScriptPreset
 from tts_designer.runtime_settings import (
     MODEL_PRESETS,
@@ -195,6 +198,7 @@ def create_app(
         "history_max_items": cfg.history_max_items,
         "default_language": cfg.default_language,
         "model_cache_dir": cfg.model_cache_dir,
+        "mcp_enabled": cfg.mcp_enabled,
         "normalize_text": cfg.normalize_text,
         "temperature": cfg.temperature,
         "top_p": cfg.top_p,
@@ -243,15 +247,228 @@ def create_app(
         error_status: int | None = None
         result: SpeechJobResult | None = None
         audio_bytes: bytes | None = None
+        timings_payload: dict | None = None
         task: asyncio.Task[None] | None = None
 
     speech_jobs: dict[str, _SpeechJob] = {}
+    _mcp_base_url_var: ContextVar[str] = ContextVar("tts_designer_mcp_base_url", default="")
+
+    def _prune_finished_jobs() -> None:
+        finished = [
+            jid
+            for jid, job in speech_jobs.items()
+            if job.status in ("done", "error")
+        ]
+        while len(finished) > 32:
+            oldest = finished.pop(0)
+            speech_jobs.pop(oldest, None)
+
+    def _job_to_response(
+        job: _SpeechJob,
+        *,
+        root_path: str = "",
+        public_base_url: str = "",
+        url_prefix: str = "/admin",
+    ) -> SpeechJobStatusResponse:
+        base = public_base_url.rstrip("/") if public_base_url else root_path
+        res = job.result
+        if res is not None:
+            updates: dict[str, object] = {
+                "audio_url": f"{base}{url_prefix}/jobs/{job.job_id}/audio",
+            }
+            if job.timings_payload is not None:
+                updates["timings_url"] = f"{base}{url_prefix}/jobs/{job.job_id}/timings"
+            res = res.model_copy(update=updates)
+
+        stage: str | None = None
+        detail: str | None = None
+        progress: float | None = None
+        elapsed_seconds: float | None = None
+        if job.status == "running":
+            st = mgr.status()
+            stage = st.stage
+            detail = st.detail
+            progress = st.progress
+            elapsed_seconds = st.elapsed_seconds
+
+        return SpeechJobStatusResponse(
+            job_id=job.job_id,
+            status=job.status,
+            error=job.error,
+            error_status=job.error_status,
+            created_at=job.created_at,
+            finished_at=job.finished_at,
+            stage=stage,
+            detail=detail,
+            progress=progress,
+            elapsed_seconds=elapsed_seconds,
+            result=res,
+        )
+
+    def _record_job_history(
+        req: SpeechJobRequest,
+        *,
+        voice: str,
+        audio_bytes: bytes,
+        audio_format: str,
+        duration_sec: float,
+        sample_rate: int,
+        language: str,
+        timings_payload: dict | None = None,
+        speaker_similarity: float | None = None,
+    ) -> str | None:
+        if not req.save_history:
+            return None
+        is_vd = req.voice.strip().lower() in ("voice-design", "__voice_design__")
+        resolved_gender = req.gender
+        if is_vd:
+            voice_label = "VoiceDesign"
+        else:
+            try:
+                p = reg.get_profile(voice)
+                voice_label = p.display_name or p.name
+                if resolved_gender is None:
+                    resolved_gender = p.gender
+            except VoiceNotFoundError:
+                voice_label = voice
+        item = hist_store.add_entry(
+            voice=voice,
+            voice_label=voice_label,
+            is_voice_design=is_vd,
+            voice_design_engine=None,
+            gender=resolved_gender,
+            language=language,
+            instructions=req.instructions,
+            text=req.input,
+            response_format=audio_format,
+            duration_sec=duration_sec,
+            sample_rate=sample_rate,
+            audio_bytes=audio_bytes,
+            timings_payload=timings_payload,
+            speaker_similarity=speaker_similarity,
+        )
+        return item.id
+
+    async def _run_speech_job(job: _SpeechJob, req: SpeechJobRequest) -> None:
+        job.status = "running"
+        try:
+            if req.with_timings:
+                resp = await eng.synthesize_with_timings(req)
+                audio_bytes = base64.b64decode(resp.audio_base64)
+                timings_payload = {
+                    "voice": resp.voice,
+                    "language": resp.language,
+                    "duration_sec": resp.duration_sec,
+                    "sample_rate": resp.sample_rate,
+                    "text": resp.text,
+                    "words": [w.model_dump() for w in resp.words],
+                }
+                hist_id = _record_job_history(
+                    req,
+                    voice=resp.voice,
+                    audio_bytes=audio_bytes,
+                    audio_format=resp.format,
+                    duration_sec=resp.duration_sec,
+                    sample_rate=resp.sample_rate,
+                    language=resp.language,
+                    timings_payload=timings_payload,
+                    speaker_similarity=resp.speaker_similarity,
+                )
+                job.audio_bytes = None if hist_id else audio_bytes
+                job.timings_payload = timings_payload
+                job.result = SpeechJobResult(
+                    voice=resp.voice,
+                    language=resp.language,
+                    format=resp.format,
+                    sample_rate=resp.sample_rate,
+                    duration_sec=resp.duration_sec,
+                    text=resp.text,
+                    history_id=hist_id,
+                    speaker_similarity=resp.speaker_similarity,
+                    chunk_count=resp.chunk_count,
+                    words=resp.words,
+                )
+            else:
+                synth = await eng.synthesize(req)
+                hist_id = _record_job_history(
+                    req,
+                    voice=synth.voice,
+                    audio_bytes=synth.encoded_bytes,
+                    audio_format=synth.audio_format,
+                    duration_sec=synth.duration_sec,
+                    sample_rate=synth.sample_rate,
+                    language=synth.language,
+                    speaker_similarity=synth.speaker_similarity,
+                )
+                job.audio_bytes = None if hist_id else synth.encoded_bytes
+                job.result = SpeechJobResult(
+                    voice=synth.voice,
+                    language=synth.language,
+                    format=synth.audio_format,
+                    sample_rate=synth.sample_rate,
+                    duration_sec=synth.duration_sec,
+                    text=req.input,
+                    history_id=hist_id,
+                    speaker_similarity=synth.speaker_similarity,
+                    chunk_count=synth.chunk_count,
+                )
+            job.status = "done"
+        except VoiceNotFoundError as exc:
+            job.status = "error"
+            job.error = str(exc)
+            job.error_status = status.HTTP_404_NOT_FOUND
+        except VoiceConfigurationError as exc:
+            job.status = "error"
+            job.error = str(exc)
+            job.error_status = status.HTTP_400_BAD_REQUEST
+        except AudioProcessingError as exc:
+            job.status = "error"
+            job.error = str(exc)
+            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
+        except Exception as exc:
+            job.status = "error"
+            job.error = str(exc) or "Speech synthesis failed."
+            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
+        finally:
+            job.finished_at = datetime.now(timezone.utc).isoformat()
+            _prune_finished_jobs()
+
+    def _start_speech_job(payload: SpeechJobRequest) -> _SpeechJob:
+        job_id = uuid.uuid4().hex[:16]
+        job = _SpeechJob(
+            job_id=job_id,
+            status="queued",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        speech_jobs[job_id] = job
+        job.task = asyncio.create_task(_run_speech_job(job, payload))
+        return job
+
+    mcp_server, mcp_http_app = create_embedded_mcp_server(
+        cfg=cfg,
+        mgr=mgr,
+        reg=reg,
+        eng=eng,
+        hist_store=hist_store,
+        start_job_fn=_start_speech_job,
+        get_job_response_fn=lambda jid: (
+            _job_to_response(
+                speech_jobs[jid],
+                public_base_url=_mcp_base_url_var.get(),
+                url_prefix="/v1",
+            )
+            if jid in speech_jobs
+            else None
+        ),
+        get_base_url=lambda: _mcp_base_url_var.get(),
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         mgr.start_idle_reaper()
         try:
-            yield
+            async with mcp_server.session_manager.run():
+                yield
         finally:
             pending_tasks = [
                 job.task
@@ -869,322 +1086,7 @@ def create_app(
             return resp.model_copy(update={"history_id": hist_id})
         return resp
 
-    def _prune_finished_jobs() -> None:
-        finished = [
-            jid
-            for jid, job in speech_jobs.items()
-            if job.status in ("done", "error")
-        ]
-        while len(finished) > 32:
-            oldest = finished.pop(0)
-            speech_jobs.pop(oldest, None)
-
-    def _job_to_response(job: _SpeechJob, root_path: str = "") -> SpeechJobStatusResponse:
-        res = job.result
-        if res is not None and root_path and res.audio_url:
-            res = res.model_copy(update={"audio_url": f"{root_path}{res.audio_url}"})
-        return SpeechJobStatusResponse(
-            job_id=job.job_id,
-            status=job.status,
-            error=job.error,
-            error_status=job.error_status,
-            created_at=job.created_at,
-            finished_at=job.finished_at,
-            result=res,
-        )
-
-    async def _run_speech_job(job: _SpeechJob, req: SpeechJobRequest) -> None:
-        job.status = "running"
-        try:
-            if req.with_timings:
-                resp = await eng.synthesize_with_timings(req)
-                audio_bytes = base64.b64decode(resp.audio_base64)
-                timings_payload = {
-                    "voice": resp.voice,
-                    "language": resp.language,
-                    "duration_sec": resp.duration_sec,
-                    "sample_rate": resp.sample_rate,
-                    "text": resp.text,
-                    "words": [w.model_dump() for w in resp.words],
-                }
-                hist_id = _record_history(
-                    req,
-                    voice=resp.voice,
-                    audio_bytes=audio_bytes,
-                    audio_format=resp.format,
-                    duration_sec=resp.duration_sec,
-                    sample_rate=resp.sample_rate,
-                    language=resp.language,
-                    timings_payload=timings_payload,
-                    speaker_similarity=resp.speaker_similarity,
-                )
-                job.audio_bytes = None if hist_id else audio_bytes
-                job.result = SpeechJobResult(
-                    voice=resp.voice,
-                    language=resp.language,
-                    format=resp.format,
-                    sample_rate=resp.sample_rate,
-                    duration_sec=resp.duration_sec,
-                    text=resp.text,
-                    history_id=hist_id,
-                    audio_url=f"/admin/jobs/{job.job_id}/audio",
-                    speaker_similarity=resp.speaker_similarity,
-                    chunk_count=resp.chunk_count,
-                    words=resp.words,
-                )
-            else:
-                synth = await eng.synthesize(req)
-                hist_id = _record_history(
-                    req,
-                    voice=synth.voice,
-                    audio_bytes=synth.encoded_bytes,
-                    audio_format=synth.audio_format,
-                    duration_sec=synth.duration_sec,
-                    sample_rate=synth.sample_rate,
-                    language=synth.language,
-                    speaker_similarity=synth.speaker_similarity,
-                )
-                job.audio_bytes = None if hist_id else synth.encoded_bytes
-                job.result = SpeechJobResult(
-                    voice=synth.voice,
-                    language=synth.language,
-                    format=synth.audio_format,
-                    sample_rate=synth.sample_rate,
-                    duration_sec=synth.duration_sec,
-                    text=req.input,
-                    history_id=hist_id,
-                    audio_url=f"/admin/jobs/{job.job_id}/audio",
-                    speaker_similarity=synth.speaker_similarity,
-                    chunk_count=synth.chunk_count,
-                )
-            job.status = "done"
-        except VoiceNotFoundError as exc:
-            job.status = "error"
-            job.error = str(exc)
-            job.error_status = status.HTTP_404_NOT_FOUND
-        except VoiceConfigurationError as exc:
-            job.status = "error"
-            job.error = str(exc)
-            job.error_status = status.HTTP_400_BAD_REQUEST
-        except AudioProcessingError as exc:
-            job.status = "error"
-            job.error = str(exc)
-            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
-        except Exception as exc:
-            job.status = "error"
-            job.error = str(exc) or "Speech synthesis failed."
-            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
-        finally:
-            job.finished_at = datetime.now(timezone.utc).isoformat()
-            _prune_finished_jobs()
-
-    @application.post(
-        "/admin/jobs/speech",
-        status_code=status.HTTP_202_ACCEPTED,
-        response_model=SpeechJobStatusResponse,
-        include_in_schema=False,
-    )
-    async def admin_create_speech_job(
-        request: Request,
-        payload: SpeechJobRequest,
-    ) -> SpeechJobStatusResponse:
-        job_id = uuid.uuid4().hex[:16]
-        job = _SpeechJob(
-            job_id=job_id,
-            status="queued",
-            created_at=datetime.now(timezone.utc).isoformat(),
-        )
-        speech_jobs[job_id] = job
-        job.task = asyncio.create_task(_run_speech_job(job, payload))
-        return _job_to_response(job, root_path=_request_root_path(request))
-
-    @application.get(
-        "/admin/jobs/{job_id}",
-        response_model=SpeechJobStatusResponse,
-        include_in_schema=False,
-    )
-    async def admin_get_speech_job(
-        request: Request,
-        job_id: str,
-    ) -> SpeechJobStatusResponse:
-        job = speech_jobs.get(job_id)
-        if job is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
-        return _job_to_response(job, root_path=_request_root_path(request))
-
-    @application.get(
-        "/admin/jobs/{job_id}/audio",
-        include_in_schema=False,
-    )
-    async def admin_get_speech_job_audio(job_id: str):
-        job = speech_jobs.get(job_id)
-        if job is None or job.status != "done" or job.result is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.")
-        if job.audio_bytes is not None:
-            return Response(
-                content=job.audio_bytes,
-                media_type=MEDIA_TYPES[job.result.format],
-                headers={"Cache-Control": "no-cache"},
-            )
-        if job.result.history_id:
-            audio_path = hist_store.get_audio_path(job.result.history_id)
-            if audio_path is not None:
-                return FileResponse(
-                    audio_path,
-                    media_type=MEDIA_TYPES[job.result.format],
-                    headers={"Cache-Control": "no-cache"},
-                )
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.").model_copy(update={"history_id": hist_id})
-        return resp
-
-    def _prune_finished_jobs() -> None:
-        finished = [
-            jid
-            for jid, job in speech_jobs.items()
-            if job.status in ("done", "error")
-        ]
-        while len(finished) > 32:
-            oldest = finished.pop(0)
-            speech_jobs.pop(oldest, None)
-
-    def _job_to_response(job: _SpeechJob, root_path: str = "") -> SpeechJobStatusResponse:
-        res = job.result
-        if res is not None and root_path and res.audio_url:
-            res = res.model_copy(update={"audio_url": f"{root_path}{res.audio_url}"})
-        return SpeechJobStatusResponse(
-            job_id=job.job_id,
-            status=job.status,
-            error=job.error,
-            error_status=job.error_status,
-            created_at=job.created_at,
-            finished_at=job.finished_at,
-            result=res,
-        )
-
-    async def _run_speech_job(job: _SpeechJob, req: SpeechJobRequest) -> None:
-        job.status = "running"
-        try:
-            if req.with_timings:
-                resp = await eng.synthesize_with_timings(req)
-                audio_bytes = base64.b64decode(resp.audio_base64)
-                timings_payload = {
-                    "voice": resp.voice,
-                    "language": resp.language,
-                    "duration_sec": resp.duration_sec,
-                    "sample_rate": resp.sample_rate,
-                    "text": resp.text,
-                    "words": [w.model_dump() for w in resp.words],
-                }
-                hist_id = _record_history(
-                    req,
-                    voice=resp.voice,
-                    audio_bytes=audio_bytes,
-                    audio_format=resp.format,
-                    duration_sec=resp.duration_sec,
-                    sample_rate=resp.sample_rate,
-                    language=resp.language,
-                    timings_payload=timings_payload,
-                    speaker_similarity=resp.speaker_similarity,
-                )
-                job.audio_bytes = None if hist_id else audio_bytes
-                job.result = SpeechJobResult(
-                    voice=resp.voice,
-                    language=resp.language,
-                    format=resp.format,
-                    sample_rate=resp.sample_rate,
-                    duration_sec=resp.duration_sec,
-                    text=resp.text,
-                    history_id=hist_id,
-                    audio_url=f"/admin/jobs/{job.job_id}/audio",
-                    speaker_similarity=resp.speaker_similarity,
-                    chunk_count=resp.chunk_count,
-                    words=resp.words,
-                )
-            else:
-                synth = await eng.synthesize(req)
-                hist_id = _record_history(
-                    req,
-                    voice=synth.voice,
-                    audio_bytes=synth.encoded_bytes,
-                    audio_format=synth.audio_format,
-                    duration_sec=synth.duration_sec,
-                    sample_rate=synth.sample_rate,
-                    language=synth.language,
-                    speaker_similarity=synth.speaker_similarity,
-                )
-                job.audio_bytes = None if hist_id else synth.encoded_bytes
-                job.result = SpeechJobResult(
-                    voice=synth.voice,
-                    language=synth.language,
-                    format=synth.audio_format,
-                    sample_rate=synth.sample_rate,
-                    duration_sec=synth.duration_sec,
-                    text=req.input,
-                    history_id=hist_id,
-                    audio_url=f"/admin/jobs/{job.job_id}/audio",
-                    speaker_similarity=synth.speaker_similarity,
-                    chunk_count=synth.chunk_count,
-                )
-            job.status = "done"
-        except VoiceNotFoundError as exc:
-            job.status = "error"
-            job.error = str(exc)
-            job.error_status = status.HTTP_404_NOT_FOUND
-        except VoiceConfigurationError as exc:
-            job.status = "error"
-            job.error = str(exc)
-            job.error_status = status.HTTP_400_BAD_REQUEST
-        except AudioProcessingError as exc:
-            job.status = "error"
-            job.error = str(exc)
-            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
-        except Exception as exc:
-            job.status = "error"
-            job.error = str(exc) or "Speech synthesis failed."
-            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
-        finally:
-            job.finished_at = datetime.now(timezone.utc).isoformat()
-            _prune_finished_jobs()
-
-    @application.post(
-        "/admin/jobs/speech",
-        status_code=status.HTTP_202_ACCEPTED,
-        response_model=SpeechJobStatusResponse,
-        include_in_schema=False,
-    )
-    async def admin_create_speech_job(
-        request: Request,
-        payload: SpeechJobRequest,
-    ) -> SpeechJobStatusResponse:
-        job_id = uuid.uuid4().hex[:16]
-        job = _SpeechJob(
-            job_id=job_id,
-            status="queued",
-            created_at=datetime.now(timezone.utc).isoformat(),
-        )
-        speech_jobs[job_id] = job
-        job.task = asyncio.create_task(_run_speech_job(job, payload))
-        return _job_to_response(job, root_path=_request_root_path(request))
-
-    @application.get(
-        "/admin/jobs/{job_id}",
-        response_model=SpeechJobStatusResponse,
-        include_in_schema=False,
-    )
-    async def admin_get_speech_job(
-        request: Request,
-        job_id: str,
-    ) -> SpeechJobStatusResponse:
-        job = speech_jobs.get(job_id)
-        if job is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
-        return _job_to_response(job, root_path=_request_root_path(request))
-
-    @application.get(
-        "/admin/jobs/{job_id}/audio",
-        include_in_schema=False,
-    )
-    async def admin_get_speech_job_audio(job_id: str):
+    def _get_job_audio_response(job_id: str):
         job = speech_jobs.get(job_id)
         if job is None or job.status != "done" or job.result is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.")
@@ -1203,6 +1105,114 @@ def create_app(
                     headers={"Cache-Control": "no-cache"},
                 )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.")
+
+    def _get_job_timings_payload(job_id: str) -> dict:
+        job = speech_jobs.get(job_id)
+        if job is None or job.status != "done" or job.timings_payload is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job timings not found.")
+        return job.timings_payload
+
+    @application.post(
+        "/v1/jobs/speech",
+        status_code=status.HTTP_202_ACCEPTED,
+        response_model=SpeechJobStatusResponse,
+        tags=["TTS API"],
+        summary="Start an async speech synthesis job",
+    )
+    async def api_create_speech_job(
+        request: Request,
+        payload: SpeechJobRequest,
+    ) -> SpeechJobStatusResponse:
+        job = _start_speech_job(payload)
+        return _job_to_response(
+            job,
+            root_path=_request_root_path(request),
+            url_prefix="/v1",
+        )
+
+    @application.get(
+        "/v1/jobs/{job_id}",
+        response_model=SpeechJobStatusResponse,
+        tags=["TTS API"],
+        summary="Get async speech job status, progress, and download URLs",
+    )
+    async def api_get_speech_job(
+        request: Request,
+        job_id: str,
+    ) -> SpeechJobStatusResponse:
+        job = speech_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+        return _job_to_response(
+            job,
+            root_path=_request_root_path(request),
+            url_prefix="/v1",
+        )
+
+    @application.get(
+        "/v1/jobs/{job_id}/audio",
+        tags=["TTS API"],
+        summary="Download completed async speech job audio",
+    )
+    async def api_get_speech_job_audio(job_id: str):
+        return _get_job_audio_response(job_id)
+
+    @application.get(
+        "/v1/jobs/{job_id}/timings",
+        tags=["TTS API"],
+        summary="Get completed async speech job word timestamps JSON",
+    )
+    async def api_get_speech_job_timings(job_id: str) -> dict:
+        return _get_job_timings_payload(job_id)
+
+    @application.post(
+        "/admin/jobs/speech",
+        status_code=status.HTTP_202_ACCEPTED,
+        response_model=SpeechJobStatusResponse,
+        include_in_schema=False,
+    )
+    async def admin_create_speech_job(
+        request: Request,
+        payload: SpeechJobRequest,
+    ) -> SpeechJobStatusResponse:
+        job = _start_speech_job(payload)
+        return _job_to_response(
+            job,
+            root_path=_request_root_path(request),
+            url_prefix="/admin",
+        )
+
+    @application.get(
+        "/admin/jobs/{job_id}",
+        response_model=SpeechJobStatusResponse,
+        include_in_schema=False,
+    )
+    async def admin_get_speech_job(
+        request: Request,
+        job_id: str,
+    ) -> SpeechJobStatusResponse:
+        job = speech_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+        return _job_to_response(
+            job,
+            root_path=_request_root_path(request),
+            url_prefix="/admin",
+        )
+
+    @application.get(
+        "/admin/jobs/{job_id}/audio",
+        include_in_schema=False,
+    )
+    async def admin_get_speech_job_audio(job_id: str):
+        return _get_job_audio_response(job_id)
+
+    @application.get(
+        "/admin/jobs/{job_id}/timings",
+        include_in_schema=False,
+    )
+    async def admin_get_speech_job_timings(job_id: str) -> dict:
+        return _get_job_timings_payload(job_id)
 
     @application.post(
         "/v1/unload",
@@ -2290,6 +2300,7 @@ def create_app(
             history_max_items=cfg.history_max_items,
             default_language=cfg.default_language,
             model_cache_dir=cfg.model_cache_dir,
+            mcp_enabled=cfg.mcp_enabled,
             normalize_text=cfg.normalize_text,
             temperature=cfg.temperature,
             top_p=cfg.top_p,
@@ -2416,6 +2427,62 @@ def create_app(
         )
         mgr.log_event(f"Switched data folder and reloaded: {new_root}", stage="idle")
         return _build_runtime_settings_response()
+
+    class _MCPASGIHandler:
+        async def __call__(self, scope, receive, send) -> None:
+            if not cfg.mcp_enabled:
+                resp = JSONResponse(
+                    {
+                        "detail": (
+                            "MCP server is disabled. Enable it in Settings "
+                            "or set MCP_ENABLED=true."
+                        )
+                    },
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+                await resp(scope, receive, send)
+                return
+
+            raw_headers = {
+                k.decode("latin-1").lower(): v.decode("latin-1")
+                for k, v in scope.get("headers", [])
+            }
+            proto = (
+                (raw_headers.get("x-forwarded-proto") or scope.get("scheme") or "http")
+                .split(",")[0]
+                .strip()
+            )
+            host = (
+                (raw_headers.get("x-forwarded-host") or raw_headers.get("host") or "")
+                .split(",")[0]
+                .strip()
+            )
+            root_path = normalize_root_path(scope.get("root_path", ""))
+            public_base = f"{proto}://{host}{root_path}" if host else root_path
+            token = _mcp_base_url_var.set(public_base)
+            try:
+                forwarded_scope = dict(scope, path="/mcp", root_path="")
+                await mcp_http_app(forwarded_scope, receive, send)
+            finally:
+                _mcp_base_url_var.reset(token)
+
+    mcp_handler = _MCPASGIHandler()
+    application.router.routes.append(
+        Route(
+            "/mcp",
+            endpoint=mcp_handler,
+            methods=["GET", "POST", "DELETE"],
+            include_in_schema=False,
+        )
+    )
+    application.router.routes.append(
+        Route(
+            "/mcp/",
+            endpoint=mcp_handler,
+            methods=["GET", "POST", "DELETE"],
+            include_in_schema=False,
+        )
+    )
 
     return application
 

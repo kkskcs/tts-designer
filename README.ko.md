@@ -164,6 +164,28 @@ http://127.0.0.1:8880/llms.txt (필요 시 http://127.0.0.1:8880/openapi.json)�
 조회하고, 배치 작업 후에는 POST /v1/unload {"mode":"if_idle","grace_seconds":5}를 호출해 줘.
 ```
 
+### MCP 서버 (`/mcp` Streamable HTTP)
+
+`tts-designer`는 `/mcp` 경로에 Streamable HTTP MCP 서버를 내장하고 있습니다(기본값 비활성; 설정 탭의 **MCP 서버 활성화 (`/mcp`)** 토글 또는 `.env`의 `MCP_ENABLED=true`로 즉시 활성화). 클라이언트 PC에 별도 패키지를 설치할 필요 없이 URL만으로 연결할 수 있습니다:
+
+```json
+{
+  "mcpServers": {
+    "tts-designer": {
+      "url": "http://127.0.0.1:8880/mcp"
+    }
+  }
+}
+```
+
+제공 도구:
+
+- `list_voices` / `get_voice` — 보이스 프로필 목록 조회 및 상세 설정 확인
+- `design_voice` — 텍스트 지시문만으로 새 가상 목소리를 만들고 재사용 가능한 `clone` 프로필로 저장
+- `synthesize_speech` — 음성 생성 후 다운로드 가능한 `audio_url` / `timings_url` 반환
+- `start_speech_job` / `get_speech_job` — 장문 합성을 비동기로 실행하고 실시간 진행률(`stage`, `progress`, `elapsed_seconds`) 조회
+- `server_status` / `unload_models` — 로드된 모델 상태 확인 및 RAM 해제
+
 ### OpenAI Python SDK (`POST /v1/audio/speech`)
 
 ```python
@@ -223,10 +245,6 @@ httpx.post(f"{base}/v1/unload", json={"mode": "if_idle", "grace_seconds": 5.0})
 - 평소에는 `IDLE_TIMEOUT_SECONDS=300` 설정으로 5분간 요청이 없으면 RAM에서 모델을 자동으로 내립니다.
 - 작업 직후 바로 메모리를 비우고 싶다면 `uv run tts-designer unload` 또는 `POST /v1/unload` (`mode: "now"` / `"if_idle"`)를 호출하세요.
 - 메모리가 빠듯하거나 더 빠른 생성 속도가 필요할 때는 설정 탭이나 `.env`에서 `Qwen3-TTS 0.6B CustomVoice`, `Qwen3-TTS 0.6B Base`, `Whisper small`로 전환할 수 있습니다.
-
-## 로드맵
-
-- 에이전트에서 배포된 보이스를 바로 호출하는 경량 MCP 서버 (`tts-designer mcp`)
 
 ## 라이선스 및 서드파티 고지
 

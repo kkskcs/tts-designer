@@ -89,6 +89,7 @@ class SpeechJobResult(BaseModel):
     text: str
     history_id: str | None = None
     audio_url: str | None = None
+    timings_url: str | None = None
     speaker_similarity: float | None = None
     chunk_count: int = 1
     words: list[WordTiming] | None = None
@@ -103,6 +104,10 @@ class SpeechJobStatusResponse(BaseModel):
     error_status: int | None = None
     created_at: str
     finished_at: str | None = None
+    stage: str | None = None
+    detail: str | None = None
+    progress: float | None = None
+    elapsed_seconds: float | None = None
     result: SpeechJobResult | None = None
 
 
@@ -323,6 +328,7 @@ class RuntimeSettingsUpdateRequest(BaseModel):
     history_max_items: int | None = Field(default=None, ge=1, le=10000)
     default_language: str | None = None
     model_cache_dir: str | None = None
+    mcp_enabled: bool | None = None
     normalize_text: bool | None = None
     temperature: float | None = Field(default=None, ge=0.05, le=2.0)
     top_p: float | None = Field(default=None, ge=0.1, le=1.0)
@@ -376,6 +382,7 @@ class RuntimeSettingsResponse(BaseModel):
     history_max_items: int
     default_language: str = "English"
     model_cache_dir: str | None = None
+    mcp_enabled: bool = False
     normalize_text: bool = True
     temperature: float = 0.9
     top_p: float = 1.0

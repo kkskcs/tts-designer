@@ -172,6 +172,8 @@ const el = {
   apiSnippetTimings: document.getElementById("api-snippet-timings"),
   apiSnippetPython: document.getElementById("api-snippet-python"),
   apiSnippetLifecycle: document.getElementById("api-snippet-lifecycle"),
+  apiSnippetMcp: document.getElementById("api-snippet-mcp"),
+  apiMcpStatusBadge: document.getElementById("api-mcp-status-badge"),
   apiSnippetCatalog: document.getElementById("api-snippet-catalog"),
   apiCatalogJson: document.getElementById("api-catalog-json"),
   apiCatLimit: document.getElementById("api-cat-limit"),
@@ -195,6 +197,7 @@ const el = {
   setBaseModel: document.getElementById("set-base-model"),
   setDesignModel: document.getElementById("set-design-model"),
   setWhisperModel: document.getElementById("set-whisper-model"),
+  setMcpEnabled: document.getElementById("set-mcp-enabled"),
   setNormalizeText: document.getElementById("set-normalize-text"),
   setCloneTemperature: document.getElementById("set-clone-temperature"),
   setCloneTopP: document.getElementById("set-clone-top-p"),
@@ -3413,6 +3416,27 @@ curl -sS -X POST "${baseUrl}/v1/unload" \\
   -d '{"mode": "if_idle", "grace_seconds": 5}'`;
   }
 
+  if (el.apiSnippetMcp) {
+    el.apiSnippetMcp.textContent = JSON.stringify(
+      {
+        mcpServers: {
+          "tts-designer": {
+            url: `${baseUrl}/mcp`,
+          },
+        },
+      },
+      null,
+      2
+    );
+  }
+  if (el.apiMcpStatusBadge) {
+    const enabled = Boolean(state.runtimeSettings?.mcp_enabled);
+    el.apiMcpStatusBadge.textContent = enabled
+      ? tr("api.mcpEnabledBadge")
+      : tr("api.mcpDisabledBadge");
+    el.apiMcpStatusBadge.className = enabled ? "mono-badge badge-ok" : "mono-badge";
+  }
+
   updateCatalogCurlSnippet();
 }
 
@@ -3495,6 +3519,8 @@ function applyRuntimeSettingsData(data, { syncPlaygroundLang = false } = {}) {
   populateModelSelect(el.setBaseModel, presets.tts_base_model, data.tts_base_model);
   populateModelSelect(el.setDesignModel, presets.tts_voice_design_model, data.tts_voice_design_model);
   populateModelSelect(el.setWhisperModel, presets.whisper_model, data.whisper_model);
+  if (el.setMcpEnabled) el.setMcpEnabled.checked = Boolean(data.mcp_enabled);
+  renderApiSnippets();
   if (el.setNormalizeText) el.setNormalizeText.checked = Boolean(data.normalize_text);
   if (el.setCloneTemperature) el.setCloneTemperature.value = String(data.temperature ?? 0.9);
   if (el.setCloneTopP) el.setCloneTopP.value = String(data.top_p ?? 1.0);
@@ -3765,6 +3791,7 @@ async function handleSaveRuntimeSettings(e) {
       tts_base_model: el.setBaseModel.value,
       tts_voice_design_model: el.setDesignModel.value,
       whisper_model: el.setWhisperModel.value,
+      mcp_enabled: el.setMcpEnabled ? Boolean(el.setMcpEnabled.checked) : undefined,
       idle_timeout_seconds: Number(el.setIdleTimeout.value),
       history_max_items: Number(el.setHistoryMax.value),
     };

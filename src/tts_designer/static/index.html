@@ -790,6 +790,23 @@
               </div>
               <pre class="code-block"><code id="api-snippet-lifecycle"></code></pre>
             </div>
+
+            <div class="snippet-block">
+              <div class="snippet-head">
+                <span class="snippet-title">
+                  <span data-i18n="api.mcpTitle">MCP · AI Coding Agents (Streamable HTTP · /mcp)</span>
+                  <span class="mono-badge" id="api-mcp-status-badge" data-i18n="api.mcpDisabledBadge">Disabled</span>
+                </span>
+                <button type="button" class="btn btn-secondary btn-icon" data-copy-target="api-snippet-mcp" data-tooltip="Copy code" data-i18n-tooltip="common.copyCode" data-tooltip-align="right" aria-label="Copy code" data-i18n-aria-label="common.copyCode">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                </button>
+              </div>
+              <pre class="code-block"><code id="api-snippet-mcp"></code></pre>
+              <p class="help-text" data-i18n="api.mcpToolsHint">Tools: list_voices · get_voice · design_voice · synthesize_speech · start_speech_job · get_speech_job · server_status · unload_models</p>
+            </div>
           </div>
         </section>
 
@@ -1290,6 +1307,16 @@
                   </div>
                   <select id="set-whisper-model" name="whisper_model"></select>
                 </div>
+              </div>
+
+              <div class="checkbox-with-help">
+                <label class="checkbox-inline">
+                  <input id="set-mcp-enabled" name="mcp_enabled" type="checkbox">
+                  <span data-i18n="settings.mcpEnabled">Enable MCP server (/mcp)</span>
+                </label>
+                <button type="button" class="help-tip-btn" data-tooltip="Exposes the Streamable HTTP MCP endpoint (/mcp) for AI coding agents. Applies immediately on Save without restarting." data-i18n-tooltip="settings.mcpEnabledHelp" aria-label="Exposes the Streamable HTTP MCP endpoint (/mcp) for AI coding agents. Applies immediately on Save without restarting." data-i18n-aria-label="settings.mcpEnabledHelp">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                </button>
               </div>
 
               <div class="form-footer">
