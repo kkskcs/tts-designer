@@ -90,6 +90,7 @@ export const state = {
   liveJobs: [],
   lastActiveJobCount: 0,
   lastActivityLogKey: null,
+  lastVoicesRevision: null,
   historyTab: {
     items: [],
     total: 0,

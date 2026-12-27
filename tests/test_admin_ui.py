@@ -184,6 +184,7 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "set-default-language" in r.text
         assert "btn-expand-scripts" in r.text
         assert "btn-expand-designs" in r.text
+        assert "btn-refresh-voices" in r.text
         assert "btn-reset-local-storage" in r.text
         assert "pf-design-language" in r.text
         assert "tts-voice-mode" not in r.text
@@ -1900,3 +1901,38 @@ def test_reverse_proxy_subpath_and_root_path_support(tmp_path: Path) -> None:
             assert resp.status_code == 200, f"Unexpected status for {path}: {resp.status_code}"
         assert '<base href="/tts/">' in client_rt.get("/").text
         assert '<base href="/tts/">' in client_rt.get("/tts/api/").text
+
+
+def test_voices_revision_increments_on_mutation(tmp_path: Path) -> None:
+    client = _build_admin_client(tmp_path)
+    with client:
+        h1 = client.get("/health")
+        assert h1.status_code == 200
+        rev1 = h1.json()["voices_revision"]
+        assert isinstance(rev1, int)
+
+        act1 = client.get("/admin/activity")
+        assert act1.status_code == 200
+        assert act1.json()["voices_revision"] == rev1
+
+        created = client.post(
+            "/admin/voices",
+            json={
+                "name": "rev-test-voice",
+                "display_name": "Rev Test",
+                "mode": "custom_voice",
+                "language": "English",
+                "speaker": "Vivian",
+            },
+        )
+        assert created.status_code == 200
+
+        h2 = client.get("/health")
+        assert h2.status_code == 200
+        rev2 = h2.json()["voices_revision"]
+        assert rev2 > rev1
+
+        act2 = client.get("/admin/activity")
+        assert act2.status_code == 200
+        assert act2.json()["voices_revision"] == rev2
+

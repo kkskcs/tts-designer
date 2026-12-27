@@ -56,6 +56,9 @@ export function switchTab(tabName, { push = true } = {}) {
 
   if (valid === "studio") {
     syncGenerateButtonState();
+    if (state.lastVoicesRevision !== null) {
+      loadVoices();
+    }
   } else if (valid === "history") {
     syncHistoryVoiceOptions();
     loadLiveJobs();
@@ -570,6 +573,9 @@ export async function init() {
     el.voiceCardMenu.hidePopover();
     if (target) openDeleteDialog(target);
   });
+  el.btnRefreshVoices?.addEventListener("click", async () => {
+    await loadVoices();
+  });
   el.btnImportVoice?.addEventListener("click", () => el.voiceImportFile?.click());
   el.voiceImportFile?.addEventListener("change", () => {
     const file = el.voiceImportFile.files?.[0];
@@ -599,6 +605,11 @@ export async function init() {
 
   window.addEventListener("popstate", () => {
     switchTab(tabFromLocation(), { push: false });
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      refreshHealth();
+    }
   });
   updateBrowserStorageBadge();
 

@@ -230,6 +230,12 @@ class VoiceRegistry:
         self._db = db if db is not None else AppDatabase((self._project_root / "tts_designer.db").resolve())
         self._owns_db = db is None
         self._lock = threading.RLock()
+        self._revision: int = 0
+
+    @property
+    def revision(self) -> int:
+        """Monotonic in-process revision incremented whenever voice profiles or assets mutate."""
+        return self._revision
 
     @property
     def db(self) -> AppDatabase:
@@ -352,10 +358,12 @@ class VoiceRegistry:
             "INSERT INTO voices_fts (voice_id, search_text) VALUES (?, ?)",
             (vid, search_text),
         )
+        self._revision += 1
 
     def _delete_row_locked(self, conn: sqlite3.Connection, vid: str) -> None:
         conn.execute("DELETE FROM voices WHERE id = ?", (vid,))
         conn.execute("DELETE FROM voices_fts WHERE voice_id = ?", (vid,))
+        self._revision += 1
 
     def seed_starter_profiles(self, starter_profiles: list[VoiceProfile]) -> bool:
         """Seed initial starter profiles once into an unbootstrapped empty database."""
@@ -828,6 +836,8 @@ class VoiceRegistry:
         target_dir.mkdir(parents=True, exist_ok=True)
         ref_file = target_dir / "ref.wav"
         ref_file.write_bytes(wav_bytes)
+        with self._lock:
+            self._revision += 1
         return f"voices/{key}/ref.wav"
 
     def resolve_avatar_path(self, avatar: str, voice_name: str | None = None) -> Path:
@@ -848,6 +858,8 @@ class VoiceRegistry:
             existing.unlink(missing_ok=True)
         avatar_file = target_dir / f"avatar{ext}"
         avatar_file.write_bytes(raw_bytes)
+        with self._lock:
+            self._revision += 1
         return f"voices/{key}/avatar{ext}"
 
     def delete_avatar_image(self, voice_name: str) -> None:
@@ -879,6 +891,7 @@ class VoiceRegistry:
                 self._owns_db = False
             elif self._owns_db:
                 self._db.rebind((self._project_root / "tts_designer.db").resolve())
+            self._revision += 1
 
     def close(self) -> None:
         """Close owned database connection if created internally."""

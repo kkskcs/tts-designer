@@ -183,6 +183,7 @@ class HealthResponse(BaseModel):
     queued_requests: int = 0
     unload_pending: bool = False
     unload_in_seconds: float | None = None
+    voices_revision: int = 0
 
 
 class ActivityLogItem(BaseModel):
@@ -212,6 +213,7 @@ class ActivityResponse(BaseModel):
     queued_requests: int = 0
     unload_pending: bool = False
     unload_in_seconds: float | None = None
+    voices_revision: int = 0
 
 
 class VoiceInfo(BaseModel):

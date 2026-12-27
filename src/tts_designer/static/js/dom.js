@@ -214,6 +214,7 @@ export const el = {
   btnCardMenuDeprecate: document.getElementById("btn-card-menu-deprecate"),
   btnCardMenuDeprecateLabel: document.getElementById("btn-card-menu-deprecate-label"),
   btnCardMenuDelete: document.getElementById("btn-card-menu-delete"),
+  btnRefreshVoices: document.getElementById("btn-refresh-voices"),
   btnImportVoice: document.getElementById("btn-import-voice"),
   voiceImportFile: document.getElementById("voice-import-file"),
   activeFilterPills: document.getElementById("active-filter-pills"),

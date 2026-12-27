@@ -113,6 +113,7 @@
   "voices.sortNameAsc": "Name (A-Z)",
   "voices.sortNameDesc": "Name (Z-A)",
   "voices.pageSizeTooltip": "Items per page",
+  "voices.refresh": "Refresh voice list",
   "voices.import": "Import profile (ZIP)",
   "voices.importConflict": "ID '{orig}' already exists; imported as '{name}'.",
   "voices.importDone": "Imported profile '{name}'.",

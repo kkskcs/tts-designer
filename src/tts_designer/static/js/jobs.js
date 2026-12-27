@@ -5,6 +5,7 @@ import { el } from "./dom.js";
 import { apiFetch, appUrl, getSourceLabel, getStageLabel, showToast, tr } from "./core.js";
 import { buildSimilarityBadge } from "./studio.js";
 import { loadHistory, loadHistoryTab } from "./history.js";
+import { loadVoices } from "./voices.js";
 
 let pollTimer = null;
 
@@ -459,6 +460,12 @@ export async function refreshHealth() {
       : tr("status.idlePrefix", { text: idleText });
 
     renderProgressPanel(data);
+    if (typeof data.voices_revision === "number") {
+      if (state.lastVoicesRevision !== null && data.voices_revision !== state.lastVoicesRevision) {
+        await loadVoices();
+      }
+      state.lastVoicesRevision = data.voices_revision;
+    }
     const hasActive = Boolean(data.busy) || Number(data.queued_requests || 0) > 0;
     if (hasActive || state.liveJobs.length > 0) {
       await loadLiveJobs();

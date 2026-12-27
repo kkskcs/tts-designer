@@ -70,6 +70,7 @@ def register_speech_routes(application: FastAPI, ctx: AppContext) -> None:
             queued_requests=st.queued_requests,
             unload_pending=st.unload_pending,
             unload_in_seconds=st.unload_in_seconds,
+            voices_revision=ctx.reg.revision,
         )
 
     @application.get(
@@ -106,6 +107,7 @@ def register_speech_routes(application: FastAPI, ctx: AppContext) -> None:
             queued_requests=st.queued_requests,
             unload_pending=st.unload_pending,
             unload_in_seconds=st.unload_in_seconds,
+            voices_revision=ctx.reg.revision,
         )
 
     @application.get(

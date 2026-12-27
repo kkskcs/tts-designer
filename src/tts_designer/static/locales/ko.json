@@ -113,6 +113,7 @@
   "voices.sortNameAsc": "이름순",
   "voices.sortNameDesc": "이름 역순",
   "voices.pageSizeTooltip": "페이지당 개수",
+  "voices.refresh": "보이스 목록 새로고침",
   "voices.import": "프로필 가져오기 (ZIP)",
   "voices.importConflict": "'{orig}' ID가 이미 있어 '{name}'(으)로 가져왔습니다.",
   "voices.importDone": "'{name}' 프로필을 가져왔습니다.",
