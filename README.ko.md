@@ -9,7 +9,7 @@ Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호�
 
 [English Documentation](./README.md)
 
-![tts-designer Voice Studio](./docs/images/studio-ko.png)
+https://github.com/user-attachments/assets/5600a245-e3af-4259-8c94-b4d9df0c3797
 
 ## 핵심 특징
 
@@ -64,6 +64,8 @@ flowchart TD
 - 긴 대본은 문장·어절(일본어·중국어는 `budoux` 문절) 기준으로 자동 분할하고, `clone`·`custom_voice`는 `batch_generate` GPU 배치로 병렬 합성한 뒤 크로스페이드와 문장/문단 휴지로 이어붙입니다. 웹 스튜디오는 비동기 Job 폴링으로 동작해 Cloudflare 등 프록시 환경에서도 100초 타임아웃 없이 장문을 생성합니다.
 - `Studio` · `API` · `MCP` 전 채널의 생성 결과를 모으는 `/history` 탭(기본 100개 보관)에서 적용 파라미터·소요 시간·단어 타임스탬프 상세 확인, 스튜디오 원클릭 재테스트, 실시간 진행/대기 큐 조회 및 취소를 제공합니다.
 - `src/tts_designer/static/locales/`에 JSON 언어 파일을 추가하면 새 UI 언어를 바로 적용할 수 있습니다(영어·한국어 기본 포함, [새 UI 언어 팩 추가하기](#새-ui-언어-팩-추가하기) 참고).
+
+![tts-designer Voice Studio](./docs/images/studio-ko.png)
 
 ![생성 결과, 단어 타임스탬프 및 생성 기록](./docs/images/result-ko.png)
 

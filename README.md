@@ -9,7 +9,7 @@
 
 [한국어 문서 (Korean)](./README.ko.md)
 
-![tts-designer Voice Studio](./docs/images/studio-en.png)
+https://github.com/user-attachments/assets/5600a245-e3af-4259-8c94-b4d9df0c3797
 
 ## Why tts-designer
 
@@ -64,6 +64,8 @@ The built-in Voice Studio web UI (`/`) covers voice auditioning, profile managem
 - Synthesize long scripts automatically with sentence-first, word/phrase-counted chunking (`budoux` phrase segmentation for unspaced Japanese/Chinese), `batch_generate` GPU batching for `clone` and `custom_voice`, configurable crossfade and sentence/paragraph pauses, and async Studio job polling to avoid proxy timeouts (such as Cloudflare's 100s limit).
 - Inspect `Studio`, `API`, and `MCP` outputs in the unified `/history` tab (100 retained by default) with full script/parameter details and one-click Studio retest, and watch or cancel running/queued jobs across all channels in the live queue panel.
 - Add custom UI languages by dropping a JSON file into `src/tts_designer/static/locales/` (English and Korean included; see [Adding a new UI language pack](#adding-a-new-ui-language-pack)).
+
+![tts-designer Voice Studio](./docs/images/studio-en.png)
 
 ![Generation Result, Word Timestamps, and History](./docs/images/result-en.png)
 
