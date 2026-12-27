@@ -488,3 +488,54 @@ async def test_multichunk_job_intermediate_chunk_previews_and_cleanup(tmp_path: 
             assert fin["status"] == "done"
             assert fin["chunks"] is None
             assert (await client.get(f"/admin/jobs/{job_id}/chunks/{done_idx}")).status_code == 404
+
+
+def test_speech_job_store_prunes_audio_bytes_under_ram_cap(tmp_path: Path) -> None:
+    from tts_designer.history import HistoryStore
+    from tts_designer.jobs import SpeechJobStore
+
+    cfg = Settings(_env_file=None, data_root=tmp_path, storage_state_path=tmp_path / "storage.yaml")
+    reg = VoiceRegistry(tmp_path)
+    hist = HistoryStore(tmp_path / "history", tmp_path)
+    mgr = ModelManager(idle_timeout_seconds=0.0, model_loader=lambda _m: None, cache_clearer=lambda: None)
+    eng = TTSEngine(cfg, mgr, reg)
+    store = SpeechJobStore(
+        cfg=cfg,
+        mgr=mgr,
+        reg=reg,
+        eng=eng,
+        hist_store=hist,
+        max_finished_jobs=10,
+        max_finished_audio_bytes=1024,
+    )
+    j1 = store.register_temp_audio(
+        voice="vivian",
+        language="English",
+        audio_format="wav",
+        sample_rate=24000,
+        duration_sec=1.0,
+        text="first",
+        audio_bytes=b"a" * 600,
+    )
+    j2 = store.register_temp_audio(
+        voice="vivian",
+        language="English",
+        audio_format="wav",
+        sample_rate=24000,
+        duration_sec=1.0,
+        text="second",
+        audio_bytes=b"b" * 600,
+    )
+    j3 = store.register_temp_audio(
+        voice="vivian",
+        language="English",
+        audio_format="wav",
+        sample_rate=24000,
+        duration_sec=1.0,
+        text="third",
+        audio_bytes=b"c" * 600,
+    )
+    assert store.get(j1).audio_bytes is None
+    assert store.get(j1).result is not None
+    assert store.get(j2).audio_bytes is None
+    assert store.get(j3).audio_bytes == b"c" * 600

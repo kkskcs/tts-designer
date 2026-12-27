@@ -17,7 +17,6 @@ import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -37,14 +36,14 @@ from tts_designer.audio import (
     AudioProcessingError,
     convert_to_reference_wav,
     duration_seconds,
-    encode_audio,
     trim_audio_to_reference_wav,
 )
 from tts_designer.backends import apply_backend_model_defaults, resolve_backend
 from tts_designer.config import Settings, get_settings, normalize_root_path
 from tts_designer.db import AppDatabase
-from tts_designer.engine import ChunkProgressCallbacks, SynthesisCancelledError, TTSEngine
+from tts_designer.engine import SynthesisCancelledError, TTSEngine
 from tts_designer.history import HistorySource, HistoryStore
+from tts_designer.jobs import SpeechJobStore
 from tts_designer.manager import ModelManager
 from tts_designer.mcp_server import create_embedded_mcp_server
 from tts_designer.presets import DesignPreset, PresetsFile, PresetStore, ScriptPreset
@@ -63,7 +62,6 @@ from tts_designer.schemas import (
     HealthResponse,
     HistoryItem,
     HistoryListResponse,
-    JobChunkInfo,
     JobListResponse,
     LoudnessPresetInfo,
     ModelCard,
@@ -75,7 +73,6 @@ from tts_designer.schemas import (
     SamplingPresetInfo,
     SpeechJobRequest,
     SpeechJobResult,
-    SpeechJobStatus,
     SpeechJobStatusResponse,
     SpeechRequest,
     SpeechWithTimingsRequest,
@@ -268,659 +265,14 @@ def create_app(
     mgr.set_idle_timeout(cfg.idle_timeout_seconds)
     mgr.set_model_cache_dir(cfg.resolve_model_cache_dir())
     eng = engine or TTSEngine(cfg, mgr, reg, backend=active_backend)
-
-    @dataclass
-    class _SpeechJob:
-        job_id: str
-        status: SpeechJobStatus
-        created_at: str
-        source: HistorySource = "studio"
-        voice: str = ""
-        voice_label: str = ""
-        text_preview: str = ""
-        response_format: str = "mp3"
-        with_timings: bool = False
-        full_text: str = ""
-        gender: VoiceGender | None = None
-        language: str | None = None
-        instructions: str | None = None
-        started_at: str | None = None
-        finished_at: str | None = None
-        error: str | None = None
-        error_status: int | None = None
-        result: SpeechJobResult | None = None
-        audio_bytes: bytes | None = None
-        timings_payload: dict | None = None
-        task: asyncio.Task[None] | None = None
-        cancel_event: threading.Event = field(default_factory=threading.Event)
-        cancel_async_event: asyncio.Event = field(default_factory=asyncio.Event)
-        is_sync: bool = False
-        chunks_lock: threading.Lock = field(default_factory=threading.Lock)
-        chunk_items: list[JobChunkInfo] = field(default_factory=list)
-        chunk_wavs: dict[int, bytes] = field(default_factory=dict)
-        chunk_callbacks: ChunkProgressCallbacks | None = None
-
-    speech_jobs: dict[str, _SpeechJob] = {}
+    job_store = SpeechJobStore(
+        cfg=cfg,
+        mgr=mgr,
+        reg=reg,
+        eng=eng,
+        hist_store=hist_store,
+    )
     _mcp_base_url_var: ContextVar[str] = ContextVar("tts_designer_mcp_base_url", default="")
-
-    def _make_chunk_callbacks(job: _SpeechJob) -> ChunkProgressCallbacks:
-        def _on_planned(texts: list[str]) -> None:
-            with job.chunks_lock:
-                job.chunk_wavs.clear()
-                job.chunk_items = [
-                    JobChunkInfo(index=idx, text=text, status="pending")
-                    for idx, text in enumerate(texts)
-                ]
-
-        def _on_batch_started(indices: list[int]) -> None:
-            with job.chunks_lock:
-                for idx in indices:
-                    if 0 <= idx < len(job.chunk_items) and job.chunk_items[idx].status == "pending":
-                        job.chunk_items[idx] = job.chunk_items[idx].model_copy(
-                            update={"status": "running"}
-                        )
-
-        def _on_chunk_done(
-            index: int,
-            audio_np,
-            sample_rate: int,
-            speaker_similarity: float | None,
-        ) -> None:
-            wav_bytes = encode_audio(audio_np, sample_rate, "wav")
-            dur = round(duration_seconds(audio_np, sample_rate), 2)
-            sim = round(float(speaker_similarity), 4) if speaker_similarity is not None else None
-            with job.chunks_lock:
-                job.chunk_wavs[index] = wav_bytes
-                if 0 <= index < len(job.chunk_items):
-                    job.chunk_items[index] = job.chunk_items[index].model_copy(
-                        update={
-                            "status": "done",
-                            "duration_sec": dur,
-                            "speaker_similarity": sim,
-                        }
-                    )
-
-        return ChunkProgressCallbacks(
-            on_planned=_on_planned,
-            on_batch_started=_on_batch_started,
-            on_chunk_done=_on_chunk_done,
-        )
-
-    def _clear_job_chunks(job: _SpeechJob) -> None:
-        with job.chunks_lock:
-            job.chunk_wavs.clear()
-
-    def _resolve_job_voice_label(voice: str) -> str:
-        if voice.strip().lower() in ("voice-design", "__voice_design__"):
-            return "VoiceDesign"
-        try:
-            p = reg.get_profile(voice)
-            return p.display_name or p.name
-        except VoiceNotFoundError:
-            return voice
-
-    def _make_text_preview(text: str, max_len: int = 120) -> str:
-        cleaned = " ".join(str(text or "").split())
-        if len(cleaned) <= max_len:
-            return cleaned
-        return cleaned[: max_len - 1].rstrip() + "…"
-
-    _MAX_FINISHED_JOB_AUDIO_BYTES = 64 * 1024 * 1024
-
-    def _prune_finished_jobs() -> None:
-        finished = [
-            jid
-            for jid, job in speech_jobs.items()
-            if job.status in ("done", "error", "cancelled")
-        ]
-        while len(finished) > 32:
-            oldest = finished.pop(0)
-            speech_jobs.pop(oldest, None)
-
-        retained_bytes = sum(
-            len(speech_jobs[jid].audio_bytes)
-            for jid in finished
-            if speech_jobs[jid].audio_bytes is not None
-        )
-        for jid in finished:
-            if retained_bytes <= _MAX_FINISHED_JOB_AUDIO_BYTES:
-                break
-            job_obj = speech_jobs[jid]
-            if job_obj.audio_bytes is not None:
-                retained_bytes -= len(job_obj.audio_bytes)
-                job_obj.audio_bytes = None
-
-    def _queue_positions() -> dict[str, int]:
-        pos: dict[str, int] = {}
-        idx = 1
-        for jid, job in speech_jobs.items():
-            if job.status == "queued":
-                pos[jid] = idx
-                idx += 1
-        return pos
-
-    def _job_to_response(
-        job: _SpeechJob,
-        *,
-        root_path: str = "",
-        public_base_url: str = "",
-        url_prefix: str = "/admin",
-        queue_pos: int | None = None,
-    ) -> SpeechJobStatusResponse:
-        base = public_base_url.rstrip("/") if public_base_url else root_path
-        res = job.result
-        if res is not None:
-            updates: dict[str, object] = {
-                "audio_url": f"{base}{url_prefix}/jobs/{job.job_id}/audio",
-            }
-            if job.timings_payload is not None:
-                updates["timings_url"] = f"{base}{url_prefix}/jobs/{job.job_id}/timings"
-            res = res.model_copy(update=updates)
-
-        stage: str | None = None
-        detail: str | None = None
-        progress: float | None = None
-        elapsed_seconds: float | None = None
-        chunks: list[JobChunkInfo] | None = None
-        if job.status in ("running", "cancelling"):
-            st = mgr.status()
-            stage = st.stage
-            detail = st.detail
-            progress = st.progress
-            elapsed_seconds = st.elapsed_seconds
-            with job.chunks_lock:
-                if len(job.chunk_items) >= 2:
-                    chunks = [
-                        item.model_copy(
-                            update={
-                                "audio_url": (
-                                    f"{base}/admin/jobs/{job.job_id}/chunks/{item.index}"
-                                    if (
-                                        url_prefix == "/admin"
-                                        and item.status == "done"
-                                        and item.index in job.chunk_wavs
-                                    )
-                                    else None
-                                )
-                            }
-                        )
-                        for item in job.chunk_items
-                    ]
-        elif job.status == "queued" and queue_pos is None:
-            queue_pos = _queue_positions().get(job.job_id)
-
-        return SpeechJobStatusResponse(
-            job_id=job.job_id,
-            status=job.status,
-            source=job.source,
-            voice=job.voice,
-            voice_label=job.voice_label or job.voice,
-            text_preview=job.text_preview,
-            response_format=job.response_format,
-            with_timings=job.with_timings,
-            queue_position=queue_pos if job.status == "queued" else None,
-            error=job.error,
-            error_status=job.error_status,
-            created_at=job.created_at,
-            started_at=job.started_at,
-            finished_at=job.finished_at,
-            stage=stage,
-            detail=detail,
-            progress=progress,
-            elapsed_seconds=elapsed_seconds,
-            chunks=chunks,
-            result=res,
-        )
-
-    def _list_jobs_response(
-        *,
-        root_path: str = "",
-        public_base_url: str = "",
-        url_prefix: str = "/admin",
-        include_recent: bool = True,
-    ) -> JobListResponse:
-        q_pos = _queue_positions()
-        running_jobs = [
-            job for job in speech_jobs.values() if job.status in ("running", "cancelling")
-        ]
-        queued_jobs = [job for job in speech_jobs.values() if job.status == "queued"]
-        active = [
-            _job_to_response(
-                job,
-                root_path=root_path,
-                public_base_url=public_base_url,
-                url_prefix=url_prefix,
-                queue_pos=q_pos.get(job.job_id),
-            )
-            for job in (*running_jobs, *queued_jobs)
-        ]
-        recent: list[SpeechJobStatusResponse] = []
-        if include_recent:
-            terminal = [
-                job
-                for job in speech_jobs.values()
-                if job.status in ("done", "error", "cancelled")
-            ]
-            for job in reversed(terminal[-10:]):
-                recent.append(
-                    _job_to_response(
-                        job,
-                        root_path=root_path,
-                        public_base_url=public_base_url,
-                        url_prefix=url_prefix,
-                    )
-                )
-        return JobListResponse(
-            active=active,
-            recent=recent,
-            running_count=len(running_jobs),
-            queued_count=len(queued_jobs),
-        )
-
-    def _cancel_speech_job(job_id: str) -> _SpeechJob | None:
-        job = speech_jobs.get(job_id)
-        if job is None:
-            return None
-        if job.status in ("done", "error", "cancelled"):
-            return job
-        job.cancel_event.set()
-        job.cancel_async_event.set()
-        if job.status == "queued":
-            job.status = "cancelled"
-            job.error = "Cancelled by user."
-            job.error_status = 499
-            job.finished_at = datetime.now(timezone.utc).isoformat()
-            mgr.log_event(
-                f"Cancelled queued job ({job.source} · {job.voice_label or job.voice})",
-                stage="idle",
-            )
-            _prune_finished_jobs()
-        elif job.status == "running":
-            job.status = "cancelling"
-            mgr.log_event(
-                f"Cancelling active job ({job.source} · {job.voice_label or job.voice})",
-                stage=mgr.status().stage,
-            )
-        return job
-
-    @asynccontextmanager
-    async def _track_sync_job(
-        req: SpeechRequest,
-        *,
-        source: HistorySource,
-        with_timings: bool = False,
-    ) -> AsyncIterator[_SpeechJob]:
-        job_id = uuid.uuid4().hex[:16]
-        job = _SpeechJob(
-            job_id=job_id,
-            status="queued",
-            source=source,
-            voice=req.voice,
-            voice_label=_resolve_job_voice_label(req.voice),
-            text_preview=_make_text_preview(req.input),
-            response_format=req.response_format,
-            with_timings=with_timings,
-            full_text=req.input,
-            gender=req.gender,
-            language=req.language,
-            instructions=req.instructions,
-            created_at=datetime.now(timezone.utc).isoformat(),
-            is_sync=True,
-        )
-        speech_jobs[job_id] = job
-        job.chunk_callbacks = _make_chunk_callbacks(job)
-        try:
-            yield job
-            if job.status not in ("done", "error", "cancelled"):
-                job.status = "done"
-        except SynthesisCancelledError:
-            job.status = "cancelled"
-            job.error = "Cancelled by user."
-            job.error_status = 499
-            raise
-        except asyncio.CancelledError:
-            if job.cancel_event.is_set():
-                job.status = "cancelled"
-                job.error = "Cancelled by user."
-                job.error_status = 499
-            else:
-                job.status = "error"
-                job.error = "Request cancelled."
-                job.error_status = 499
-            raise
-        except Exception as exc:
-            job.status = "error"
-            job.error = str(exc) or "Speech synthesis failed."
-            raise
-        finally:
-            _clear_job_chunks(job)
-            if job.finished_at is None:
-                job.finished_at = datetime.now(timezone.utc).isoformat()
-            _prune_finished_jobs()
-
-    def _record_job_history(
-        req: SpeechJobRequest,
-        *,
-        source: HistorySource = "studio",
-        voice: str,
-        audio_bytes: bytes,
-        audio_format: str,
-        duration_sec: float,
-        sample_rate: int,
-        language: str,
-        timings_payload: dict | None = None,
-        speaker_similarity: float | None = None,
-        generation_time_sec: float | None = None,
-        chunk_count: int = 1,
-        request_params: dict | None = None,
-    ) -> str | None:
-        should_save = (
-            (req.save_history is not False)
-            if source == "studio"
-            else (
-                req.save_history
-                if req.save_history is not None
-                else cfg.record_external_history
-            )
-        )
-        if not should_save:
-            return None
-        is_vd = req.voice.strip().lower() in ("voice-design", "__voice_design__")
-        resolved_gender = req.gender
-        if is_vd:
-            voice_label = "VoiceDesign"
-        else:
-            try:
-                p = reg.get_profile(voice)
-                voice_label = p.display_name or p.name
-                if resolved_gender is None:
-                    resolved_gender = p.gender
-            except VoiceNotFoundError:
-                voice_label = voice
-        item = hist_store.add_entry(
-            source=source,
-            voice=voice,
-            voice_label=voice_label,
-            is_voice_design=is_vd,
-            voice_design_engine=None,
-            gender=resolved_gender,
-            language=language,
-            instructions=req.instructions,
-            text=req.input,
-            response_format=audio_format,
-            duration_sec=duration_sec,
-            sample_rate=sample_rate,
-            audio_bytes=audio_bytes,
-            timings_payload=timings_payload,
-            speaker_similarity=speaker_similarity,
-            generation_time_sec=generation_time_sec,
-            chunk_count=chunk_count,
-            request_params=request_params,
-        )
-        return item.id
-
-    async def _run_speech_job(
-        job: _SpeechJob,
-        req: SpeechJobRequest,
-        *,
-        source: HistorySource = "studio",
-    ) -> None:
-        def _on_acquire() -> None:
-            if not job.cancel_event.is_set():
-                job.status = "running"
-                job.started_at = datetime.now(timezone.utc).isoformat()
-
-        chunk_callbacks = _make_chunk_callbacks(job)
-        try:
-            if req.with_timings:
-                resp = await eng.synthesize_with_timings(
-                    req,
-                    cancel_event=job.cancel_event,
-                    cancel_waiter=job.cancel_async_event,
-                    on_acquire=_on_acquire,
-                    chunk_callbacks=chunk_callbacks,
-                )
-                audio_bytes = base64.b64decode(resp.audio_base64)
-                timings_payload = {
-                    "voice": resp.voice,
-                    "language": resp.language,
-                    "duration_sec": resp.duration_sec,
-                    "sample_rate": resp.sample_rate,
-                    "text": resp.text,
-                    "words": [w.model_dump() for w in resp.words],
-                }
-                hist_id = _record_job_history(
-                    req,
-                    source=source,
-                    voice=resp.voice,
-                    audio_bytes=audio_bytes,
-                    audio_format=resp.format,
-                    duration_sec=resp.duration_sec,
-                    sample_rate=resp.sample_rate,
-                    language=resp.language,
-                    timings_payload=timings_payload,
-                    speaker_similarity=resp.speaker_similarity,
-                    generation_time_sec=resp.generation_time_sec,
-                    chunk_count=resp.chunk_count,
-                    request_params=resp.request_params,
-                )
-                job.audio_bytes = None if hist_id else audio_bytes
-                job.timings_payload = timings_payload
-                job.result = SpeechJobResult(
-                    voice=resp.voice,
-                    language=resp.language,
-                    format=resp.format,
-                    sample_rate=resp.sample_rate,
-                    duration_sec=resp.duration_sec,
-                    text=resp.text,
-                    history_id=hist_id,
-                    speaker_similarity=resp.speaker_similarity,
-                    chunk_count=resp.chunk_count,
-                    generation_time_sec=resp.generation_time_sec,
-                    words=resp.words,
-                )
-            else:
-                synth = await eng.synthesize(
-                    req,
-                    cancel_event=job.cancel_event,
-                    cancel_waiter=job.cancel_async_event,
-                    on_acquire=_on_acquire,
-                    chunk_callbacks=chunk_callbacks,
-                )
-                hist_id = _record_job_history(
-                    req,
-                    source=source,
-                    voice=synth.voice,
-                    audio_bytes=synth.encoded_bytes,
-                    audio_format=synth.audio_format,
-                    duration_sec=synth.duration_sec,
-                    sample_rate=synth.sample_rate,
-                    language=synth.language,
-                    speaker_similarity=synth.speaker_similarity,
-                    generation_time_sec=synth.generation_time_sec,
-                    chunk_count=synth.chunk_count,
-                    request_params=synth.request_params,
-                )
-                job.audio_bytes = None if hist_id else synth.encoded_bytes
-                job.result = SpeechJobResult(
-                    voice=synth.voice,
-                    language=synth.language,
-                    format=synth.audio_format,
-                    sample_rate=synth.sample_rate,
-                    duration_sec=synth.duration_sec,
-                    text=req.input,
-                    history_id=hist_id,
-                    speaker_similarity=synth.speaker_similarity,
-                    chunk_count=synth.chunk_count,
-                    generation_time_sec=synth.generation_time_sec,
-                )
-            job.status = "done"
-        except SynthesisCancelledError:
-            job.status = "cancelled"
-            job.error = "Cancelled by user."
-            job.error_status = 499
-        except asyncio.CancelledError:
-            if job.cancel_event.is_set():
-                job.status = "cancelled"
-                job.error = "Cancelled by user."
-                job.error_status = 499
-            else:
-                job.status = "error"
-                job.error = "Speech synthesis interrupted."
-                job.error_status = 499
-        except VoiceNotFoundError as exc:
-            job.status = "error"
-            job.error = str(exc)
-            job.error_status = status.HTTP_404_NOT_FOUND
-        except VoiceConfigurationError as exc:
-            job.status = "error"
-            job.error = str(exc)
-            job.error_status = status.HTTP_400_BAD_REQUEST
-        except AudioProcessingError as exc:
-            job.status = "error"
-            job.error = str(exc)
-            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
-        except Exception as exc:
-            job.status = "error"
-            job.error = str(exc) or "Speech synthesis failed."
-            job.error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
-        finally:
-            _clear_job_chunks(job)
-            job.finished_at = datetime.now(timezone.utc).isoformat()
-            _prune_finished_jobs()
-
-    def _start_speech_job(
-        payload: SpeechJobRequest,
-        *,
-        source: HistorySource = "studio",
-    ) -> _SpeechJob:
-        job_id = uuid.uuid4().hex[:16]
-        job = _SpeechJob(
-            job_id=job_id,
-            status="queued",
-            source=source,
-            voice=payload.voice,
-            voice_label=_resolve_job_voice_label(payload.voice),
-            text_preview=_make_text_preview(payload.input),
-            response_format=payload.response_format,
-            with_timings=payload.with_timings,
-            full_text=payload.input,
-            gender=payload.gender,
-            language=payload.language,
-            instructions=payload.instructions,
-            created_at=datetime.now(timezone.utc).isoformat(),
-        )
-        speech_jobs[job_id] = job
-        job.task = asyncio.create_task(_run_speech_job(job, payload, source=source))
-        return job
-
-    def _register_temp_audio_job(
-        *,
-        voice: str,
-        language: str,
-        audio_format: AudioFormat,
-        sample_rate: int,
-        duration_sec: float,
-        text: str,
-        audio_bytes: bytes,
-        timings_payload: dict | None = None,
-        speaker_similarity: float | None = None,
-        chunk_count: int = 1,
-        generation_time_sec: float | None = None,
-        words: list | None = None,
-        gender: VoiceGender | None = None,
-        instructions: str | None = None,
-    ) -> str:
-        job_id = uuid.uuid4().hex[:16]
-        now_iso = datetime.now(timezone.utc).isoformat()
-        job = _SpeechJob(
-            job_id=job_id,
-            status="done",
-            created_at=now_iso,
-            finished_at=now_iso,
-            full_text=text,
-            gender=gender,
-            language=language,
-            instructions=instructions,
-            response_format=audio_format,
-            audio_bytes=audio_bytes,
-            timings_payload=timings_payload,
-            result=SpeechJobResult(
-                voice=voice,
-                language=language,
-                format=audio_format,
-                sample_rate=sample_rate,
-                duration_sec=duration_sec,
-                text=text,
-                history_id=None,
-                speaker_similarity=speaker_similarity,
-                chunk_count=chunk_count,
-                generation_time_sec=generation_time_sec,
-                words=words,
-            ),
-        )
-        speech_jobs[job_id] = job
-        _prune_finished_jobs()
-        return job_id
-
-    def _resolve_generation_audio(
-        source_job_id: str | None = None,
-        source_history_id: str | None = None,
-    ) -> tuple[bytes, str, dict[str, Any]]:
-        clean_job = source_job_id.strip() if source_job_id and source_job_id.strip() else None
-        clean_hist = source_history_id.strip() if source_history_id and source_history_id.strip() else None
-        if not clean_job and not clean_hist:
-            raise VoiceConfigurationError(
-                "Either 'source_job_id' or 'source_history_id' is required."
-            )
-
-        if clean_job:
-            job = speech_jobs.get(clean_job)
-            if job is None:
-                raise VoiceNotFoundError(f"Speech job '{clean_job}' not found.")
-            if job.status != "done" or job.result is None:
-                raise VoiceConfigurationError(
-                    f"Speech job '{clean_job}' is not completed (status={job.status})."
-                )
-            raw_bytes: bytes | None = job.audio_bytes
-            if raw_bytes is None and job.result.history_id:
-                hist_path = hist_store.get_audio_path(job.result.history_id)
-                if hist_path is not None:
-                    raw_bytes = hist_path.read_bytes()
-            if raw_bytes is None:
-                raise VoiceNotFoundError(f"Audio for speech job '{clean_job}' is no longer available.")
-            resolved_gender = job.gender
-            if resolved_gender is None and job.result.voice:
-                try:
-                    resolved_gender = reg.get_profile(job.result.voice).gender
-                except VoiceNotFoundError:
-                    pass
-            return (
-                raw_bytes,
-                f"job.{job.result.format}",
-                {
-                    "text": job.result.text or job.full_text,
-                    "language": job.result.language or job.language or cfg.default_language,
-                    "gender": resolved_gender,
-                    "instructions": job.instructions,
-                },
-            )
-
-        assert clean_hist is not None
-        item = hist_store.get_item(clean_hist)
-        hist_path = hist_store.get_audio_path(clean_hist)
-        if item is None or hist_path is None:
-            raise VoiceNotFoundError(f"History item '{clean_hist}' not found.")
-        return (
-            hist_path.read_bytes(),
-            hist_path.name,
-            {
-                "text": item.text,
-                "language": item.language or cfg.default_language,
-                "gender": item.gender,
-                "instructions": item.instructions,
-            },
-        )
 
     def _build_presets_response() -> SynthesisPresetsResponse:
         return SynthesisPresetsResponse(
@@ -981,36 +333,36 @@ def create_app(
         reg=reg,
         eng=eng,
         hist_store=hist_store,
-        start_job_fn=lambda req: _start_speech_job(req, source="mcp"),
-        register_temp_audio_fn=_register_temp_audio_job,
+        start_job_fn=lambda req: job_store.start_job(req, source="mcp"),
+        register_temp_audio_fn=job_store.register_temp_audio,
         get_job_response_fn=lambda jid: (
-            _job_to_response(
-                speech_jobs[jid],
+            job_store.to_response(
+                found_job,
                 public_base_url=_mcp_base_url_var.get(),
                 url_prefix="/v1",
             )
-            if jid in speech_jobs
+            if (found_job := job_store.get(jid)) is not None
             else None
         ),
-        list_jobs_fn=lambda include_recent=False: _list_jobs_response(
+        list_jobs_fn=lambda include_recent=False: job_store.list_response(
             public_base_url=_mcp_base_url_var.get(),
             url_prefix="/v1",
             include_recent=include_recent,
         ),
         cancel_job_fn=lambda jid: (
-            _job_to_response(
+            job_store.to_response(
                 cancelled,
                 public_base_url=_mcp_base_url_var.get(),
                 url_prefix="/v1",
             )
-            if (cancelled := _cancel_speech_job(jid)) is not None
+            if (cancelled := job_store.cancel_job(jid)) is not None
             else None
         ),
-        track_sync_job_fn=lambda req, with_timings=False: _track_sync_job(
+        track_sync_job_fn=lambda req, with_timings=False: job_store.track_sync_job(
             req, source="mcp", with_timings=with_timings
         ),
         get_presets_fn=_build_presets_response,
-        resolve_generation_audio_fn=_resolve_generation_audio,
+        resolve_generation_audio_fn=job_store.resolve_generation_audio,
         get_base_url=lambda: _mcp_base_url_var.get(),
     )
 
@@ -1021,11 +373,7 @@ def create_app(
             async with mcp_server.session_manager.run():
                 yield
         finally:
-            pending_tasks = [
-                job.task
-                for job in speech_jobs.values()
-                if job.task is not None and not job.task.done()
-            ]
+            pending_tasks = job_store.pending_tasks()
             for task in pending_tasks:
                 task.cancel()
             if pending_tasks:
@@ -1599,7 +947,7 @@ def create_app(
     )
     async def create_speech(request: SpeechRequest) -> Response:
         try:
-            async with _track_sync_job(request, source="api", with_timings=False) as job:
+            async with job_store.track_sync_job(request, source="api", with_timings=False) as job:
                 def _on_acquire() -> None:
                     if not job.cancel_event.is_set():
                         job.status = "running"
@@ -1679,7 +1027,7 @@ def create_app(
         request: SpeechWithTimingsRequest,
     ) -> SpeechWithTimingsResponse:
         try:
-            async with _track_sync_job(request, source="api", with_timings=True) as job:
+            async with job_store.track_sync_job(request, source="api", with_timings=True) as job:
                 def _on_acquire() -> None:
                     if not job.cancel_event.is_set():
                         job.status = "running"
@@ -1744,7 +1092,7 @@ def create_app(
         return resp.model_copy(update={"job_id": job.job_id, "history_id": hist_id})
 
     def _get_job_audio_response(job_id: str):
-        job = speech_jobs.get(job_id)
+        job = job_store.get(job_id)
         if job is None or job.status != "done" or job.result is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.")
         if job.audio_bytes is not None:
@@ -1764,7 +1112,7 @@ def create_app(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job audio not found.")
 
     def _get_job_chunk_audio_response(job_id: str, chunk_index: int):
-        job = speech_jobs.get(job_id)
+        job = job_store.get(job_id)
         if job is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -1784,7 +1132,7 @@ def create_app(
         )
 
     def _get_job_timings_payload(job_id: str) -> dict:
-        job = speech_jobs.get(job_id)
+        job = job_store.get(job_id)
         if job is None or job.status != "done" or job.timings_payload is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job timings not found.")
         return job.timings_payload
@@ -1799,7 +1147,7 @@ def create_app(
         request: Request,
         include_recent: bool = Query(default=False),
     ) -> JobListResponse:
-        return _list_jobs_response(
+        return job_store.list_response(
             root_path=_request_root_path(request),
             url_prefix="/v1",
             include_recent=include_recent,
@@ -1816,8 +1164,8 @@ def create_app(
         request: Request,
         payload: SpeechJobRequest,
     ) -> SpeechJobStatusResponse:
-        job = _start_speech_job(payload, source="api")
-        return _job_to_response(
+        job = job_store.start_job(payload, source="api")
+        return job_store.to_response(
             job,
             root_path=_request_root_path(request),
             url_prefix="/v1",
@@ -1833,10 +1181,10 @@ def create_app(
         request: Request,
         job_id: str,
     ) -> SpeechJobStatusResponse:
-        job = speech_jobs.get(job_id)
+        job = job_store.get(job_id)
         if job is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
-        return _job_to_response(
+        return job_store.to_response(
             job,
             root_path=_request_root_path(request),
             url_prefix="/v1",
@@ -1868,10 +1216,10 @@ def create_app(
         request: Request,
         job_id: str,
     ) -> SpeechJobStatusResponse:
-        job = _cancel_speech_job(job_id)
+        job = job_store.cancel_job(job_id)
         if job is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
-        return _job_to_response(
+        return job_store.to_response(
             job,
             root_path=_request_root_path(request),
             url_prefix="/v1",
@@ -1898,7 +1246,7 @@ def create_app(
         request: Request,
         include_recent: bool = Query(default=False),
     ) -> JobListResponse:
-        return _list_jobs_response(
+        return job_store.list_response(
             root_path=_request_root_path(request),
             url_prefix="/admin",
             include_recent=include_recent,
@@ -1914,8 +1262,8 @@ def create_app(
         request: Request,
         payload: SpeechJobRequest,
     ) -> SpeechJobStatusResponse:
-        job = _start_speech_job(payload, source="studio")
-        return _job_to_response(
+        job = job_store.start_job(payload, source="studio")
+        return job_store.to_response(
             job,
             root_path=_request_root_path(request),
             url_prefix="/admin",
@@ -1930,10 +1278,10 @@ def create_app(
         request: Request,
         job_id: str,
     ) -> SpeechJobStatusResponse:
-        job = speech_jobs.get(job_id)
+        job = job_store.get(job_id)
         if job is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
-        return _job_to_response(
+        return job_store.to_response(
             job,
             root_path=_request_root_path(request),
             url_prefix="/admin",
@@ -1948,10 +1296,10 @@ def create_app(
         request: Request,
         job_id: str,
     ) -> SpeechJobStatusResponse:
-        job = _cancel_speech_job(job_id)
+        job = job_store.cancel_job(job_id)
         if job is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
-        return _job_to_response(
+        return job_store.to_response(
             job,
             root_path=_request_root_path(request),
             url_prefix="/admin",
@@ -2498,8 +1846,10 @@ def create_app(
         request: Request,
     ) -> VoiceInfo:
         try:
-            raw_bytes, filename, meta = _resolve_generation_audio(
-                payload.source_job_id, payload.source_history_id
+            raw_bytes, filename, meta = await asyncio.to_thread(
+                job_store.resolve_generation_audio,
+                source_job_id=payload.source_job_id,
+                source_history_id=payload.source_history_id,
             )
             eff_language = (
                 payload.language.strip()
