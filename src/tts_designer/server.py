@@ -10,11 +10,13 @@ import io
 import json
 import re
 import shutil
+import threading
 import uuid
 import zipfile
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -35,7 +37,7 @@ from tts_designer.audio import (
 )
 from tts_designer.config import Settings, get_settings, normalize_root_path
 from tts_designer.db import AppDatabase
-from tts_designer.engine import TTSEngine
+from tts_designer.engine import SynthesisCancelledError, TTSEngine
 from tts_designer.history import HistorySource, HistoryStore
 from tts_designer.manager import ModelManager
 from tts_designer.mcp_server import create_embedded_mcp_server
@@ -54,6 +56,7 @@ from tts_designer.schemas import (
     AvatarUploadResponse,
     HealthResponse,
     HistoryListResponse,
+    JobListResponse,
     ModelCard,
     ModelsResponse,
     RefAudioUploadResponse,
@@ -61,6 +64,7 @@ from tts_designer.schemas import (
     RuntimeSettingsUpdateRequest,
     SpeechJobRequest,
     SpeechJobResult,
+    SpeechJobStatus,
     SpeechJobStatusResponse,
     SpeechRequest,
     SpeechWithTimingsRequest,
@@ -242,8 +246,15 @@ def create_app(
     @dataclass
     class _SpeechJob:
         job_id: str
-        status: Literal["queued", "running", "done", "error"]
+        status: SpeechJobStatus
         created_at: str
+        source: HistorySource = "studio"
+        voice: str = ""
+        voice_label: str = ""
+        text_preview: str = ""
+        response_format: str = "mp3"
+        with_timings: bool = False
+        started_at: str | None = None
         finished_at: str | None = None
         error: str | None = None
         error_status: int | None = None
@@ -251,19 +262,46 @@ def create_app(
         audio_bytes: bytes | None = None
         timings_payload: dict | None = None
         task: asyncio.Task[None] | None = None
+        cancel_event: threading.Event = field(default_factory=threading.Event)
+        cancel_async_event: asyncio.Event = field(default_factory=asyncio.Event)
+        is_sync: bool = False
 
     speech_jobs: dict[str, _SpeechJob] = {}
     _mcp_base_url_var: ContextVar[str] = ContextVar("tts_designer_mcp_base_url", default="")
+
+    def _resolve_job_voice_label(voice: str) -> str:
+        if voice.strip().lower() in ("voice-design", "__voice_design__"):
+            return "VoiceDesign"
+        try:
+            p = reg.get_profile(voice)
+            return p.display_name or p.name
+        except VoiceNotFoundError:
+            return voice
+
+    def _make_text_preview(text: str, max_len: int = 120) -> str:
+        cleaned = " ".join(str(text or "").split())
+        if len(cleaned) <= max_len:
+            return cleaned
+        return cleaned[: max_len - 1].rstrip() + "…"
 
     def _prune_finished_jobs() -> None:
         finished = [
             jid
             for jid, job in speech_jobs.items()
-            if job.status in ("done", "error")
+            if job.status in ("done", "error", "cancelled")
         ]
         while len(finished) > 32:
             oldest = finished.pop(0)
             speech_jobs.pop(oldest, None)
+
+    def _queue_positions() -> dict[str, int]:
+        pos: dict[str, int] = {}
+        idx = 1
+        for jid, job in speech_jobs.items():
+            if job.status == "queued":
+                pos[jid] = idx
+                idx += 1
+        return pos
 
     def _job_to_response(
         job: _SpeechJob,
@@ -271,6 +309,7 @@ def create_app(
         root_path: str = "",
         public_base_url: str = "",
         url_prefix: str = "/admin",
+        queue_pos: int | None = None,
     ) -> SpeechJobStatusResponse:
         base = public_base_url.rstrip("/") if public_base_url else root_path
         res = job.result
@@ -286,19 +325,29 @@ def create_app(
         detail: str | None = None
         progress: float | None = None
         elapsed_seconds: float | None = None
-        if job.status == "running":
+        if job.status in ("running", "cancelling"):
             st = mgr.status()
             stage = st.stage
             detail = st.detail
             progress = st.progress
             elapsed_seconds = st.elapsed_seconds
+        elif job.status == "queued" and queue_pos is None:
+            queue_pos = _queue_positions().get(job.job_id)
 
         return SpeechJobStatusResponse(
             job_id=job.job_id,
             status=job.status,
+            source=job.source,
+            voice=job.voice,
+            voice_label=job.voice_label or job.voice,
+            text_preview=job.text_preview,
+            response_format=job.response_format,
+            with_timings=job.with_timings,
+            queue_position=queue_pos if job.status == "queued" else None,
             error=job.error,
             error_status=job.error_status,
             created_at=job.created_at,
+            started_at=job.started_at,
             finished_at=job.finished_at,
             stage=stage,
             detail=detail,
@@ -306,6 +355,126 @@ def create_app(
             elapsed_seconds=elapsed_seconds,
             result=res,
         )
+
+    def _list_jobs_response(
+        *,
+        root_path: str = "",
+        public_base_url: str = "",
+        url_prefix: str = "/admin",
+        include_recent: bool = True,
+    ) -> JobListResponse:
+        q_pos = _queue_positions()
+        running_jobs = [
+            job for job in speech_jobs.values() if job.status in ("running", "cancelling")
+        ]
+        queued_jobs = [job for job in speech_jobs.values() if job.status == "queued"]
+        active = [
+            _job_to_response(
+                job,
+                root_path=root_path,
+                public_base_url=public_base_url,
+                url_prefix=url_prefix,
+                queue_pos=q_pos.get(job.job_id),
+            )
+            for job in (*running_jobs, *queued_jobs)
+        ]
+        recent: list[SpeechJobStatusResponse] = []
+        if include_recent:
+            terminal = [
+                job
+                for job in speech_jobs.values()
+                if job.status in ("done", "error", "cancelled")
+            ]
+            for job in reversed(terminal[-10:]):
+                recent.append(
+                    _job_to_response(
+                        job,
+                        root_path=root_path,
+                        public_base_url=public_base_url,
+                        url_prefix=url_prefix,
+                    )
+                )
+        return JobListResponse(
+            active=active,
+            recent=recent,
+            running_count=len(running_jobs),
+            queued_count=len(queued_jobs),
+        )
+
+    def _cancel_speech_job(job_id: str) -> _SpeechJob | None:
+        job = speech_jobs.get(job_id)
+        if job is None:
+            return None
+        if job.status in ("done", "error", "cancelled"):
+            return job
+        job.cancel_event.set()
+        job.cancel_async_event.set()
+        if job.status == "queued":
+            job.status = "cancelled"
+            job.error = "Cancelled by user."
+            job.error_status = 499
+            job.finished_at = datetime.now(timezone.utc).isoformat()
+            mgr.log_event(
+                f"Cancelled queued job ({job.source} · {job.voice_label or job.voice})",
+                stage="idle",
+            )
+            _prune_finished_jobs()
+        elif job.status == "running":
+            job.status = "cancelling"
+            mgr.log_event(
+                f"Cancelling active job ({job.source} · {job.voice_label or job.voice})",
+                stage=mgr.status().stage,
+            )
+        return job
+
+    @asynccontextmanager
+    async def _track_sync_job(
+        req: SpeechRequest,
+        *,
+        source: HistorySource,
+        with_timings: bool = False,
+    ) -> AsyncIterator[_SpeechJob]:
+        job_id = uuid.uuid4().hex[:16]
+        job = _SpeechJob(
+            job_id=job_id,
+            status="queued",
+            source=source,
+            voice=req.voice,
+            voice_label=_resolve_job_voice_label(req.voice),
+            text_preview=_make_text_preview(req.input),
+            response_format=req.response_format,
+            with_timings=with_timings,
+            created_at=datetime.now(timezone.utc).isoformat(),
+            is_sync=True,
+        )
+        speech_jobs[job_id] = job
+        try:
+            yield job
+            if job.status not in ("done", "error", "cancelled"):
+                job.status = "done"
+        except SynthesisCancelledError:
+            job.status = "cancelled"
+            job.error = "Cancelled by user."
+            job.error_status = 499
+            raise
+        except asyncio.CancelledError:
+            if job.cancel_event.is_set():
+                job.status = "cancelled"
+                job.error = "Cancelled by user."
+                job.error_status = 499
+            else:
+                job.status = "error"
+                job.error = "Request cancelled."
+                job.error_status = 499
+            raise
+        except Exception as exc:
+            job.status = "error"
+            job.error = str(exc) or "Speech synthesis failed."
+            raise
+        finally:
+            if job.finished_at is None:
+                job.finished_at = datetime.now(timezone.utc).isoformat()
+            _prune_finished_jobs()
 
     def _record_job_history(
         req: SpeechJobRequest,
@@ -374,10 +543,19 @@ def create_app(
         *,
         source: HistorySource = "studio",
     ) -> None:
-        job.status = "running"
+        def _on_acquire() -> None:
+            if not job.cancel_event.is_set():
+                job.status = "running"
+                job.started_at = datetime.now(timezone.utc).isoformat()
+
         try:
             if req.with_timings:
-                resp = await eng.synthesize_with_timings(req)
+                resp = await eng.synthesize_with_timings(
+                    req,
+                    cancel_event=job.cancel_event,
+                    cancel_waiter=job.cancel_async_event,
+                    on_acquire=_on_acquire,
+                )
                 audio_bytes = base64.b64decode(resp.audio_base64)
                 timings_payload = {
                     "voice": resp.voice,
@@ -418,7 +596,12 @@ def create_app(
                     words=resp.words,
                 )
             else:
-                synth = await eng.synthesize(req)
+                synth = await eng.synthesize(
+                    req,
+                    cancel_event=job.cancel_event,
+                    cancel_waiter=job.cancel_async_event,
+                    on_acquire=_on_acquire,
+                )
                 hist_id = _record_job_history(
                     req,
                     source=source,
@@ -447,6 +630,19 @@ def create_app(
                     generation_time_sec=synth.generation_time_sec,
                 )
             job.status = "done"
+        except SynthesisCancelledError:
+            job.status = "cancelled"
+            job.error = "Cancelled by user."
+            job.error_status = 499
+        except asyncio.CancelledError:
+            if job.cancel_event.is_set():
+                job.status = "cancelled"
+                job.error = "Cancelled by user."
+                job.error_status = 499
+            else:
+                job.status = "error"
+                job.error = "Speech synthesis interrupted."
+                job.error_status = 499
         except VoiceNotFoundError as exc:
             job.status = "error"
             job.error = str(exc)
@@ -476,6 +672,12 @@ def create_app(
         job = _SpeechJob(
             job_id=job_id,
             status="queued",
+            source=source,
+            voice=payload.voice,
+            voice_label=_resolve_job_voice_label(payload.voice),
+            text_preview=_make_text_preview(payload.input),
+            response_format=payload.response_format,
+            with_timings=payload.with_timings,
             created_at=datetime.now(timezone.utc).isoformat(),
         )
         speech_jobs[job_id] = job
@@ -540,6 +742,23 @@ def create_app(
             )
             if jid in speech_jobs
             else None
+        ),
+        list_jobs_fn=lambda include_recent=False: _list_jobs_response(
+            public_base_url=_mcp_base_url_var.get(),
+            url_prefix="/v1",
+            include_recent=include_recent,
+        ),
+        cancel_job_fn=lambda jid: (
+            _job_to_response(
+                cancelled,
+                public_base_url=_mcp_base_url_var.get(),
+                url_prefix="/v1",
+            )
+            if (cancelled := _cancel_speech_job(jid)) is not None
+            else None
+        ),
+        track_sync_job_fn=lambda req, with_timings=False: _track_sync_job(
+            req, source="mcp", with_timings=with_timings
         ),
         get_base_url=lambda: _mcp_base_url_var.get(),
     )
@@ -836,7 +1055,8 @@ def create_app(
             "- OpenAPI JSON: /openapi.json\n"
             "- Swagger UI: /docs\n"
             "- Key endpoints: GET /v1/voices, POST /v1/audio/speech, "
-            "POST /v1/audio/speech-with-timings, POST /v1/unload, GET /v1/status\n"
+            "POST /v1/audio/speech-with-timings, GET /v1/jobs, POST /v1/jobs/{job_id}/cancel, "
+            "POST /v1/unload, GET /v1/status\n"
         )
         return PlainTextResponse(fallback)
 
@@ -1113,7 +1333,20 @@ def create_app(
     )
     async def create_speech(request: SpeechRequest) -> Response:
         try:
-            result = await eng.synthesize(request)
+            async with _track_sync_job(request, source="api", with_timings=False) as job:
+                def _on_acquire() -> None:
+                    if not job.cancel_event.is_set():
+                        job.status = "running"
+                        job.started_at = datetime.now(timezone.utc).isoformat()
+
+                result = await eng.synthesize(
+                    request,
+                    cancel_event=job.cancel_event,
+                    cancel_waiter=job.cancel_async_event,
+                    on_acquire=_on_acquire,
+                )
+        except SynthesisCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
         except VoiceNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
         except VoiceConfigurationError as exc:
@@ -1165,7 +1398,20 @@ def create_app(
         request: SpeechWithTimingsRequest,
     ) -> SpeechWithTimingsResponse:
         try:
-            resp = await eng.synthesize_with_timings(request)
+            async with _track_sync_job(request, source="api", with_timings=True) as job:
+                def _on_acquire() -> None:
+                    if not job.cancel_event.is_set():
+                        job.status = "running"
+                        job.started_at = datetime.now(timezone.utc).isoformat()
+
+                resp = await eng.synthesize_with_timings(
+                    request,
+                    cancel_event=job.cancel_event,
+                    cancel_waiter=job.cancel_async_event,
+                    on_acquire=_on_acquire,
+                )
+        except SynthesisCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
         except VoiceNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
         except VoiceConfigurationError as exc:
@@ -1228,6 +1474,22 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job timings not found.")
         return job.timings_payload
 
+    @application.get(
+        "/v1/jobs",
+        response_model=JobListResponse,
+        tags=["TTS API"],
+        summary="List active (running/queued) and recently finished speech jobs",
+    )
+    async def api_list_speech_jobs(
+        request: Request,
+        include_recent: bool = Query(default=False),
+    ) -> JobListResponse:
+        return _list_jobs_response(
+            root_path=_request_root_path(request),
+            url_prefix="/v1",
+            include_recent=include_recent,
+        )
+
     @application.post(
         "/v1/jobs/speech",
         status_code=status.HTTP_202_ACCEPTED,
@@ -1282,6 +1544,52 @@ def create_app(
         return _get_job_timings_payload(job_id)
 
     @application.post(
+        "/v1/jobs/{job_id}/cancel",
+        response_model=SpeechJobStatusResponse,
+        tags=["TTS API"],
+        summary="Cancel a queued or running speech job",
+    )
+    async def api_cancel_speech_job(
+        request: Request,
+        job_id: str,
+    ) -> SpeechJobStatusResponse:
+        job = _cancel_speech_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+        return _job_to_response(
+            job,
+            root_path=_request_root_path(request),
+            url_prefix="/v1",
+        )
+
+    @application.delete(
+        "/v1/jobs/{job_id}",
+        response_model=SpeechJobStatusResponse,
+        tags=["TTS API"],
+        summary="Cancel a queued or running speech job",
+    )
+    async def api_delete_speech_job(
+        request: Request,
+        job_id: str,
+    ) -> SpeechJobStatusResponse:
+        return await api_cancel_speech_job(request, job_id)
+
+    @application.get(
+        "/admin/jobs",
+        response_model=JobListResponse,
+        include_in_schema=False,
+    )
+    async def admin_list_speech_jobs(
+        request: Request,
+        include_recent: bool = Query(default=False),
+    ) -> JobListResponse:
+        return _list_jobs_response(
+            root_path=_request_root_path(request),
+            url_prefix="/admin",
+            include_recent=include_recent,
+        )
+
+    @application.post(
         "/admin/jobs/speech",
         status_code=status.HTTP_202_ACCEPTED,
         response_model=SpeechJobStatusResponse,
@@ -1315,6 +1623,35 @@ def create_app(
             root_path=_request_root_path(request),
             url_prefix="/admin",
         )
+
+    @application.post(
+        "/admin/jobs/{job_id}/cancel",
+        response_model=SpeechJobStatusResponse,
+        include_in_schema=False,
+    )
+    async def admin_cancel_speech_job(
+        request: Request,
+        job_id: str,
+    ) -> SpeechJobStatusResponse:
+        job = _cancel_speech_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+        return _job_to_response(
+            job,
+            root_path=_request_root_path(request),
+            url_prefix="/admin",
+        )
+
+    @application.delete(
+        "/admin/jobs/{job_id}",
+        response_model=SpeechJobStatusResponse,
+        include_in_schema=False,
+    )
+    async def admin_delete_speech_job(
+        request: Request,
+        job_id: str,
+    ) -> SpeechJobStatusResponse:
+        return await admin_cancel_speech_job(request, job_id)
 
     @application.get(
         "/admin/jobs/{job_id}/audio",

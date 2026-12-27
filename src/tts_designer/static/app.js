@@ -81,6 +81,11 @@ const state = {
     voice_designs: [],
   },
   isGenerating: false,
+  activeJobId: null,
+  activeJobStatus: null,
+  activeJobQueuePos: null,
+  liveJobs: [],
+  lastActiveJobCount: 0,
   lastActivityLogKey: null,
   historyTab: {
     items: [],
@@ -109,6 +114,7 @@ const el = {
 
   tabBtnStudio: document.getElementById("tab-btn-studio"),
   tabBtnHistory: document.getElementById("tab-btn-history"),
+  tabHistoryActiveBadge: document.getElementById("tab-history-active-badge"),
   tabBtnApi: document.getElementById("tab-btn-api"),
   tabBtnSettings: document.getElementById("tab-btn-settings"),
   panelStudio: document.getElementById("panel-studio"),
@@ -116,6 +122,10 @@ const el = {
   panelApi: document.getElementById("panel-api"),
   panelSettings: document.getElementById("panel-settings"),
 
+  histLiveJobs: document.getElementById("hist-live-jobs"),
+  histLiveJobsCounts: document.getElementById("hist-live-jobs-counts"),
+  histLiveJobsList: document.getElementById("hist-live-jobs-list"),
+  btnCancelCurrentJob: document.getElementById("btn-cancel-current-job"),
   histTabTotalBadge: document.getElementById("hist-tab-total-badge"),
   btnHistTabRefresh: document.getElementById("btn-hist-tab-refresh"),
   btnHistTabClear: document.getElementById("btn-hist-tab-clear"),
@@ -597,15 +607,97 @@ function getStageLabel(stage) {
 let pollTimer = null;
 let currentPollMs = 4000;
 
+const ACTIVE_JOB_STORAGE_KEY = "tts-designer:active-job";
+
+function saveActiveJobSession(meta) {
+  try {
+    sessionStorage.setItem(ACTIVE_JOB_STORAGE_KEY, JSON.stringify(meta));
+  } catch (_) {}
+}
+
+function clearActiveJobSession() {
+  try {
+    sessionStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
+  } catch (_) {}
+}
+
+function loadActiveJobSession() {
+  try {
+    const raw = sessionStorage.getItem(ACTIVE_JOB_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && parsed.jobId ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function syncGenerateButtonState() {
+  if (!el.btnGenerate) return;
+  if (state.isGenerating) {
+    el.btnGenerate.disabled = true;
+    el.btnGenerateIcon.innerHTML = ICONS.loader;
+    if (el.btnGenerateLabel) el.btnGenerateLabel.textContent = tr("pg.generating");
+    el.btnGenerate.dataset.tooltip = tr("pg.generating");
+  } else {
+    el.btnGenerate.disabled = false;
+    el.btnGenerateIcon.innerHTML = ICONS.play;
+    if (el.btnGenerateLabel) el.btnGenerateLabel.textContent = tr("pg.generate");
+    el.btnGenerate.dataset.tooltip = "Cmd/Ctrl+Enter";
+  }
+}
+
 function renderProgressPanel(data) {
   const isBusy = Boolean(data.busy) || state.isGenerating;
   el.progressPanel.hidden = !isBusy;
   el.resultCard.hidden = isBusy && el.resultContent.hidden;
+  if (el.btnCancelCurrentJob) {
+    const showCancel = Boolean(state.isGenerating && state.activeJobId);
+    el.btnCancelCurrentJob.hidden = !showCancel;
+    if (showCancel) {
+      const cancelling = state.activeJobStatus === "cancelling";
+      el.btnCancelCurrentJob.disabled = cancelling;
+      el.btnCancelCurrentJob.textContent = cancelling
+        ? tr("result.cancelling")
+        : tr("result.cancelJob");
+    }
+  }
   if (!isBusy) return;
+
+  if (state.isGenerating && state.activeJobStatus === "queued") {
+    el.progressDetail.textContent = tr("liveJobs.queuedWaiting", {
+      pos: state.activeJobQueuePos || 1,
+    });
+    el.progressElapsed.textContent = "-";
+    el.progressBar.removeAttribute("value");
+    el.progressPct.hidden = true;
+    el.stepModel.className = "stage-step";
+    el.stepSynth.className = "stage-step";
+    el.stepWhisper.className = "stage-step";
+    return;
+  }
+
+  if (state.isGenerating && state.activeJobStatus === "cancelling") {
+    el.progressDetail.textContent = tr("liveJobs.cancelRequested");
+    return;
+  }
+
   if (!data.busy && state.isGenerating) return;
 
   const stage = data.stage || "idle";
-  el.progressDetail.textContent = data.detail || getStageLabel(stage);
+  let detailText = data.detail || getStageLabel(stage);
+  if (!state.isGenerating && Array.isArray(state.liveJobs)) {
+    const runningJob = state.liveJobs.find(
+      (j) => j.status === "running" || j.status === "cancelling"
+    );
+    if (runningJob) {
+      const prefix = `[${getSourceLabel(runningJob.source)} · ${runningJob.voice_label || runningJob.voice}]`;
+      if (!detailText.startsWith("[")) {
+        detailText = `${prefix} ${detailText}`;
+      }
+    }
+  }
+  el.progressDetail.textContent = detailText;
   el.progressElapsed.textContent =
     data.elapsed_seconds != null ? `${Number(data.elapsed_seconds).toFixed(1)}s` : "0.0s";
 
@@ -735,10 +827,14 @@ async function refreshHealth() {
       : tr("status.idlePrefix", { text: idleText });
 
     renderProgressPanel(data);
+    const hasActive = Boolean(data.busy) || Number(data.queued_requests || 0) > 0;
+    if (hasActive || state.liveJobs.length > 0) {
+      await loadLiveJobs();
+    }
     if (data.busy || currentPollMs < 1500) {
       await refreshActivity();
     }
-    scheduleNextPoll(data.busy ? 750 : 4000);
+    scheduleNextPoll(hasActive ? 750 : 4000);
   } catch (_) {
     el.healthDot.className = "dot is-err";
     el.healthText.textContent = tr("status.disconnected");
@@ -2071,8 +2167,163 @@ function clearGenerationResult() {
   renderHistoryList();
 }
 
+async function trackStudioJob(initialJob, meta, { autoplay = true } = {}) {
+  let job = initialJob;
+  state.isGenerating = true;
+  state.activeJobId = job.job_id;
+  state.activeJobStatus = job.status || "queued";
+  state.activeJobQueuePos = job.queue_position ?? null;
+  syncGenerateButtonState();
+  saveActiveJobSession({ jobId: job.job_id, ...meta });
+
+  setResultDrawerOpen(true);
+  renderProgressPanel({
+    busy: true,
+    stage: job.stage || "preparing",
+    detail: job.detail || tr("stage.preparing"),
+    elapsed_seconds: job.elapsed_seconds ?? 0,
+    progress: job.progress ?? null,
+  });
+  scheduleNextPoll(500);
+
+  try {
+    let consecutivePollErrors = 0;
+
+    while (job.status === "queued" || job.status === "running" || job.status === "cancelling") {
+      state.activeJobStatus = job.status;
+      state.activeJobQueuePos = job.queue_position ?? null;
+      if (job.status === "queued" || job.status === "cancelling") {
+        renderProgressPanel({ busy: true, stage: job.stage || "idle", detail: job.detail });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      try {
+        const pollResp = await apiFetch(`admin/jobs/${encodeURIComponent(job.job_id)}`);
+        job = await pollResp.json();
+        consecutivePollErrors = 0;
+      } catch (pollErr) {
+        if (pollErr && /not found|404/i.test(String(pollErr.message || ""))) {
+          return;
+        }
+        consecutivePollErrors += 1;
+        if (consecutivePollErrors > 5) throw pollErr;
+      }
+    }
+
+    state.activeJobStatus = job.status;
+    state.activeJobQueuePos = null;
+
+    if (job.status === "cancelled") {
+      showToast(tr("liveJobs.cancelled"));
+      return;
+    }
+
+    if (job.status === "error" || !job.result) {
+      throw new Error(job.error || tr("common.requestFailed", { status: job.error_status || 500 }));
+    }
+
+    const res = job.result;
+    const fmt = res.format || meta.fmt || "mp3";
+    const audioResp = await apiFetch(`admin/jobs/${encodeURIComponent(job.job_id)}/audio`);
+    const blob = await audioResp.blob();
+
+    state.lastAudioUrl = URL.createObjectURL(blob);
+    state.lastGeneratedBlob = blob;
+    state.lastGeneratedText = meta.input ?? res.text ?? "";
+    state.lastGeneratedLanguage = res.language || meta.language || "Korean";
+    state.lastGeneratedGender = meta.isDesign
+      ? meta.gender || ""
+      : state.voices.find((v) => v.name === res.voice)?.gender || "";
+    state.lastGeneratedFormat = fmt;
+    state.lastGeneratedInstructions = meta.instructions || "";
+    state.lastGeneratedSourceLabel = meta.isDesign
+      ? "VoiceDesign"
+      : state.voices.find((v) => v.name === res.voice)?.display_name || res.voice;
+    state.activeHistoryId = res.history_id || null;
+
+    if (meta.withTimings) {
+      state.lastTimingsPayload = {
+        voice: res.voice,
+        language: res.language,
+        duration_sec: res.duration_sec,
+        sample_rate: res.sample_rate,
+        text: res.text,
+        words: res.words || [],
+      };
+      el.btnDownloadTimings.hidden = false;
+      el.timingsSection.hidden = false;
+      renderWordTokens(res.words || []);
+    } else {
+      state.lastTimingsPayload = null;
+      el.btnDownloadTimings.hidden = true;
+      el.timingsSection.hidden = true;
+    }
+
+    el.audioPlayer.src = state.lastAudioUrl;
+    el.btnDownloadAudio.href = state.lastAudioUrl;
+    el.btnDownloadAudio.download = `tts-${res.voice}.${fmt}`;
+    el.btnSaveAsClone.hidden = false;
+    renderResultMeta([
+      tr("result.voiceBadge", { voice: res.voice }),
+      `${fmt.toUpperCase()} · ${Number(res.duration_sec).toFixed(2)}s · ${res.sample_rate} Hz`,
+      res.generation_time_sec != null
+        ? tr("historyTab.genTimeBadge", { sec: Number(res.generation_time_sec).toFixed(1) })
+        : null,
+      (res.chunk_count || 1) > 1
+        ? tr("historyTab.chunksBadge", { count: res.chunk_count })
+        : null,
+      buildSimilarityBadge(res.speaker_similarity),
+    ]);
+
+    el.resultCard.hidden = false;
+    el.resultEmpty.hidden = true;
+    el.resultContent.hidden = false;
+    stopReferenceAudio();
+    if (autoplay) {
+      el.audioPlayer.play().catch(() => {});
+    }
+    loadHistory();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    clearActiveJobSession();
+    state.isGenerating = false;
+    state.activeJobId = null;
+    state.activeJobStatus = null;
+    state.activeJobQueuePos = null;
+    if (el.btnCancelCurrentJob) {
+      el.btnCancelCurrentJob.hidden = true;
+      el.btnCancelCurrentJob.disabled = false;
+      el.btnCancelCurrentJob.textContent = tr("result.cancelJob");
+    }
+    syncGenerateButtonState();
+    await refreshHealth();
+    await refreshActivity();
+  }
+}
+
+async function resumeActiveJobIfAny() {
+  const saved = loadActiveJobSession();
+  if (!saved || !saved.jobId || state.isGenerating) return;
+  try {
+    const resp = await fetch(appUrl(`admin/jobs/${encodeURIComponent(saved.jobId)}`));
+    if (!resp.ok) {
+      clearActiveJobSession();
+      return;
+    }
+    const job = await resp.json();
+    if (job.status === "queued" || job.status === "running" || job.status === "cancelling") {
+      await trackStudioJob(job, saved, { autoplay: false });
+    } else {
+      clearActiveJobSession();
+    }
+  } catch (_) {
+    clearActiveJobSession();
+  }
+}
+
 async function handleGenerateSubmit(e) {
   e.preventDefault();
+  if (state.isGenerating) return;
   if (!el.ttsForm.reportValidity()) return;
 
   const isDesign = state.playgroundMode === "design";
@@ -2113,21 +2364,10 @@ async function handleGenerateSubmit(e) {
       };
 
   state.isGenerating = true;
-  el.btnGenerate.disabled = true;
-  el.btnGenerateIcon.innerHTML = ICONS.loader;
-  if (el.btnGenerateLabel) el.btnGenerateLabel.textContent = tr("pg.generating");
-  el.btnGenerate.dataset.tooltip = tr("pg.generating");
+  state.activeJobStatus = "queued";
+  syncGenerateButtonState();
   stopReferenceAudio();
   clearGenerationResult();
-  setResultDrawerOpen(true);
-  renderProgressPanel({
-    busy: true,
-    stage: "preparing",
-    detail: tr("stage.preparing"),
-    elapsed_seconds: 0,
-    progress: null,
-  });
-  scheduleNextPoll(500);
 
   try {
     const startResp = await apiFetch("admin/jobs/speech", {
@@ -2135,91 +2375,24 @@ async function handleGenerateSubmit(e) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, with_timings: withTimings }),
     });
-    let job = await startResp.json();
-    let consecutivePollErrors = 0;
-
-    while (job.status === "queued" || job.status === "running") {
-      await new Promise((resolve) => setTimeout(resolve, 800));
-      try {
-        const pollResp = await apiFetch(`admin/jobs/${encodeURIComponent(job.job_id)}`);
-        job = await pollResp.json();
-        consecutivePollErrors = 0;
-      } catch (pollErr) {
-        consecutivePollErrors += 1;
-        if (consecutivePollErrors > 5) throw pollErr;
-      }
-    }
-
-    if (job.status === "error" || !job.result) {
-      throw new Error(job.error || tr("common.requestFailed", { status: job.error_status || 500 }));
-    }
-
-    const res = job.result;
-    const audioResp = await apiFetch(`admin/jobs/${encodeURIComponent(job.job_id)}/audio`);
-    const blob = await audioResp.blob();
-
-    state.lastAudioUrl = URL.createObjectURL(blob);
-    state.lastGeneratedBlob = blob;
-    state.lastGeneratedText = payload.input;
-    state.lastGeneratedLanguage = res.language || payload.language || "Korean";
-    state.lastGeneratedGender = isDesign
-      ? el.pgDesignGender.value || ""
-      : state.voices.find((v) => v.name === res.voice)?.gender || "";
-    state.lastGeneratedFormat = fmt;
-    state.lastGeneratedInstructions = payload.instructions || "";
-    state.lastGeneratedSourceLabel = isDesign
-      ? "VoiceDesign"
-      : state.voices.find((v) => v.name === res.voice)?.display_name || res.voice;
-    state.activeHistoryId = res.history_id || null;
-
-    if (withTimings) {
-      state.lastTimingsPayload = {
-        voice: res.voice,
-        language: res.language,
-        duration_sec: res.duration_sec,
-        sample_rate: res.sample_rate,
-        text: res.text,
-        words: res.words || [],
-      };
-      el.btnDownloadTimings.hidden = false;
-      el.timingsSection.hidden = false;
-      renderWordTokens(res.words || []);
-    } else {
-      state.lastTimingsPayload = null;
-      el.btnDownloadTimings.hidden = true;
-      el.timingsSection.hidden = true;
-    }
-
-    el.audioPlayer.src = state.lastAudioUrl;
-    el.btnDownloadAudio.href = state.lastAudioUrl;
-    el.btnDownloadAudio.download = `tts-${res.voice}.${fmt}`;
-    el.btnSaveAsClone.hidden = false;
-    renderResultMeta([
-      tr("result.voiceBadge", { voice: res.voice }),
-      `${fmt.toUpperCase()} · ${Number(res.duration_sec).toFixed(2)}s · ${res.sample_rate} Hz`,
-      res.generation_time_sec != null
-        ? tr("historyTab.genTimeBadge", { sec: Number(res.generation_time_sec).toFixed(1) })
-        : null,
-      (res.chunk_count || 1) > 1
-        ? tr("historyTab.chunksBadge", { count: res.chunk_count })
-        : null,
-      buildSimilarityBadge(res.speaker_similarity),
-    ]);
-
-    el.resultCard.hidden = false;
-    el.resultEmpty.hidden = true;
-    el.resultContent.hidden = false;
-    stopReferenceAudio();
-    el.audioPlayer.play().catch(() => {});
-    loadHistory();
+    const initialJob = await startResp.json();
+    await trackStudioJob(initialJob, {
+      isDesign,
+      withTimings,
+      fmt,
+      input: payload.input,
+      language: payload.language,
+      gender: payload.gender || "",
+      instructions: payload.instructions || "",
+    });
   } catch (err) {
-    showToast(err.message, true);
-  } finally {
+    clearActiveJobSession();
     state.isGenerating = false;
-    el.btnGenerate.disabled = false;
-    el.btnGenerateIcon.innerHTML = ICONS.play;
-    if (el.btnGenerateLabel) el.btnGenerateLabel.textContent = tr("pg.generate");
-    el.btnGenerate.dataset.tooltip = "Cmd/Ctrl+Enter";
+    state.activeJobId = null;
+    state.activeJobStatus = null;
+    state.activeJobQueuePos = null;
+    syncGenerateButtonState();
+    showToast(err.message, true);
     await refreshHealth();
     await refreshActivity();
   }
@@ -3004,8 +3177,11 @@ function switchTab(tabName, { push = true } = {}) {
     history.replaceState({ tab: valid }, "", targetPath);
   }
 
-  if (valid === "history") {
+  if (valid === "studio") {
+    syncGenerateButtonState();
+  } else if (valid === "history") {
     syncHistoryVoiceOptions();
+    loadLiveJobs();
     loadHistoryTab();
   } else if (valid === "api") {
     renderApiSnippets();
@@ -3322,6 +3498,150 @@ async function clearHistoryTab() {
   }
 }
 
+function renderLiveJobs(runningCount = 0, queuedCount = 0) {
+  const jobs = Array.isArray(state.liveJobs) ? state.liveJobs : [];
+  const totalActive = jobs.length;
+
+  if (el.tabHistoryActiveBadge) {
+    el.tabHistoryActiveBadge.hidden = totalActive <= 0;
+    el.tabHistoryActiveBadge.textContent = String(totalActive);
+  }
+
+  if (!el.histLiveJobs || !el.histLiveJobsList) return;
+  el.histLiveJobs.hidden = totalActive <= 0;
+  if (el.histLiveJobsCounts) {
+    el.histLiveJobsCounts.textContent = tr("liveJobs.counts", {
+      running: runningCount,
+      queued: queuedCount,
+    });
+  }
+
+  el.histLiveJobsList.textContent = "";
+  for (const job of jobs) {
+    const row = document.createElement("div");
+    row.className =
+      job.status === "cancelling"
+        ? "live-job-row is-cancelling"
+        : job.status === "running"
+          ? "live-job-row is-running"
+          : "live-job-row is-queued";
+
+    const main = document.createElement("div");
+    main.className = "live-job-main";
+
+    const meta = document.createElement("div");
+    meta.className = "live-job-meta";
+
+    const statusBadge = document.createElement("span");
+    const statusCls =
+      job.status === "cancelling"
+        ? "live-job-status-cancelling"
+        : job.status === "running"
+          ? "live-job-status-running"
+          : "live-job-status-queued";
+    statusBadge.className = `mono-badge ${statusCls}`;
+    if (job.status === "cancelling") {
+      statusBadge.textContent = tr("liveJobs.cancelling");
+    } else if (job.status === "running") {
+      statusBadge.textContent = tr("liveJobs.running");
+    } else {
+      statusBadge.textContent = tr("liveJobs.queuedPos", { pos: job.queue_position || 1 });
+    }
+    meta.appendChild(statusBadge);
+
+    const srcKey = ["studio", "api", "mcp"].includes(job.source) ? job.source : "studio";
+    const srcBadge = document.createElement("span");
+    srcBadge.className = `mono-badge source-badge-${srcKey}`;
+    srcBadge.textContent = getSourceLabel(srcKey);
+    meta.appendChild(srcBadge);
+
+    const voiceBadge = document.createElement("span");
+    voiceBadge.className = "badge";
+    voiceBadge.textContent = job.voice_label || job.voice || "-";
+    meta.appendChild(voiceBadge);
+
+    if (job.response_format) {
+      const fmtBadge = document.createElement("span");
+      fmtBadge.className = "mono-badge";
+      fmtBadge.textContent = String(job.response_format).toUpperCase();
+      meta.appendChild(fmtBadge);
+    }
+
+    main.appendChild(meta);
+
+    const textEl = document.createElement("div");
+    textEl.className = "live-job-text";
+    textEl.textContent = job.text_preview || tr("liveJobs.noPreview");
+    main.appendChild(textEl);
+
+    if (job.status === "running" || job.status === "cancelling") {
+      const detailParts = [];
+      if (job.detail) detailParts.push(job.detail);
+      if (job.progress != null) detailParts.push(`${Math.round(Number(job.progress))}%`);
+      if (job.elapsed_seconds != null) detailParts.push(`${Number(job.elapsed_seconds).toFixed(1)}s`);
+      if (detailParts.length > 0) {
+        const detailEl = document.createElement("div");
+        detailEl.className = "live-job-detail";
+        detailEl.textContent = detailParts.join(" · ");
+        main.appendChild(detailEl);
+      }
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "live-job-actions";
+    const btnCancel = document.createElement("button");
+    btnCancel.type = "button";
+    btnCancel.className = "btn btn-danger-outline btn-xs";
+    btnCancel.disabled = job.status === "cancelling";
+    btnCancel.textContent =
+      job.status === "cancelling" ? tr("result.cancelling") : tr("liveJobs.cancel");
+    btnCancel.addEventListener("click", () => cancelJobById(job.job_id));
+    actions.appendChild(btnCancel);
+
+    row.append(main, actions);
+    el.histLiveJobsList.appendChild(row);
+  }
+}
+
+async function loadLiveJobs() {
+  try {
+    const resp = await fetch(appUrl("admin/jobs"));
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const active = Array.isArray(data.active) ? data.active : [];
+    const prevCount = state.lastActiveJobCount;
+    state.liveJobs = active;
+    state.lastActiveJobCount = active.length;
+    renderLiveJobs(Number(data.running_count || 0), Number(data.queued_count || 0));
+
+    if (prevCount > 0 && active.length < prevCount) {
+      loadHistory();
+      if (state.activeTab === "history") {
+        loadHistoryTab();
+      }
+    }
+  } catch (_) {}
+}
+
+async function cancelJobById(jobId) {
+  if (!jobId) return;
+  try {
+    const resp = await apiFetch(`admin/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: "POST",
+    });
+    const updated = await resp.json();
+    if (updated.status === "cancelling") {
+      showToast(tr("liveJobs.cancelRequested"));
+    } else if (updated.status === "cancelled") {
+      showToast(tr("liveJobs.cancelled"));
+    }
+    await loadLiveJobs();
+    await refreshHealth();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
 async function loadHistoryTab() {
   const ht = state.historyTab;
   const params = new URLSearchParams();
@@ -3479,14 +3799,6 @@ function renderHistoryTab() {
       const actions = document.createElement("div");
       actions.className = "history-item-actions";
 
-      const btnDetail = document.createElement("button");
-      btnDetail.type = "button";
-      setIconButton(btnDetail, "eye", tr("historyTab.viewDetails"), {
-        className: "btn btn-secondary btn-icon",
-      });
-      btnDetail.addEventListener("click", () => openHistoryDetailDialog(item));
-      actions.appendChild(btnDetail);
-
       const btnPlay = document.createElement("button");
       btnPlay.type = "button";
       setIconButton(btnPlay, "play", tr("historyTab.playInline"), {
@@ -3494,6 +3806,14 @@ function renderHistoryTab() {
       });
       btnPlay.addEventListener("click", () => playHistoryTabItem(item));
       actions.appendChild(btnPlay);
+
+      const btnDetail = document.createElement("button");
+      btnDetail.type = "button";
+      setIconButton(btnDetail, "eye", tr("historyTab.viewDetails"), {
+        className: "btn btn-secondary btn-icon",
+      });
+      btnDetail.addEventListener("click", () => openHistoryDetailDialog(item));
+      actions.appendChild(btnDetail);
 
       const btnRetest = document.createElement("button");
       btnRetest.type = "button";
@@ -3523,15 +3843,16 @@ function renderHistoryTab() {
       linkDownload.setAttribute("aria-label", tr("result.downloadAudio"));
       actions.appendChild(linkDownload);
 
-      if (item.has_timings) {
-        const btnDownTimings = document.createElement("button");
-        btnDownTimings.type = "button";
-        setIconButton(btnDownTimings, "fileJson", tr("result.downloadTimings"), {
-          className: "btn btn-secondary btn-icon",
-        });
-        btnDownTimings.addEventListener("click", () => downloadHistoryTimings(item));
-        actions.appendChild(btnDownTimings);
-      }
+      const btnDownTimings = document.createElement("button");
+      btnDownTimings.type = "button";
+      setIconButton(btnDownTimings, "fileJson", tr("result.downloadTimings"), {
+        className: "btn btn-secondary btn-icon",
+      });
+      btnDownTimings.disabled = !item.has_timings;
+      btnDownTimings.addEventListener("click", () => {
+        if (item.has_timings) downloadHistoryTimings(item);
+      });
+      actions.appendChild(btnDownTimings);
 
       const btnDel = document.createElement("button");
       btnDel.type = "button";
@@ -3881,14 +4202,6 @@ function renderHistoryList() {
     const actions = document.createElement("div");
     actions.className = "history-item-actions";
 
-    const btnDetail = document.createElement("button");
-    btnDetail.type = "button";
-    setIconButton(btnDetail, "eye", tr("historyTab.viewDetails"), {
-      className: "btn btn-secondary btn-icon",
-    });
-    btnDetail.addEventListener("click", () => openHistoryDetailDialog(item));
-    actions.appendChild(btnDetail);
-
     const btnPlay = document.createElement("button");
     btnPlay.type = "button";
     setIconButton(btnPlay, "play", tr("history.playLoad"), {
@@ -3896,6 +4209,14 @@ function renderHistoryList() {
     });
     btnPlay.addEventListener("click", () => selectHistoryItem(item, { autoplay: true }));
     actions.appendChild(btnPlay);
+
+    const btnDetail = document.createElement("button");
+    btnDetail.type = "button";
+    setIconButton(btnDetail, "eye", tr("historyTab.viewDetails"), {
+      className: "btn btn-secondary btn-icon",
+    });
+    btnDetail.addEventListener("click", () => openHistoryDetailDialog(item));
+    actions.appendChild(btnDetail);
 
     const btnRetest = document.createElement("button");
     btnRetest.type = "button";
@@ -3922,15 +4243,16 @@ function renderHistoryList() {
     linkDownload.setAttribute("aria-label", tr("result.downloadAudio"));
     actions.appendChild(linkDownload);
 
-    if (item.has_timings) {
-      const btnDownTimings = document.createElement("button");
-      btnDownTimings.type = "button";
-      setIconButton(btnDownTimings, "fileJson", tr("result.downloadTimings"), {
-        className: "btn btn-secondary btn-icon",
-      });
-      btnDownTimings.addEventListener("click", () => downloadHistoryTimings(item));
-      actions.appendChild(btnDownTimings);
-    }
+    const btnDownTimings = document.createElement("button");
+    btnDownTimings.type = "button";
+    setIconButton(btnDownTimings, "fileJson", tr("result.downloadTimings"), {
+      className: "btn btn-secondary btn-icon",
+    });
+    btnDownTimings.disabled = !item.has_timings;
+    btnDownTimings.addEventListener("click", () => {
+      if (item.has_timings) downloadHistoryTimings(item);
+    });
+    actions.appendChild(btnDownTimings);
 
     const btnDel = document.createElement("button");
     btnDel.type = "button";
@@ -5157,7 +5479,13 @@ async function init() {
   el.tabBtnApi.addEventListener("click", () => switchTab("api"));
   el.tabBtnSettings.addEventListener("click", () => switchTab("settings"));
 
-  el.btnHistTabRefresh?.addEventListener("click", () => loadHistoryTab());
+  el.btnCancelCurrentJob?.addEventListener("click", () => {
+    if (state.activeJobId) cancelJobById(state.activeJobId);
+  });
+  el.btnHistTabRefresh?.addEventListener("click", () => {
+    loadLiveJobs();
+    loadHistoryTab();
+  });
   el.btnHistTabClear?.addEventListener("click", clearHistoryTab);
   el.btnHistTabPlayerClose?.addEventListener("click", closeHistoryTabPlayer);
   el.histSourceTabs?.addEventListener("click", (ev) => {
@@ -5543,6 +5871,7 @@ async function init() {
   loadHistory({ prefetched: historyReq });
   refreshHealth();
   refreshActivity();
+  resumeActiveJobIfAny();
 }
 
 /* ---------- Shared Waveform Helpers & Inline Trimmers ---------- */

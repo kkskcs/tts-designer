@@ -222,6 +222,8 @@ async def test_mcp_toggle_initialize_and_tools_list(tmp_path: Path) -> None:
                         "synthesize_speech",
                         "start_speech_job",
                         "get_speech_job",
+                        "list_speech_jobs",
+                        "cancel_speech_job",
                         "server_status",
                         "unload_models",
                     }
@@ -467,9 +469,19 @@ async def test_mcp_design_voice_status_unload_and_proxy_prefix(tmp_path: Path) -
                 )
                 assert "published" in pub_err["error"]
 
-                # Status & Unload
+                # Status & Unload & Jobs
                 st = await _mcp_call(client, "server_status", {})
                 assert st["status"] == "ok"
+                jobs_res = await _mcp_call(client, "list_speech_jobs", {})
+                assert jobs_res["running_count"] == 0
+                assert jobs_res["queued_count"] == 0
+                missing_cancel = await _mcp_call(
+                    client,
+                    "cancel_speech_job",
+                    {"job_id": "no-such-job"},
+                    expect_error=True,
+                )
+                assert "not found" in missing_cancel["error"]
                 ul = await _mcp_call(
                     client, "unload_models", {"mode": "if_idle", "grace_seconds": 3.0}
                 )

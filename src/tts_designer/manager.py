@@ -308,28 +308,69 @@ class ModelManager:
             pass
 
     @asynccontextmanager
-    async def inference_session(self) -> AsyncIterator[None]:
+    async def inference_session(
+        self,
+        *,
+        cancel_waiter: asyncio.Event | None = None,
+        on_acquire: Callable[[], None] | None = None,
+    ) -> AsyncIterator[None]:
         """Serialize MLX operations and mark the manager busy while running."""
         if self._unload_pending:
             self._cancel_deferred_unload(reason="new_inference_request")
         self._waiting_count += 1
         acquired = False
         try:
-            async with self._lock:
-                self._waiting_count -= 1
-                acquired = True
-                self._busy = True
-                self._task_started_at = time.monotonic()
+            if cancel_waiter is None:
+                await self._lock.acquire()
+            else:
+                if cancel_waiter.is_set():
+                    raise asyncio.CancelledError("Cancelled while queued")
+                acquire_task = asyncio.create_task(self._lock.acquire())
+                cancel_task = asyncio.create_task(cancel_waiter.wait())
                 try:
-                    yield
-                finally:
-                    self._busy = False
-                    self._stage = "idle"
-                    self._detail = ""
-                    self._active_model_id = None
-                    self._progress = None
-                    self._task_started_at = None
-                    self._last_used_at = time.monotonic()
+                    _done, pending = await asyncio.wait(
+                        {acquire_task, cancel_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    for task in pending:
+                        task.cancel()
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
+                    if cancel_waiter.is_set():
+                        if (
+                            acquire_task.done()
+                            and not acquire_task.cancelled()
+                            and acquire_task.exception() is None
+                        ):
+                            self._lock.release()
+                        raise asyncio.CancelledError("Cancelled while queued")
+                    await acquire_task
+                except BaseException:
+                    if not acquire_task.done():
+                        acquire_task.cancel()
+                        await asyncio.gather(acquire_task, return_exceptions=True)
+                    if not cancel_task.done():
+                        cancel_task.cancel()
+                        await asyncio.gather(cancel_task, return_exceptions=True)
+                    raise
+
+            self._waiting_count -= 1
+            acquired = True
+            self._busy = True
+            self._task_started_at = time.monotonic()
+            if on_acquire is not None:
+                on_acquire()
+            try:
+                yield
+            finally:
+                self._busy = False
+                self._stage = "idle"
+                self._detail = ""
+                self._active_model_id = None
+                self._progress = None
+                self._task_started_at = None
+                self._last_used_at = time.monotonic()
+                self._lock.release()
         finally:
             if not acquired:
                 self._waiting_count = max(0, self._waiting_count - 1)

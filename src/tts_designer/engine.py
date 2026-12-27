@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -43,6 +45,15 @@ from tts_designer.voices import (
 )
 
 VOICE_DESIGN_MAX_WORDS = 40
+
+
+class SynthesisCancelledError(RuntimeError):
+    """Raised when a synthesis job is cooperatively cancelled."""
+
+
+def _check_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise SynthesisCancelledError("Speech synthesis cancelled.")
 
 
 def _build_chunk_batches(
@@ -394,8 +405,14 @@ class TTSEngine:
             audios.append(normalize_audio(np.concatenate(parts) if len(parts) > 1 else parts[0]))
         return audios, sample_rate
 
-    def _synthesize_sync(self, request: SpeechRequest, profile: VoiceProfile) -> SynthesisResult:
+    def _synthesize_sync(
+        self,
+        request: SpeechRequest,
+        profile: VoiceProfile,
+        cancel_event: threading.Event | None = None,
+    ) -> SynthesisResult:
         started_at = time.monotonic()
+        _check_cancelled(cancel_event)
         model_id = self._select_model_id(profile, request.model)
         language = request.language or profile.language or self._settings.default_language
         request_preset_cfg = SAMPLING_PRESET_VALUES.get(request.sampling_preset or "")
@@ -428,6 +445,7 @@ class TTSEngine:
                 )
 
         model = self._manager.get_tts_model(model_id)
+        _check_cancelled(cancel_event)
 
         eff_auto_chunk = bool(
             request.auto_chunk if request.auto_chunk is not None else self._settings.auto_chunk
@@ -533,6 +551,7 @@ class TTSEngine:
                 top_p=top_p,
                 repetition_penalty=repetition_penalty,
             )
+            _check_cancelled(cancel_event)
             if profile.mode == "clone" and ref_path is not None:
                 speaker_similarity = self._compute_clone_similarity(
                     model, model_id, ref_path, audio_np, sample_rate
@@ -574,6 +593,7 @@ class TTSEngine:
                 audio_parts_slots: list[np.ndarray | None] = [None] * total_chunks
                 done_chunks = 0
                 for batch_slice in batches:
+                    _check_cancelled(cancel_event)
                     batch_end = done_chunks + len(batch_slice)
                     label = (
                         f"Synthesizing chunk {done_chunks + 1}/{total_chunks}"
@@ -612,6 +632,7 @@ class TTSEngine:
                             repetition_penalty=repetition_penalty,
                         )
                     sample_rate = part_sr
+                    _check_cancelled(cancel_event)
                     for (orig_idx, _tc), part_audio in zip(batch_slice, batch_audios, strict=True):
                         audio_parts_slots[orig_idx] = part_audio
                         if profile.mode == "clone" and ref_path is not None:
@@ -624,6 +645,7 @@ class TTSEngine:
                 audio_parts = [p for p in audio_parts_slots if p is not None]
             else:
                 for idx, tc in enumerate(text_chunks, 1):
+                    _check_cancelled(cancel_event)
                     self._manager.set_activity(
                         "synthesizing",
                         f"Synthesizing chunk {idx}/{total_chunks} ({profile.name} · {profile.mode})",
@@ -642,6 +664,7 @@ class TTSEngine:
                         repetition_penalty=repetition_penalty,
                     )
                     sample_rate = part_sr
+                    _check_cancelled(cancel_event)
                     audio_parts.append(part_audio)
                     if profile.mode == "clone" and ref_path is not None:
                         sim = self._compute_clone_similarity(
@@ -661,6 +684,7 @@ class TTSEngine:
                         stage="synthesizing",
                     )
 
+            _check_cancelled(cancel_event)
             self._manager.set_activity(
                 "synthesizing",
                 f"Stitching {total_chunks} audio chunks...",
@@ -677,6 +701,7 @@ class TTSEngine:
                 paragraph_pause_sec=eff_paragraph_pause_sec,
             )
 
+        _check_cancelled(cancel_event)
         if abs(request.speed - 1.0) > 1e-3:
             audio_np = apply_speed(audio_np, sample_rate, request.speed)
 
@@ -720,12 +745,14 @@ class TTSEngine:
                 target_lufs=eff_lufs,
             )
 
+        _check_cancelled(cancel_event)
         self._manager.set_activity(
             "encoding",
             f"Encoding audio ({request.response_format.upper()})",
             model_id=model_id,
         )
         encoded_bytes = encode_audio(audio_np, sample_rate, request.response_format)
+        _check_cancelled(cancel_event)
         dur = duration_seconds(audio_np, sample_rate)
         self._manager.log_event(
             f"Speech generated ({dur:.2f}s · {request.response_format.upper()})",
@@ -777,7 +804,9 @@ class TTSEngine:
         audio_np: np.ndarray,
         sample_rate: int,
         whisper_language: str | None,
+        cancel_event: threading.Event | None = None,
     ) -> list[WordTiming]:
+        _check_cancelled(cancel_event)
         whisper_target = self._settings.whisper_model
         if self._use_hf_prefetch and not Path(whisper_target).exists():
             whisper_target = self._manager.ensure_model_downloaded(
@@ -806,6 +835,7 @@ class TTSEngine:
 
             raw = self._transcriber(str(tmp_path), **kwargs)
             self._manager.mark_whisper_used()
+            _check_cancelled(cancel_event)
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -863,31 +893,65 @@ class TTSEngine:
             return self._resolve_ad_hoc_voice_design(request)
         return self._registry.resolve(request.voice)
 
-    async def synthesize(self, request: SpeechRequest) -> SynthesisResult:
+    async def synthesize(
+        self,
+        request: SpeechRequest,
+        *,
+        cancel_event: threading.Event | None = None,
+        cancel_waiter: asyncio.Event | None = None,
+        on_acquire: Callable[[], None] | None = None,
+    ) -> SynthesisResult:
         """Synthesize speech audio bytes."""
+        _check_cancelled(cancel_event)
         profile = self._resolve_request_profile(request)
-        async with self._manager.inference_session():
-            return await self._manager.run_in_worker(self._synthesize_sync, request, profile)
+        try:
+            async with self._manager.inference_session(
+                cancel_waiter=cancel_waiter,
+                on_acquire=on_acquire,
+            ):
+                return await self._manager.run_in_worker(
+                    self._synthesize_sync, request, profile, cancel_event
+                )
+        except asyncio.CancelledError as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                raise SynthesisCancelledError("Speech synthesis cancelled.") from exc
+            raise
 
     async def synthesize_with_timings(
-        self, request: SpeechWithTimingsRequest
+        self,
+        request: SpeechWithTimingsRequest,
+        *,
+        cancel_event: threading.Event | None = None,
+        cancel_waiter: asyncio.Event | None = None,
+        on_acquire: Callable[[], None] | None = None,
     ) -> SpeechWithTimingsResponse:
         """Synthesize speech and extract Whisper word-level timestamps."""
         started_at = time.monotonic()
+        _check_cancelled(cancel_event)
         profile = self._resolve_request_profile(request)
-        async with self._manager.inference_session():
-            synth: SynthesisResult = await self._manager.run_in_worker(
-                self._synthesize_sync, request, profile
-            )
-            whisper_lang = request.whisper_language
-            if whisper_lang is None:
-                whisper_lang = LANGUAGE_TO_WHISPER.get(synth.language.strip().lower())
-            words: list[WordTiming] = await self._manager.run_in_worker(
-                self._align_words_sync,
-                synth.audio_np,
-                synth.sample_rate,
-                whisper_lang,
-            )
+        try:
+            async with self._manager.inference_session(
+                cancel_waiter=cancel_waiter,
+                on_acquire=on_acquire,
+            ):
+                synth: SynthesisResult = await self._manager.run_in_worker(
+                    self._synthesize_sync, request, profile, cancel_event
+                )
+                _check_cancelled(cancel_event)
+                whisper_lang = request.whisper_language
+                if whisper_lang is None:
+                    whisper_lang = LANGUAGE_TO_WHISPER.get(synth.language.strip().lower())
+                words: list[WordTiming] = await self._manager.run_in_worker(
+                    self._align_words_sync,
+                    synth.audio_np,
+                    synth.sample_rate,
+                    whisper_lang,
+                    cancel_event,
+                )
+        except asyncio.CancelledError as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                raise SynthesisCancelledError("Speech synthesis cancelled.") from exc
+            raise
 
         total_gen_time = round(time.monotonic() - started_at, 3)
         req_params = dict(synth.request_params) if synth.request_params else {}

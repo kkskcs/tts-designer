@@ -130,6 +130,8 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "tab-btn-api" in r.text
         assert "tab-btn-settings" in r.text
         assert "panel-history" in r.text
+        assert "hist-live-jobs" in r.text
+        assert "btn-cancel-current-job" in r.text
         assert "history-detail-dialog" in r.text
         assert "panel-api" in r.text
         assert "panel-settings" in r.text

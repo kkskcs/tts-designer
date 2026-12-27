@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
 from pathlib import Path
 
+import httpx
 import numpy as np
+import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
@@ -162,3 +166,214 @@ def test_async_speech_jobs_and_error_handling(tmp_path: Path) -> None:
         # 4. Unknown job ID returns 404
         assert client.get("/admin/jobs/unknown-job-id").status_code == 404
         assert client.get("/admin/jobs/unknown-job-id/audio").status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_job_queue_listing_and_cancel_queued_and_running(tmp_path: Path) -> None:
+    first_chunk_started = threading.Event()
+    release_chunk = threading.Event()
+    call_count = 0
+
+    class _SlowModel:
+        sample_rate = 24000
+
+        def generate_custom_voice(self, **_kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                first_chunk_started.set()
+                release_chunk.wait(timeout=3.0)
+            t = np.linspace(0.0, 0.1, 2400, endpoint=False)
+            yield _FakeJobResult((0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32))
+
+    settings = Settings(
+        _env_file=None,
+        project_root=tmp_path,
+        history_dir=tmp_path / "history",
+        idle_timeout_seconds=0.0,
+    )
+    reg = VoiceRegistry(tmp_path)
+    reg.upsert_profile(
+        VoiceProfile(
+            name="sohee",
+            mode="custom_voice",
+            gender="female",
+            speaker="Sohee",
+            language="Korean",
+        )
+    )
+    mgr = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda _mid: _SlowModel(),
+        cache_clearer=lambda: None,
+    )
+    eng = TTSEngine(settings, mgr, reg)
+    app = create_app(settings=settings, manager=mgr, registry=reg, engine=eng)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            # Start Job A (multi-chunk) from studio
+            ra = await client.post(
+                "/admin/jobs/speech",
+                json={
+                    "model": "qwen3-tts",
+                    "voice": "sohee",
+                    "input": (
+                        "첫 번째 문장입니다. 이 문장은 다섯 단어 이상으로 길게 작성된 첫 번째 청크입니다.\n\n"
+                        "두 번째 문장입니다. 이 문장도 다섯 단어 이상으로 길게 작성된 두 번째 청크입니다."
+                    ),
+                    "chunk_max_words": 5,
+                    "chunk_batch_size": 1,
+                    "response_format": "wav",
+                    "save_history": True,
+                },
+            )
+            assert ra.status_code == 202
+            job_a = ra.json()["job_id"]
+
+            for _ in range(100):
+                if first_chunk_started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert first_chunk_started.is_set()
+
+            # Queue Job B from /v1/jobs/speech
+            rb = await client.post(
+                "/v1/jobs/speech",
+                json={
+                    "model": "qwen3-tts",
+                    "voice": "sohee",
+                    "input": "대기 중 취소될 작업입니다.",
+                    "response_format": "wav",
+                    "save_history": True,
+                },
+            )
+            assert rb.status_code == 202
+            job_b = rb.json()["job_id"]
+
+            listed = (await client.get("/v1/jobs")).json()
+            assert listed["running_count"] == 1
+            assert listed["queued_count"] == 1
+            assert [j["job_id"] for j in listed["active"]] == [job_a, job_b]
+            assert listed["active"][0]["source"] == "studio"
+            assert listed["active"][1]["source"] == "api"
+            assert listed["active"][1]["queue_position"] == 1
+
+            # Cancel queued Job B -> immediately cancelled
+            cb = await client.post(f"/v1/jobs/{job_b}/cancel")
+            assert cb.status_code == 200
+            assert cb.json()["status"] == "cancelled"
+
+            # Queue Job C behind Job A
+            rc = await client.post(
+                "/admin/jobs/speech",
+                json={
+                    "model": "qwen3-tts",
+                    "voice": "sohee",
+                    "input": "정상 완료될 작업",
+                    "response_format": "wav",
+                    "save_history": True,
+                },
+            )
+            assert rc.status_code == 202
+            job_c = rc.json()["job_id"]
+
+            # Cancel running Job A -> transitions to cancelling, then cancelled after chunk 1
+            ca = await client.post(f"/admin/jobs/{job_a}/cancel")
+            assert ca.status_code == 200
+            assert ca.json()["status"] == "cancelling"
+
+            release_chunk.set()
+
+            for _ in range(150):
+                ja = (await client.get(f"/admin/jobs/{job_a}")).json()
+                jc = (await client.get(f"/admin/jobs/{job_c}")).json()
+                if ja["status"] == "cancelled" and jc["status"] == "done":
+                    break
+                await asyncio.sleep(0.02)
+
+            assert ja["status"] == "cancelled"
+            assert jc["status"] == "done"
+
+            hist = (await client.get("/admin/history")).json()["items"]
+            assert len(hist) == 1
+            assert hist[0]["id"] == jc["result"]["history_id"]
+
+
+@pytest.mark.asyncio
+async def test_cancel_sync_api_speech_returns_499(tmp_path: Path) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    class _SlowModel:
+        sample_rate = 24000
+
+        def generate_custom_voice(self, **_kwargs):
+            started.set()
+            release.wait(timeout=3.0)
+            t = np.linspace(0.0, 0.1, 2400, endpoint=False)
+            yield _FakeJobResult((0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32))
+
+    settings = Settings(
+        _env_file=None,
+        project_root=tmp_path,
+        history_dir=tmp_path / "history",
+        idle_timeout_seconds=0.0,
+    )
+    reg = VoiceRegistry(tmp_path)
+    reg.upsert_profile(
+        VoiceProfile(
+            name="sohee",
+            mode="custom_voice",
+            gender="female",
+            speaker="Sohee",
+            language="Korean",
+        )
+    )
+    mgr = ModelManager(
+        idle_timeout_seconds=0.0,
+        model_loader=lambda _mid: _SlowModel(),
+        cache_clearer=lambda: None,
+    )
+    eng = TTSEngine(settings, mgr, reg)
+    app = create_app(settings=settings, manager=mgr, registry=reg, engine=eng)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            speech_task = asyncio.create_task(
+                client.post(
+                    "/v1/audio/speech",
+                    json={
+                        "model": "qwen3-tts",
+                        "voice": "sohee",
+                        "input": "동기 요청 취소 테스트",
+                        "response_format": "wav",
+                        "save_history": True,
+                    },
+                )
+            )
+            for _ in range(100):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert started.is_set()
+
+            jobs = (await client.get("/v1/jobs")).json()
+            assert jobs["running_count"] == 1
+            sync_job_id = jobs["active"][0]["job_id"]
+            assert jobs["active"][0]["source"] == "api"
+
+            cancel_resp = await client.post(f"/v1/jobs/{sync_job_id}/cancel")
+            assert cancel_resp.status_code == 200
+            assert cancel_resp.json()["status"] == "cancelling"
+
+            release.set()
+            speech_resp = await speech_task
+            assert speech_resp.status_code == 499
+            assert (await client.get("/admin/history")).json()["items"] == []

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import base64
 import re
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -15,10 +16,11 @@ from starlette.applications import Starlette
 
 from tts_designer.audio import AudioFormat, AudioProcessingError, convert_to_reference_wav
 from tts_designer.config import Settings
-from tts_designer.engine import TTSEngine
+from tts_designer.engine import SynthesisCancelledError, TTSEngine
 from tts_designer.history import HistoryStore
 from tts_designer.manager import ModelManager
 from tts_designer.schemas import (
+    JobListResponse,
     SpeechJobRequest,
     SpeechJobStatusResponse,
     SpeechRequest,
@@ -48,6 +50,9 @@ def create_embedded_mcp_server(
     start_job_fn: Callable[[SpeechJobRequest], Any],
     register_temp_audio_fn: Callable[..., str],
     get_job_response_fn: Callable[[str], SpeechJobStatusResponse | None],
+    list_jobs_fn: Callable[[bool], JobListResponse] | None = None,
+    cancel_job_fn: Callable[[str], SpeechJobStatusResponse | None] | None = None,
+    track_sync_job_fn: Callable[..., AsyncIterator[Any]] | None = None,
     get_base_url: Callable[[], str],
 ) -> tuple[MCPServer, Starlette]:
     """Build an in-process MCPServer and its Starlette Streamable HTTP ASGI app."""
@@ -251,6 +256,7 @@ def create_embedded_mcp_server(
             )
             saved = reg.upsert_profile(profile)
         except (
+            SynthesisCancelledError,
             ValidationError,
             VoiceNotFoundError,
             VoiceConfigurationError,
@@ -414,7 +420,21 @@ def create_embedded_mcp_server(
                 if whisper_language is not None:
                     kwargs["whisper_language"] = whisper_language
                 req = SpeechWithTimingsRequest(**kwargs)
-                resp = await eng.synthesize_with_timings(req)
+                if track_sync_job_fn is not None:
+                    async with track_sync_job_fn(req, with_timings=True) as job:
+                        def _on_acquire() -> None:
+                            if not job.cancel_event.is_set():
+                                job.status = "running"
+                                job.started_at = datetime.now(timezone.utc).isoformat()
+
+                        resp = await eng.synthesize_with_timings(
+                            req,
+                            cancel_event=job.cancel_event,
+                            cancel_waiter=job.cancel_async_event,
+                            on_acquire=_on_acquire,
+                        )
+                else:
+                    resp = await eng.synthesize_with_timings(req)
                 audio_bytes = base64.b64decode(resp.audio_base64)
                 words_dump = [w.model_dump() for w in resp.words]
                 timings_payload = {
@@ -481,7 +501,21 @@ def create_embedded_mcp_server(
                 return result
 
             req_basic = SpeechRequest(**kwargs)
-            synth = await eng.synthesize(req_basic)
+            if track_sync_job_fn is not None:
+                async with track_sync_job_fn(req_basic, with_timings=False) as job:
+                    def _on_acquire_basic() -> None:
+                        if not job.cancel_event.is_set():
+                            job.status = "running"
+                            job.started_at = datetime.now(timezone.utc).isoformat()
+
+                    synth = await eng.synthesize(
+                        req_basic,
+                        cancel_event=job.cancel_event,
+                        cancel_waiter=job.cancel_async_event,
+                        on_acquire=_on_acquire_basic,
+                    )
+            else:
+                synth = await eng.synthesize(req_basic)
             if should_save:
                 hist_id = _record_mcp_history(
                     req=req_basic,
@@ -527,6 +561,7 @@ def create_embedded_mcp_server(
                 "speaker_similarity": synth.speaker_similarity,
             }
         except (
+            SynthesisCancelledError,
             ValidationError,
             VoiceNotFoundError,
             VoiceConfigurationError,
@@ -606,6 +641,27 @@ def create_embedded_mcp_server(
                 if not include_words:
                     res.pop("words", None)
         return payload
+
+    @mcp.tool()
+    async def list_speech_jobs(
+        include_recent: bool = False,
+    ) -> dict[str, Any]:
+        """List currently running and queued speech synthesis jobs across Studio, HTTP API, and MCP."""
+        if list_jobs_fn is None:
+            raise ToolError("Job listing is not configured.")
+        return list_jobs_fn(include_recent).model_dump(exclude_none=False)
+
+    @mcp.tool()
+    async def cancel_speech_job(
+        job_id: str,
+    ) -> dict[str, Any]:
+        """Cancel a queued or running speech synthesis job by job_id."""
+        if cancel_job_fn is None:
+            raise ToolError("Job cancellation is not configured.")
+        res = cancel_job_fn(job_id)
+        if res is None:
+            raise ToolError(f"Job '{job_id}' not found.")
+        return res.model_dump(exclude_none=False)
 
     @mcp.tool()
     async def server_status() -> dict[str, Any]:

@@ -7,7 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from tts_designer.audio import AudioFormat
-from tts_designer.history import HistoryItem
+from tts_designer.history import HistoryItem, HistorySource
 from tts_designer.voices import PausePreset, SamplingPreset, VoiceGender, VoiceMode
 
 
@@ -98,20 +98,42 @@ class SpeechJobResult(BaseModel):
     words: list[WordTiming] | None = None
 
 
+SpeechJobStatus = Literal[
+    "queued", "running", "cancelling", "done", "error", "cancelled"
+]
+
+
 class SpeechJobStatusResponse(BaseModel):
-    """Status and result payload for an async speech job."""
+    """Status and result payload for a speech synthesis job."""
 
     job_id: str
-    status: Literal["queued", "running", "done", "error"]
+    status: SpeechJobStatus
+    source: HistorySource = "studio"
+    voice: str = ""
+    voice_label: str = ""
+    text_preview: str = ""
+    response_format: str = "mp3"
+    with_timings: bool = False
+    queue_position: int | None = None
     error: str | None = None
     error_status: int | None = None
     created_at: str
+    started_at: str | None = None
     finished_at: str | None = None
     stage: str | None = None
     detail: str | None = None
     progress: float | None = None
     elapsed_seconds: float | None = None
     result: SpeechJobResult | None = None
+
+
+class JobListResponse(BaseModel):
+    """Unified list of active (running/queued) and recently finished speech jobs."""
+
+    active: list[SpeechJobStatusResponse] = Field(default_factory=list)
+    recent: list[SpeechJobStatusResponse] = Field(default_factory=list)
+    running_count: int = 0
+    queued_count: int = 0
 
 
 class HealthResponse(BaseModel):

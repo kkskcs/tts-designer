@@ -102,7 +102,10 @@
 
       <nav class="topbar-tabs" role="tablist" aria-label="Main sections">
         <button type="button" role="tab" class="tab-btn" id="tab-btn-studio" aria-selected="true" aria-controls="panel-studio" data-i18n="nav.studio">Voice Studio</button>
-        <button type="button" role="tab" class="tab-btn" id="tab-btn-history" aria-selected="false" aria-controls="panel-history" data-i18n="nav.history">History</button>
+        <button type="button" role="tab" class="tab-btn" id="tab-btn-history" aria-selected="false" aria-controls="panel-history">
+          <span data-i18n="nav.history">History</span>
+          <span id="tab-history-active-badge" class="tab-active-badge" hidden>0</span>
+        </button>
         <button type="button" role="tab" class="tab-btn" id="tab-btn-api" aria-selected="false" aria-controls="panel-api" data-i18n="nav.api">TTS API</button>
         <button type="button" role="tab" class="tab-btn" id="tab-btn-settings" aria-selected="false" aria-controls="panel-settings" data-i18n="nav.settings">Settings</button>
       </nav>
@@ -578,7 +581,10 @@
                     <span class="stage-step" id="step-synth" data-i18n="result.stepSynth">2. Synthesize</span>
                     <span class="stage-step" id="step-whisper" data-i18n="result.stepWhisper">3. Timestamps</span>
                   </div>
-                  <span class="mono-badge" id="progress-elapsed">0.0s</span>
+                  <div class="progress-head-actions">
+                    <span class="mono-badge" id="progress-elapsed">0.0s</span>
+                    <button type="button" id="btn-cancel-current-job" class="btn btn-danger-outline btn-xs" hidden data-i18n="result.cancelJob">Cancel</button>
+                  </div>
                 </div>
                 <div class="progress-detail-row">
                   <span class="progress-detail-wrap">
@@ -714,6 +720,17 @@
               </button>
             </div>
           </div>
+
+          <section id="hist-live-jobs" class="live-jobs-panel" hidden aria-live="polite">
+            <div class="live-jobs-head">
+              <div class="live-jobs-title-wrap">
+                <span class="dot is-busy" aria-hidden="true"></span>
+                <h3 class="live-jobs-title" data-i18n="liveJobs.title">Active &amp; Queued Jobs</h3>
+              </div>
+              <span class="mono-badge" id="hist-live-jobs-counts"></span>
+            </div>
+            <div id="hist-live-jobs-list" class="live-jobs-list"></div>
+          </section>
 
           <div class="history-tab-toolbar">
             <div class="source-pill-group" id="hist-source-tabs" role="group" aria-label="Source filter">
