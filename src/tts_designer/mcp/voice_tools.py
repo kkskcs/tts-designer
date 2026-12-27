@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -239,8 +240,10 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                 if has_start != has_end:
                     raise ToolError("Both start_sec and end_sec are required when trimming.")
 
-                raw_bytes, filename, meta = ctx.resolve_generation_audio_fn(
-                    source_job_id, source_history_id
+                raw_bytes, filename, meta = await asyncio.to_thread(
+                    ctx.resolve_generation_audio_fn,
+                    source_job_id,
+                    source_history_id,
                 )
                 eff_language = (
                     language.strip()
@@ -532,9 +535,10 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                 )
                 if not src_path.is_file():
                     raise VoiceNotFoundError("Source reference audio file not found.")
+                src_raw = await asyncio.to_thread(src_path.read_bytes)
                 trimmed_wav_bytes, _dur = await mgr.run_in_worker(
                     trim_audio_to_reference_wav,
-                    src_path.read_bytes(),
+                    src_raw,
                     "ref.wav",
                     float(start_sec),
                     float(end_sec),
@@ -642,9 +646,10 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
             if not src_path.is_file():
                 raise VoiceNotFoundError("Source reference audio file not found.")
 
+            src_raw = await asyncio.to_thread(src_path.read_bytes)
             wav_bytes, duration_sec = await mgr.run_in_worker(
                 trim_audio_to_reference_wav,
-                src_path.read_bytes(),
+                src_raw,
                 "ref.wav",
                 float(start_sec),
                 float(end_sec),

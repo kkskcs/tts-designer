@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import json
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1068,20 +1067,10 @@ def register_voice_routes(application: FastAPI, ctx: AppContext) -> None:
                             status_code=status.HTTP_400_BAD_REQUEST,
                             detail=f"Failed to parse profile.yaml: {exc}",
                         ) from exc
-                elif "voice.json" in entries_by_name:
-                    try:
-                        parsed_manifest = json.loads(
-                            zf.read(entries_by_name["voice.json"]).decode("utf-8")
-                        )
-                    except Exception as exc:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Failed to parse voice.json: {exc}",
-                        ) from exc
                 else:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="ZIP archive must contain 'profile.yaml' (or 'voice.json').",
+                        detail="ZIP archive must contain 'profile.yaml'.",
                     )
 
                 if not isinstance(parsed_manifest, dict):
