@@ -94,9 +94,9 @@
   "gender.other": "기타 / 미지정",
   "gender.unspecified": "미지정",
 
-  "mode.custom_voice": "기본 스피커",
+  "mode.custom_voice": "내장",
   "mode.voice_design": "가상 보이스",
-  "mode.clone": "클론 보이스",
+  "mode.clone": "클론",
   "mode.cloneLong": "클론 보이스 (Base)",
   "mode.customLong": "기본 내장 스피커 (CustomVoice)",
   "mode.defaultSpeaker": "기본",

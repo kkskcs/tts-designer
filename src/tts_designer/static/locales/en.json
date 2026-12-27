@@ -94,7 +94,7 @@
   "gender.other": "Other / Unset",
   "gender.unspecified": "Unspecified",
 
-  "mode.custom_voice": "CustomVoice",
+  "mode.custom_voice": "Built-in",
   "mode.voice_design": "VoiceDesign",
   "mode.clone": "Clone",
   "mode.cloneLong": "Voice Cloning (Base)",

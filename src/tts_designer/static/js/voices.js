@@ -394,10 +394,8 @@ export function syncFilterUI(shownCount, totalCount) {
       state.filters.publishedOnly = false;
     });
   }
-  if (state.filters.deprecatedOnly) {
-    addPill(tr("voices.filterChipDeprecated"), () => {
-      state.filters.deprecatedOnly = false;
-    });
+  for (const l of state.filters.languages) {
+    addPill(tr("voices.pillLang", { label: l }), () => state.filters.languages.delete(l));
   }
   for (const g of state.filters.genders) {
     const label = getGenderLabel(g) || tr("gender.other");
@@ -406,11 +404,13 @@ export function syncFilterUI(shownCount, totalCount) {
   for (const m of state.filters.modes) {
     addPill(tr("voices.pillMode", { label: getModeLabel(m) }), () => state.filters.modes.delete(m));
   }
-  for (const l of state.filters.languages) {
-    addPill(tr("voices.pillLang", { label: l }), () => state.filters.languages.delete(l));
-  }
   for (const t of state.filters.tags) {
     addPill(`#${t}`, () => state.filters.tags.delete(t));
+  }
+  if (state.filters.deprecatedOnly) {
+    addPill(tr("voices.filterChipDeprecated"), () => {
+      state.filters.deprecatedOnly = false;
+    });
   }
 }
 
@@ -510,9 +510,20 @@ export async function importVoiceArchive(file) {
   }
 }
 
+let _lastCardMenuClosedAt = 0;
+let _cardMenuToggleBound = false;
+
 export function openVoiceCardMenu(voiceName, anchorBtn) {
   const menu = el.voiceCardMenu;
   if (!menu) return;
+  if (!_cardMenuToggleBound) {
+    _cardMenuToggleBound = true;
+    menu.addEventListener("toggle", (ev) => {
+      if (ev.newState === "closed") {
+        _lastCardMenuClosedAt = performance.now();
+      }
+    });
+  }
   if (menu.matches(":popover-open") && state.cardMenuVoice === voiceName) {
     menu.hidePopover();
     return;
@@ -637,8 +648,34 @@ export function renderVoicesList() {
     card.className =
       "voice-card" +
       (isSelected ? " is-selected" : "") +
-      (v.deprecated ? " is-deprecated" : "");
+      (v.deprecated ? " is-deprecated" : "") +
+      (!v.published ? " is-editable" : "");
     card.dataset.voiceName = v.name;
+    card.addEventListener("click", (ev) => {
+      if (performance.now() - _lastCardMenuClosedAt < 250) {
+        return;
+      }
+      const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+      if (
+        path.some(
+          (node) =>
+            node instanceof Element &&
+            node.matches("button, a, input, select, textarea, label")
+        ) ||
+        (ev.target instanceof Element &&
+          (!ev.target.isConnected ||
+            ev.target.closest("button, a, input, select, textarea, label")))
+      ) {
+        return;
+      }
+      const sel = window.getSelection();
+      if (sel && String(sel).trim()) return;
+      if (v.published) {
+        showToast(tr("voices.editLocked"), true);
+        return;
+      }
+      openVoiceDialog(v.name);
+    });
 
     const layout = document.createElement("div");
     layout.className = "voice-card-layout";
@@ -690,6 +727,13 @@ export function renderVoicesList() {
       titleRow.appendChild(idOnly);
     }
 
+    if (v.language) {
+      const langBadge = document.createElement("span");
+      langBadge.className = "badge badge-lang";
+      langBadge.textContent = v.language;
+      titleRow.appendChild(langBadge);
+    }
+
     if (v.deprecated) {
       const depBadge = document.createElement("span");
       depBadge.className = "badge badge-warn";
@@ -714,7 +758,10 @@ export function renderVoicesList() {
           pressed: isPlaying,
         }
       );
-      btnPlayRef.addEventListener("click", () => playReferenceAudio(v.name));
+      btnPlayRef.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        playReferenceAudio(v.name);
+      });
       topActions.appendChild(btnPlayRef);
     }
 
@@ -732,7 +779,10 @@ export function renderVoicesList() {
         align: "right",
       }
     );
-    btnFav.addEventListener("click", () => toggleFavoriteVoice(v.name));
+    btnFav.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      toggleFavoriteVoice(v.name);
+    });
     topActions.appendChild(btnFav);
 
     top.appendChild(titleRow);
@@ -773,11 +823,6 @@ export function renderVoicesList() {
       speakerBadge.textContent = v.speaker;
       metaRow.appendChild(speakerBadge);
     }
-
-    const langBadge = document.createElement("span");
-    langBadge.className = "badge badge-lang";
-    langBadge.textContent = v.language;
-    metaRow.appendChild(langBadge);
 
     if (!v.ready) {
       const readyBadge = document.createElement("span");
@@ -823,7 +868,8 @@ export function renderVoicesList() {
         pressed: isSelected,
       }
     );
-    btnUse.addEventListener("click", () => {
+    btnUse.addEventListener("click", (ev) => {
+      ev.stopPropagation();
       if (state.playgroundMode === "profile" && el.ttsVoice.value === v.name) {
         setPlaygroundMode("design");
         return;
@@ -846,7 +892,8 @@ export function renderVoicesList() {
     setIconButton(btnApi, "code", tr("voices.viewApi"), {
       className: "btn btn-secondary btn-icon",
     });
-    btnApi.addEventListener("click", () => {
+    btnApi.addEventListener("click", (ev) => {
+      ev.stopPropagation();
       el.apiVoiceSelect.value = v.name;
       renderApiSnippets();
       switchTab("api");
@@ -860,7 +907,10 @@ export function renderVoicesList() {
       className: "btn btn-secondary btn-icon",
       align: "right",
     });
-    btnMore.addEventListener("click", () => openVoiceCardMenu(v.name, btnMore));
+    btnMore.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      openVoiceCardMenu(v.name, btnMore);
+    });
     actions.appendChild(btnMore);
 
     bottomRow.appendChild(actions);
