@@ -222,6 +222,7 @@ class RuntimeSettingsPayload(BaseModel):
     whisper_model: str | None = None
     idle_timeout_seconds: float | None = Field(default=None, ge=0.0, le=86400.0)
     history_max_items: int | None = Field(default=None, ge=1, le=10000)
+    record_external_history: bool | None = None
     default_language: str | None = None
     model_cache_dir: str | None = None
     mcp_enabled: bool | None = None

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -22,7 +22,7 @@ class SpeechRequest(BaseModel):
     instructions: str | None = None
     language: str | None = None
     gender: VoiceGender | None = None
-    save_history: bool = False
+    save_history: bool | None = None
     normalize_text: bool | None = None
     sampling_preset: SamplingPreset | None = None
     temperature: float | None = Field(default=None, ge=0.05, le=2.0)
@@ -70,6 +70,8 @@ class SpeechWithTimingsResponse(BaseModel):
     history_id: str | None = None
     speaker_similarity: float | None = None
     chunk_count: int = 1
+    generation_time_sec: float | None = None
+    request_params: dict[str, Any] | None = None
 
 
 class SpeechJobRequest(SpeechWithTimingsRequest):
@@ -92,6 +94,7 @@ class SpeechJobResult(BaseModel):
     timings_url: str | None = None
     speaker_similarity: float | None = None
     chunk_count: int = 1
+    generation_time_sec: float | None = None
     words: list[WordTiming] | None = None
 
 
@@ -314,6 +317,7 @@ class HistoryListResponse(BaseModel):
     items: list[HistoryItem]
     max_items: int
     total: int = 0
+    counts: dict[str, int] = Field(default_factory=dict)
 
 
 class RuntimeSettingsUpdateRequest(BaseModel):
@@ -326,6 +330,7 @@ class RuntimeSettingsUpdateRequest(BaseModel):
     whisper_model: str | None = None
     idle_timeout_seconds: float | None = Field(default=None, ge=0.0, le=86400.0)
     history_max_items: int | None = Field(default=None, ge=1, le=10000)
+    record_external_history: bool | None = None
     default_language: str | None = None
     model_cache_dir: str | None = None
     mcp_enabled: bool | None = None
@@ -379,7 +384,8 @@ class RuntimeSettingsResponse(BaseModel):
     tts_voice_design_model: str
     whisper_model: str
     idle_timeout_seconds: float
-    history_max_items: int
+    history_max_items: int = 100
+    record_external_history: bool = True
     default_language: str = "English"
     model_cache_dir: str | None = None
     mcp_enabled: bool = False

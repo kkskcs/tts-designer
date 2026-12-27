@@ -160,6 +160,7 @@ class AppDatabase:
                 id TEXT PRIMARY KEY,
                 created_at TEXT NOT NULL,
                 seq INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL DEFAULT 'studio',
                 voice TEXT NOT NULL,
                 voice_label TEXT NOT NULL,
                 is_voice_design INTEGER NOT NULL DEFAULT 0,
@@ -174,6 +175,9 @@ class AppDatabase:
                 has_timings INTEGER NOT NULL DEFAULT 0,
                 timings_json TEXT,
                 speaker_similarity REAL,
+                generation_time_sec REAL,
+                chunk_count INTEGER NOT NULL DEFAULT 1,
+                request_params_json TEXT,
                 audio_url TEXT NOT NULL,
                 search_text TEXT NOT NULL DEFAULT ''
             );
@@ -231,6 +235,15 @@ class AppDatabase:
         }
         if "speaker_similarity" not in history_cols:
             conn.execute("ALTER TABLE history ADD COLUMN speaker_similarity REAL")
+        if "source" not in history_cols:
+            conn.execute("ALTER TABLE history ADD COLUMN source TEXT NOT NULL DEFAULT 'studio'")
+        if "generation_time_sec" not in history_cols:
+            conn.execute("ALTER TABLE history ADD COLUMN generation_time_sec REAL")
+        if "chunk_count" not in history_cols:
+            conn.execute("ALTER TABLE history ADD COLUMN chunk_count INTEGER NOT NULL DEFAULT 1")
+        if "request_params_json" not in history_cols:
+            conn.execute("ALTER TABLE history ADD COLUMN request_params_json TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_history_source ON history(source)")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

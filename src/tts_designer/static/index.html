@@ -31,7 +31,7 @@
         } else if (appRoute === "/") {
           basePath = normPrefix(trimmed);
         } else {
-          var m = trimmed.match(/^(.*)\/(studio|api|settings)$/);
+          var m = trimmed.match(/^(.*)\/(studio|history|api|settings)$/);
           basePath = normPrefix(m ? m[1] : trimmed);
         }
       }
@@ -102,6 +102,7 @@
 
       <nav class="topbar-tabs" role="tablist" aria-label="Main sections">
         <button type="button" role="tab" class="tab-btn" id="tab-btn-studio" aria-selected="true" aria-controls="panel-studio" data-i18n="nav.studio">Voice Studio</button>
+        <button type="button" role="tab" class="tab-btn" id="tab-btn-history" aria-selected="false" aria-controls="panel-history" data-i18n="nav.history">History</button>
         <button type="button" role="tab" class="tab-btn" id="tab-btn-api" aria-selected="false" aria-controls="panel-api" data-i18n="nav.api">TTS API</button>
         <button type="button" role="tab" class="tab-btn" id="tab-btn-settings" aria-selected="false" aria-controls="panel-settings" data-i18n="nav.settings">Settings</button>
       </nav>
@@ -687,6 +688,126 @@
       </div>
     </div>
 
+    <!-- History Tab -->
+    <div id="panel-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-history" hidden>
+      <div class="tab-container tab-container-single">
+        <section class="panel panel-tab-fill" aria-labelledby="history-tab-heading">
+          <div class="panel-header">
+            <div>
+              <h2 id="history-tab-heading" class="panel-title" data-i18n="historyTab.title">Generation History</h2>
+              <p class="panel-desc" data-i18n="historyTab.desc">Inspect, search, play, and manage speech generated from Voice Studio, HTTP API, and MCP.</p>
+            </div>
+            <div class="panel-header-actions">
+              <span class="mono-badge" id="hist-tab-total-badge">0 / 100</span>
+              <button type="button" class="btn btn-secondary btn-icon" id="btn-hist-tab-refresh" data-tooltip="Refresh history" data-i18n-tooltip="historyTab.refresh" aria-label="Refresh history" data-i18n-aria-label="historyTab.refresh">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="23 4 23 10 17 10"/>
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                </svg>
+              </button>
+              <button type="button" class="btn btn-danger-outline btn-sm" id="btn-hist-tab-clear">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="3 6 5 6 21 6"/>
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                </svg>
+                <span id="btn-hist-tab-clear-label" data-i18n="historyTab.clearAll">Clear all</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="history-tab-toolbar">
+            <div class="source-pill-group" id="hist-source-tabs" role="group" aria-label="Source filter">
+              <button type="button" class="source-pill is-active" data-source="">
+                <span data-i18n="historyTab.sourceAll">All</span>
+                <span class="mono-badge" data-source-count="">0</span>
+              </button>
+              <button type="button" class="source-pill" data-source="studio">
+                <span data-i18n="historyTab.sourceStudio">Studio</span>
+                <span class="mono-badge" data-source-count="studio">0</span>
+              </button>
+              <button type="button" class="source-pill" data-source="api">
+                <span data-i18n="historyTab.sourceApi">API</span>
+                <span class="mono-badge" data-source-count="api">0</span>
+              </button>
+              <button type="button" class="source-pill" data-source="mcp">
+                <span data-i18n="historyTab.sourceMcp">MCP</span>
+                <span class="mono-badge" data-source-count="mcp">0</span>
+              </button>
+            </div>
+
+            <div class="history-tab-filters">
+              <input type="search" id="hist-tab-search" placeholder="Search text, voice, or instructions..." data-i18n-placeholder="historyTab.searchPlaceholder" aria-label="Search history">
+              <select id="hist-tab-voice" aria-label="Voice filter">
+                <option value="" data-i18n="historyTab.allVoices">All voices</option>
+              </select>
+              <select id="hist-tab-format" aria-label="Format filter">
+                <option value="" data-i18n="historyTab.allFormats">All formats</option>
+                <option value="mp3">MP3</option>
+                <option value="wav">WAV</option>
+                <option value="opus">OPUS</option>
+                <option value="aac">AAC</option>
+                <option value="flac">FLAC</option>
+              </select>
+              <select id="hist-tab-timings" aria-label="Timings filter">
+                <option value="" data-i18n="historyTab.allTimings">All timings</option>
+                <option value="true" data-i18n="historyTab.withTimings">With timings</option>
+                <option value="false" data-i18n="historyTab.withoutTimings">Without timings</option>
+              </select>
+              <select id="hist-tab-page-size" class="sort-select" aria-label="Items per page">
+                <option value="10">10</option>
+                <option value="20" selected>20</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="hist-tab-player-bar" class="history-player-bar" hidden>
+            <div class="history-player-meta" id="hist-tab-player-meta"></div>
+            <audio id="hist-tab-audio" controls preload="metadata"></audio>
+            <button type="button" class="btn btn-ghost btn-icon" id="btn-hist-tab-player-close" data-tooltip="Close" data-i18n-tooltip="common.close" aria-label="Close" data-i18n-aria-label="common.close">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="history-table-wrap">
+            <table class="history-table">
+              <thead>
+                <tr>
+                  <th data-i18n="historyTab.colTime">Time</th>
+                  <th data-i18n="historyTab.colSource">Source</th>
+                  <th data-i18n="historyTab.colVoice">Voice</th>
+                  <th data-i18n="historyTab.colText">Text</th>
+                  <th data-i18n="historyTab.colAudio">Audio</th>
+                  <th data-i18n="historyTab.colGenTime">Gen Time</th>
+                  <th data-i18n="historyTab.colSimilarity">Similarity</th>
+                  <th class="history-col-actions" data-i18n="historyTab.colActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="hist-tab-tbody"></tbody>
+            </table>
+          </div>
+
+          <nav id="hist-tab-pagination" class="pagination-bar" aria-label="History pagination" hidden>
+            <button type="button" class="btn btn-secondary btn-icon" id="btn-hist-page-prev" data-tooltip="Previous page" data-i18n-tooltip="voices.pagePrev" aria-label="Previous page" data-i18n-aria-label="voices.pagePrev">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"/>
+              </svg>
+            </button>
+            <span class="mono-badge" id="hist-tab-page-info">1 / 1</span>
+            <button type="button" class="btn btn-secondary btn-icon" id="btn-hist-page-next" data-tooltip="Next page" data-i18n-tooltip="voices.pageNext" aria-label="Next page" data-i18n-aria-label="voices.pageNext">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"/>
+              </svg>
+            </button>
+          </nav>
+        </section>
+      </div>
+    </div>
+
     <!-- API Tab -->
     <div id="panel-api" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-api" hidden>
       <div class="tab-container">
@@ -1266,7 +1387,7 @@
                 </div>
                 <div class="field">
                   <label for="set-history-max" data-i18n="settings.historyMax">Max History Items</label>
-                  <input id="set-history-max" name="history_max_items" type="number" inputmode="numeric" min="1" max="10000" step="1" value="30">
+                  <input id="set-history-max" name="history_max_items" type="number" inputmode="numeric" min="1" max="10000" step="1" value="100">
                 </div>
               </div>
 
@@ -1309,14 +1430,26 @@
                 </div>
               </div>
 
-              <div class="checkbox-with-help">
-                <label class="checkbox-inline">
-                  <input id="set-mcp-enabled" name="mcp_enabled" type="checkbox">
-                  <span data-i18n="settings.mcpEnabled">Enable MCP server (/mcp)</span>
-                </label>
-                <button type="button" class="help-tip-btn" data-tooltip="Exposes the Streamable HTTP MCP endpoint (/mcp) for AI coding agents. Applies immediately on Save without restarting." data-i18n-tooltip="settings.mcpEnabledHelp" aria-label="Exposes the Streamable HTTP MCP endpoint (/mcp) for AI coding agents. Applies immediately on Save without restarting." data-i18n-aria-label="settings.mcpEnabledHelp">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                </button>
+              <div class="settings-toggle-group">
+                <div class="checkbox-with-help">
+                  <label class="checkbox-inline">
+                    <input id="set-record-external-history" name="record_external_history" type="checkbox" checked>
+                    <span data-i18n="settings.recordExternalHistory">Record external API &amp; MCP history</span>
+                  </label>
+                  <button type="button" class="help-tip-btn" data-tooltip="Saves external HTTP API and MCP synthesis results in Generation History (within Max History Items). When off, external requests do not write to disk and MCP serves downloads from a temporary memory buffer." data-i18n-tooltip="settings.recordExternalHistoryHelp" aria-label="Saves external HTTP API and MCP synthesis results in Generation History (within Max History Items). When off, external requests do not write to disk and MCP serves downloads from a temporary memory buffer." data-i18n-aria-label="settings.recordExternalHistoryHelp">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  </button>
+                </div>
+
+                <div class="checkbox-with-help">
+                  <label class="checkbox-inline">
+                    <input id="set-mcp-enabled" name="mcp_enabled" type="checkbox">
+                    <span data-i18n="settings.mcpEnabled">Enable MCP server (/mcp)</span>
+                  </label>
+                  <button type="button" class="help-tip-btn" data-tooltip="Exposes the Streamable HTTP MCP endpoint (/mcp) for AI coding agents. Applies immediately on Save without restarting." data-i18n-tooltip="settings.mcpEnabledHelp" aria-label="Exposes the Streamable HTTP MCP endpoint (/mcp) for AI coding agents. Applies immediately on Save without restarting." data-i18n-aria-label="settings.mcpEnabledHelp">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  </button>
+                </div>
               </div>
 
               <div class="form-footer">
@@ -2059,6 +2192,80 @@
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- History Detail Modal -->
+  <dialog id="history-detail-dialog" class="dialog-lg" closedby="any" aria-labelledby="history-detail-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <div class="history-detail-title-wrap">
+          <h1 id="history-detail-title" class="dialog-title" data-i18n="historyDetail.title">Generation Details</h1>
+          <div id="hd-badges" class="history-detail-badges"></div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-close-history-detail" data-tooltip="Close" data-i18n-tooltip="common.close" data-tooltip-pos="left" aria-label="Close" data-i18n-aria-label="common.close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="dialog-body-scroll stack">
+        <div class="history-detail-player">
+          <audio id="hd-audio" controls preload="metadata"></audio>
+        </div>
+
+        <div id="hd-meta-grid" class="history-detail-meta"></div>
+
+        <section class="history-detail-section">
+          <div class="history-detail-section-head">
+            <h2 class="section-title" data-i18n="historyDetail.textTitle">Input Script</h2>
+            <button type="button" class="btn btn-ghost btn-icon" id="btn-hd-copy-text" data-tooltip="Copy" data-i18n-tooltip="common.copy" data-tooltip-pos="left" aria-label="Copy" data-i18n-aria-label="common.copy">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+            </button>
+          </div>
+          <pre id="hd-text" class="history-detail-pre"></pre>
+        </section>
+
+        <section class="history-detail-section" id="hd-instruct-section" hidden>
+          <div class="history-detail-section-head">
+            <h2 class="section-title" data-i18n="historyDetail.instructionsTitle">Instructions</h2>
+            <button type="button" class="btn btn-ghost btn-icon" id="btn-hd-copy-instruct" data-tooltip="Copy" data-i18n-tooltip="common.copy" data-tooltip-pos="left" aria-label="Copy" data-i18n-aria-label="common.copy">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+            </button>
+          </div>
+          <pre id="hd-instruct" class="history-detail-pre"></pre>
+        </section>
+
+        <section class="history-detail-section">
+          <div class="history-detail-section-head">
+            <h2 class="section-title" data-i18n="historyDetail.paramsTitle">Generation Parameters</h2>
+          </div>
+          <div id="hd-params" class="history-detail-params"></div>
+        </section>
+
+        <section class="history-detail-section" id="hd-timings-section" hidden>
+          <div class="history-detail-section-head">
+            <h2 class="section-title" data-i18n="historyDetail.timingsTitle">Word Timestamps</h2>
+          </div>
+          <div id="hd-timings-words" class="history-detail-words"></div>
+        </section>
+      </div>
+
+      <div class="dialog-footer history-detail-footer">
+        <button type="button" class="btn btn-secondary" id="btn-hd-retest" data-i18n="history.loadToStudio">Load into Studio</button>
+        <button type="button" class="btn btn-secondary" id="btn-hd-clone" data-i18n="result.saveAsClone">Save as Clone</button>
+        <a class="btn btn-secondary" id="btn-hd-download" download data-i18n="result.downloadAudio">Download Audio</a>
+        <button type="button" class="btn btn-secondary" id="btn-hd-timings-dl" hidden data-i18n="result.downloadTimings">Download Timings</button>
+        <button type="button" class="btn btn-secondary btn-delete-confirm" id="btn-hd-delete" data-i18n="common.delete">Delete</button>
       </div>
     </div>
   </dialog>

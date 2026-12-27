@@ -51,6 +51,7 @@ Creating, editing, cloning, and publishing voices is managed directly by the use
 
 ### Speech synthesis options (`POST /v1/audio/speech` & `/v1/audio/speech-with-timings`)
 
+- `save_history` (`bool`, optional, default inherits Settings `record_external_history`, which is `true`): records external HTTP API / MCP synthesis into unified Generation History (`/history`, `HISTORY_MAX_ITEMS=100`). Pass `false` to skip disk persistence on a request.
 - `normalize_text` (`bool`, optional, default `true`): cleans markdown wrappers, emojis, control chars, tildes (`5~10` -> `5 to 10` / `5에서 10`), and repeated punctuation before synthesis.
 - `sampling_preset` (`expressive` | `native` | `balanced` | `stable` | `strict`, optional): applies a sampling preset across all synthesis modes (`custom_voice`, `clone`, etc.).
 - `temperature` (`0.05..2.0`), `top_p` (`0.1..1.0`), `repetition_penalty` (`1.0..2.0`): optional per-request sampling overrides.

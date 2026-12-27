@@ -57,6 +57,7 @@ def _build_clone_test_app(tmp_path: Path, model: _FakeCloneModel) -> TestClient:
         project_root=tmp_path,
         history_dir=tmp_path / "history",
         idle_timeout_seconds=0.0,
+        record_external_history=False,
     )
     reg = VoiceRegistry(tmp_path)
     reg.upsert_profile(
@@ -217,6 +218,7 @@ def test_profile_sampling_preset_precedence_export_import_and_db_migration(tmp_p
         project_root=tmp_path,
         history_dir=tmp_path / "history",
         idle_timeout_seconds=0.0,
+        record_external_history=False,
     )
     reg = VoiceRegistry(tmp_path)
     reg.upsert_profile(

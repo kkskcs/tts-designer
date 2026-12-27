@@ -9,12 +9,14 @@ import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
 from tts_designer.audio import AudioFormat
 from tts_designer.db import AppDatabase, build_search_clause
+
+HistorySource = Literal["studio", "api", "mcp"]
 
 
 class HistoryItem(BaseModel):
@@ -22,6 +24,7 @@ class HistoryItem(BaseModel):
 
     id: str
     created_at: str
+    source: HistorySource = "studio"
     voice: str
     voice_label: str
     is_voice_design: bool = False
@@ -35,6 +38,9 @@ class HistoryItem(BaseModel):
     sample_rate: int = 24000
     has_timings: bool = False
     speaker_similarity: float | None = None
+    generation_time_sec: float | None = None
+    chunk_count: int = 1
+    request_params: dict[str, Any] | None = None
     audio_url: str
 
 
@@ -50,9 +56,26 @@ def _history_search_text(item: HistoryItem) -> str:
 
 
 def _row_to_history_item(row: sqlite3.Row) -> HistoryItem:
+    keys = set(row.keys())
+    raw_source = row["source"] if "source" in keys else "studio"
+    source: HistorySource = (
+        raw_source if raw_source in ("studio", "api", "mcp") else "studio"
+    )
+    raw_params = row["request_params_json"] if "request_params_json" in keys else None
+    request_params: dict[str, Any] | None = None
+    if isinstance(raw_params, str) and raw_params.strip():
+        try:
+            parsed = json.loads(raw_params)
+            if isinstance(parsed, dict):
+                request_params = parsed
+        except json.JSONDecodeError:
+            request_params = None
+    raw_gen_time = row["generation_time_sec"] if "generation_time_sec" in keys else None
+    raw_chunks = row["chunk_count"] if "chunk_count" in keys else 1
     return HistoryItem(
         id=row["id"],
         created_at=row["created_at"],
+        source=source,
         voice=row["voice"],
         voice_label=row["voice_label"],
         is_voice_design=bool(row["is_voice_design"]),
@@ -68,6 +91,9 @@ def _row_to_history_item(row: sqlite3.Row) -> HistoryItem:
         speaker_similarity=float(row["speaker_similarity"])
         if row["speaker_similarity"] is not None
         else None,
+        generation_time_sec=float(raw_gen_time) if raw_gen_time is not None else None,
+        chunk_count=max(1, int(raw_chunks)) if raw_chunks is not None else 1,
+        request_params=request_params,
         audio_url=row["audio_url"],
     )
 
@@ -79,7 +105,7 @@ class HistoryStore:
         self,
         history_dir: Path,
         project_root: Path | None = None,
-        max_items: int = 30,
+        max_items: int = 100,
         *,
         db: AppDatabase | None = None,
     ) -> None:
@@ -106,17 +132,24 @@ class HistoryStore:
         timings_json: str | None = None,
     ) -> None:
         search_text = _history_search_text(item)
+        request_params_json = (
+            json.dumps(item.request_params, ensure_ascii=False)
+            if item.request_params is not None
+            else None
+        )
         conn.execute(
             """
             INSERT INTO history (
-                id, created_at, seq, voice, voice_label, is_voice_design,
+                id, created_at, seq, source, voice, voice_label, is_voice_design,
                 voice_design_engine, gender, language, instructions, text,
                 response_format, duration_sec, sample_rate, has_timings,
-                timings_json, speaker_similarity, audio_url, search_text
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                timings_json, speaker_similarity, generation_time_sec,
+                chunk_count, request_params_json, audio_url, search_text
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 created_at = excluded.created_at,
                 seq = excluded.seq,
+                source = excluded.source,
                 voice = excluded.voice,
                 voice_label = excluded.voice_label,
                 is_voice_design = excluded.is_voice_design,
@@ -131,6 +164,9 @@ class HistoryStore:
                 has_timings = excluded.has_timings,
                 timings_json = excluded.timings_json,
                 speaker_similarity = excluded.speaker_similarity,
+                generation_time_sec = excluded.generation_time_sec,
+                chunk_count = excluded.chunk_count,
+                request_params_json = excluded.request_params_json,
                 audio_url = excluded.audio_url,
                 search_text = excluded.search_text
             """,
@@ -138,6 +174,7 @@ class HistoryStore:
                 item.id,
                 item.created_at,
                 seq,
+                item.source,
                 item.voice,
                 item.voice_label,
                 1 if item.is_voice_design else 0,
@@ -152,6 +189,9 @@ class HistoryStore:
                 1 if item.has_timings else 0,
                 timings_json,
                 item.speaker_similarity,
+                item.generation_time_sec,
+                max(1, int(item.chunk_count)),
+                request_params_json,
                 item.audio_url,
                 search_text,
             ),
@@ -222,6 +262,7 @@ class HistoryStore:
     def add_entry(
         self,
         *,
+        source: HistorySource = "studio",
         voice: str,
         voice_label: str,
         is_voice_design: bool,
@@ -236,6 +277,9 @@ class HistoryStore:
         audio_bytes: bytes,
         timings_payload: dict[str, Any] | None = None,
         speaker_similarity: float | None = None,
+        generation_time_sec: float | None = None,
+        chunk_count: int = 1,
+        request_params: dict[str, Any] | None = None,
     ) -> HistoryItem:
         with self._lock:
             self._history_dir.mkdir(parents=True, exist_ok=True)
@@ -257,6 +301,7 @@ class HistoryStore:
             item = HistoryItem(
                 id=item_id,
                 created_at=datetime.now(timezone.utc).isoformat(),
+                source=source,
                 voice=voice,
                 voice_label=voice_label,
                 is_voice_design=is_voice_design,
@@ -270,6 +315,13 @@ class HistoryStore:
                 sample_rate=int(sample_rate),
                 has_timings=has_timings,
                 speaker_similarity=speaker_similarity,
+                generation_time_sec=(
+                    round(float(generation_time_sec), 3)
+                    if generation_time_sec is not None
+                    else None
+                ),
+                chunk_count=max(1, int(chunk_count)),
+                request_params=request_params,
                 audio_url=f"/history/{item_id}/audio",
             )
             with self._db.transaction() as conn:
@@ -290,14 +342,26 @@ class HistoryStore:
         offset: int = 0,
         q: str | None = None,
         voice: str | None = None,
+        source: HistorySource | None = None,
+        response_format: str | None = None,
+        has_timings: bool | None = None,
     ) -> tuple[list[HistoryItem], int]:
-        """Query history items with optional voice filter, FTS5/REGEXP search, and pagination."""
+        """Query history items with optional source/voice/format filters, FTS5/REGEXP search, and pagination."""
         clauses: list[str] = []
         params: list[Any] = []
 
+        if source is not None:
+            clauses.append("h.source = ?")
+            params.append(source)
         if voice is not None and voice.strip():
             clauses.append("LOWER(h.voice) = ?")
             params.append(voice.strip().lower())
+        if response_format is not None and response_format.strip():
+            clauses.append("LOWER(h.response_format) = ?")
+            params.append(response_format.strip().lower())
+        if has_timings is not None:
+            clauses.append("h.has_timings = ?")
+            params.append(1 if has_timings else 0)
         if q is not None and q.strip():
             search_sql, search_params = build_search_clause(
                 q.strip(),
@@ -327,6 +391,20 @@ class HistoryStore:
                 [*params, int(limit), int(offset)],
             )
         return [_row_to_history_item(row) for row in rows], total
+
+    def count_by_source(self) -> dict[str, int]:
+        """Return total and per-source item counts."""
+        rows = self._db.query_all(
+            "SELECT source, COUNT(*) AS cnt FROM history GROUP BY source"
+        )
+        counts: dict[str, int] = {"total": 0, "studio": 0, "api": 0, "mcp": 0}
+        for row in rows:
+            src = str(row["source"] or "studio")
+            cnt = int(row["cnt"] or 0)
+            counts["total"] += cnt
+            if src in counts:
+                counts[src] += cnt
+        return counts
 
     def list_items(self) -> list[HistoryItem]:
         """Return all history entries ordered newest first."""
@@ -364,16 +442,30 @@ class HistoryStore:
                 shutil.rmtree(item_dir, ignore_errors=True)
             return True
 
-    def clear_all(self) -> int:
+    def clear_all(self, source: HistorySource | None = None) -> int:
         with self._lock, self._db.transaction() as conn:
-            rows = conn.execute("SELECT id FROM history").fetchall()
+            if source is None:
+                rows = conn.execute("SELECT id FROM history").fetchall()
+                count = len(rows)
+                for row in rows:
+                    item_dir = (self._history_dir / str(row["id"])).resolve()
+                    if item_dir.parent == self._history_dir and item_dir.is_dir():
+                        shutil.rmtree(item_dir, ignore_errors=True)
+                conn.execute("DELETE FROM history")
+                conn.execute("DELETE FROM history_fts")
+                return count
+
+            rows = conn.execute(
+                "SELECT id FROM history WHERE source = ?", (source,)
+            ).fetchall()
             count = len(rows)
             for row in rows:
-                item_dir = (self._history_dir / str(row["id"])).resolve()
+                item_id = str(row["id"])
+                item_dir = (self._history_dir / item_id).resolve()
                 if item_dir.parent == self._history_dir and item_dir.is_dir():
                     shutil.rmtree(item_dir, ignore_errors=True)
-            conn.execute("DELETE FROM history")
-            conn.execute("DELETE FROM history_fts")
+                conn.execute("DELETE FROM history WHERE id = ?", (item_id,))
+                conn.execute("DELETE FROM history_fts WHERE history_id = ?", (item_id,))
             return count
 
     def close(self) -> None:

@@ -46,6 +46,7 @@ def create_embedded_mcp_server(
     eng: TTSEngine,
     hist_store: HistoryStore,
     start_job_fn: Callable[[SpeechJobRequest], Any],
+    register_temp_audio_fn: Callable[..., str],
     get_job_response_fn: Callable[[str], SpeechJobStatusResponse | None],
     get_base_url: Callable[[], str],
 ) -> tuple[MCPServer, Starlette]:
@@ -290,6 +291,7 @@ def create_embedded_mcp_server(
         trim_silence: bool | None,
         normalize_loudness: bool | None,
         auto_chunk: bool | None,
+        save_history: bool | None,
     ) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": "qwen3-tts",
@@ -297,7 +299,7 @@ def create_embedded_mcp_server(
             "voice": voice,
             "response_format": response_format,
             "speed": speed,
-            "save_history": True,
+            "save_history": save_history,
         }
         optional: dict[str, Any] = {
             "language": language,
@@ -327,6 +329,9 @@ def create_embedded_mcp_server(
         language: str,
         timings_payload: dict[str, Any] | None = None,
         speaker_similarity: float | None = None,
+        generation_time_sec: float | None = None,
+        chunk_count: int = 1,
+        request_params: dict[str, Any] | None = None,
     ) -> str:
         is_vd = req.voice.strip().lower() in ("voice-design", "__voice_design__")
         resolved_gender = req.gender
@@ -341,6 +346,7 @@ def create_embedded_mcp_server(
             except VoiceNotFoundError:
                 voice_label = voice
         item = hist_store.add_entry(
+            source="mcp",
             voice=voice,
             voice_label=voice_label,
             is_voice_design=is_vd,
@@ -355,6 +361,9 @@ def create_embedded_mcp_server(
             audio_bytes=audio_bytes,
             timings_payload=timings_payload,
             speaker_similarity=speaker_similarity,
+            generation_time_sec=generation_time_sec,
+            chunk_count=chunk_count,
+            request_params=request_params,
         )
         return item.id
 
@@ -377,8 +386,12 @@ def create_embedded_mcp_server(
         trim_silence: bool | None = None,
         normalize_loudness: bool | None = None,
         auto_chunk: bool | None = None,
+        save_history: bool | None = None,
     ) -> dict[str, Any]:
         """Synthesize speech synchronously and return downloadable audio_url/timings_url."""
+        should_save = (
+            save_history if save_history is not None else cfg.record_external_history
+        )
         kwargs = _build_speech_kwargs(
             text=text,
             voice=voice,
@@ -394,6 +407,7 @@ def create_embedded_mcp_server(
             trim_silence=trim_silence,
             normalize_loudness=normalize_loudness,
             auto_chunk=auto_chunk,
+            save_history=should_save,
         )
         try:
             if with_timings:
@@ -411,24 +425,50 @@ def create_embedded_mcp_server(
                     "text": resp.text,
                     "words": words_dump,
                 }
-                hist_id = _record_mcp_history(
-                    req=req,
-                    voice=resp.voice,
-                    audio_bytes=audio_bytes,
-                    audio_format=resp.format,
-                    duration_sec=resp.duration_sec,
-                    sample_rate=resp.sample_rate,
-                    language=resp.language,
-                    timings_payload=timings_payload,
-                    speaker_similarity=resp.speaker_similarity,
-                )
+                if should_save:
+                    hist_id = _record_mcp_history(
+                        req=req,
+                        voice=resp.voice,
+                        audio_bytes=audio_bytes,
+                        audio_format=resp.format,
+                        duration_sec=resp.duration_sec,
+                        sample_rate=resp.sample_rate,
+                        language=resp.language,
+                        timings_payload=timings_payload,
+                        speaker_similarity=resp.speaker_similarity,
+                        generation_time_sec=resp.generation_time_sec,
+                        chunk_count=resp.chunk_count,
+                        request_params=resp.request_params,
+                    )
+                    audio_url = _abs_url(f"/history/{hist_id}/audio")
+                    timings_url = _abs_url(f"/admin/history/{hist_id}/timings")
+                else:
+                    hist_id = None
+                    temp_job_id = register_temp_audio_fn(
+                        voice=resp.voice,
+                        language=resp.language,
+                        audio_format=resp.format,
+                        sample_rate=resp.sample_rate,
+                        duration_sec=resp.duration_sec,
+                        text=resp.text,
+                        audio_bytes=audio_bytes,
+                        timings_payload=timings_payload,
+                        speaker_similarity=resp.speaker_similarity,
+                        chunk_count=resp.chunk_count,
+                        generation_time_sec=resp.generation_time_sec,
+                        words=resp.words,
+                    )
+                    audio_url = _abs_url(f"/v1/jobs/{temp_job_id}/audio")
+                    timings_url = _abs_url(f"/v1/jobs/{temp_job_id}/timings")
+
                 result: dict[str, Any] = {
                     "history_id": hist_id,
-                    "audio_url": _abs_url(f"/history/{hist_id}/audio"),
-                    "timings_url": _abs_url(f"/admin/history/{hist_id}/timings"),
+                    "audio_url": audio_url,
+                    "timings_url": timings_url,
                     "format": resp.format,
                     "sample_rate": resp.sample_rate,
                     "duration_sec": resp.duration_sec,
+                    "generation_time_sec": resp.generation_time_sec,
                     "bytes_size": len(audio_bytes),
                     "voice": resp.voice,
                     "language": resp.language,
@@ -442,23 +482,44 @@ def create_embedded_mcp_server(
 
             req_basic = SpeechRequest(**kwargs)
             synth = await eng.synthesize(req_basic)
-            hist_id = _record_mcp_history(
-                req=req_basic,
-                voice=synth.voice,
-                audio_bytes=synth.encoded_bytes,
-                audio_format=synth.audio_format,
-                duration_sec=synth.duration_sec,
-                sample_rate=synth.sample_rate,
-                language=synth.language,
-                speaker_similarity=synth.speaker_similarity,
-            )
+            if should_save:
+                hist_id = _record_mcp_history(
+                    req=req_basic,
+                    voice=synth.voice,
+                    audio_bytes=synth.encoded_bytes,
+                    audio_format=synth.audio_format,
+                    duration_sec=synth.duration_sec,
+                    sample_rate=synth.sample_rate,
+                    language=synth.language,
+                    speaker_similarity=synth.speaker_similarity,
+                    generation_time_sec=synth.generation_time_sec,
+                    chunk_count=synth.chunk_count,
+                    request_params=synth.request_params,
+                )
+                audio_url = _abs_url(f"/history/{hist_id}/audio")
+            else:
+                hist_id = None
+                temp_job_id = register_temp_audio_fn(
+                    voice=synth.voice,
+                    language=synth.language,
+                    audio_format=synth.audio_format,
+                    sample_rate=synth.sample_rate,
+                    duration_sec=synth.duration_sec,
+                    text=req_basic.input,
+                    audio_bytes=synth.encoded_bytes,
+                    speaker_similarity=synth.speaker_similarity,
+                    chunk_count=synth.chunk_count,
+                    generation_time_sec=synth.generation_time_sec,
+                )
+                audio_url = _abs_url(f"/v1/jobs/{temp_job_id}/audio")
             return {
                 "history_id": hist_id,
-                "audio_url": _abs_url(f"/history/{hist_id}/audio"),
+                "audio_url": audio_url,
                 "timings_url": None,
                 "format": synth.audio_format,
                 "sample_rate": synth.sample_rate,
                 "duration_sec": synth.duration_sec,
+                "generation_time_sec": synth.generation_time_sec,
                 "bytes_size": len(synth.encoded_bytes),
                 "voice": synth.voice,
                 "language": synth.language,
@@ -491,6 +552,7 @@ def create_embedded_mcp_server(
         trim_silence: bool | None = None,
         normalize_loudness: bool | None = None,
         auto_chunk: bool | None = None,
+        save_history: bool | None = None,
     ) -> dict[str, Any]:
         """Start an async speech synthesis job for long scripts; poll with get_speech_job."""
         kwargs = _build_speech_kwargs(
@@ -508,6 +570,7 @@ def create_embedded_mcp_server(
             trim_silence=trim_silence,
             normalize_loudness=normalize_loudness,
             auto_chunk=auto_chunk,
+            save_history=save_history,
         )
         kwargs["with_timings"] = with_timings
         if whisper_language is not None:

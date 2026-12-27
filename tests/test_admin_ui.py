@@ -126,8 +126,11 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert "vf-mode-voxcpm2" not in r.text
         assert "vf-supertonic-section" not in r.text
         assert "tab-btn-studio" in r.text
+        assert "tab-btn-history" in r.text
         assert "tab-btn-api" in r.text
         assert "tab-btn-settings" in r.text
+        assert "panel-history" in r.text
+        assert "history-detail-dialog" in r.text
         assert "panel-api" in r.text
         assert "panel-settings" in r.text
         assert "history-list" in r.text
@@ -275,7 +278,16 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
         assert 'apiFetch("/' not in js.text
         assert 'apiFetch(`/' not in js.text
 
-        for path in ("/studio", "/studio/", "/api", "/api/", "/settings", "/settings/"):
+        for path in (
+            "/studio",
+            "/studio/",
+            "/history",
+            "/history/",
+            "/api",
+            "/api/",
+            "/settings",
+            "/settings/",
+        ):
             tab_page = client.get(path, follow_redirects=False)
             assert tab_page.status_code == 200
             assert "tab-btn-studio" in tab_page.text
@@ -811,6 +823,12 @@ def test_history_and_clip_from_history(tmp_path: Path) -> None:
         assert hist[0]["id"] == hid2
         assert hist[0]["voice_label"] == "소희"
         assert hist[0]["has_timings"] is True
+        assert isinstance(hist[0]["generation_time_sec"], float)
+        assert hist[0]["chunk_count"] >= 1
+        assert isinstance(hist[0]["request_params"], dict)
+        assert hist[0]["request_params"]["response_format"] == "mp3"
+        assert isinstance(hist[1]["generation_time_sec"], float)
+        assert isinstance(hist[1]["request_params"], dict)
 
         # Audio and timings endpoints serve stored artifacts
         assert client.get(f"/history/{hid1}/audio").status_code == 200
@@ -839,6 +857,44 @@ def test_history_and_clip_from_history(tmp_path: Path) -> None:
         assert len(client.get("/admin/history").json()["items"]) == 1
         assert client.delete("/admin/history").json()["deleted"] == 1
         assert client.get("/admin/history").json()["items"] == []
+
+        # Source separation (studio vs api) + filtering + record_external_history toggle
+        studio_job = client.post(
+            "/admin/jobs/speech",
+            json={"input": "스튜디오 문장", "voice": "sohee", "save_history": True},
+        )
+        assert studio_job.status_code == 202
+        studio_jid = studio_job.json()["job_id"]
+        for _ in range(40):
+            if client.get(f"/admin/jobs/{studio_jid}").json()["status"] == "done":
+                break
+        api_res = client.post(
+            "/v1/audio/speech",
+            json={"input": "외부 API 문장", "voice": "sohee", "response_format": "wav"},
+        )
+        assert api_res.status_code == 200
+        all_h = client.get("/admin/history").json()
+        assert all_h["counts"]["studio"] == 1
+        assert all_h["counts"]["api"] == 1
+        assert len(client.get("/admin/history?source=studio").json()["items"]) == 1
+        assert len(client.get("/admin/history?source=api&response_format=wav").json()["items"]) == 1
+        assert len(client.get("/admin/history?q=외부").json()["items"]) == 1
+
+        # Clear only studio -> api row stays intact
+        assert client.delete("/admin/history?source=studio").json()["deleted"] == 1
+        after_studio_clear = client.get("/admin/history").json()
+        assert after_studio_clear["counts"]["studio"] == 0
+        assert after_studio_clear["counts"]["api"] == 1
+
+        # Disable record_external_history -> external /v1/audio/speech does not persist
+        assert client.put("/admin/settings", json={"record_external_history": False}).status_code == 200
+        api_no_rec = client.post(
+            "/v1/audio/speech",
+            json={"input": "기록 안 되는 문장", "voice": "sohee"},
+        )
+        assert api_no_rec.status_code == 200
+        assert "X-History-Id" not in api_no_rec.headers
+        assert client.get("/admin/history").json()["counts"]["api"] == 1
 
 
 def test_runtime_settings_get_and_update(tmp_path: Path) -> None:
@@ -1322,7 +1378,7 @@ def test_live_switch_data_root_reloads_stores_and_persists(tmp_path: Path) -> No
         )
         assert sw_b.status_code == 200
         b_data = sw_b.json()
-        assert b_data["history_max_items"] == 30
+        assert b_data["history_max_items"] == 100
         assert b_data["storage"]["data_root"] == str(vault_b.resolve())
         b_voices = [v["name"] for v in client.get("/v1/voices").json()["voices"]]
         assert "alpha-voice" not in b_voices
@@ -1700,6 +1756,10 @@ def test_reverse_proxy_subpath_and_root_path_support(tmp_path: Path) -> None:
         assert '<base href="/a/b/tts/">' in r_nested.text
         assert '<meta name="app-root-path" content="/a/b/tts">' in r_nested.text
         assert '<meta name="app-route" content="/api">' in r_nested.text
+
+        r_history = client.get("/history", headers={"X-Forwarded-Prefix": "/tts"})
+        assert r_history.status_code == 200
+        assert '<meta name="app-route" content="/history">' in r_history.text
 
         r_settings = client.get("/settings", headers={"X-Forwarded-Prefix": "/tts"})
         assert r_settings.status_code == 200

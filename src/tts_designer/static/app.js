@@ -82,6 +82,20 @@ const state = {
   },
   isGenerating: false,
   lastActivityLogKey: null,
+  historyTab: {
+    items: [],
+    total: 0,
+    maxItems: 100,
+    counts: { total: 0, studio: 0, api: 0, mcp: 0 },
+    source: "",
+    q: "",
+    voice: "",
+    format: "",
+    timings: "",
+    page: 1,
+    pageSize: 20,
+    playingId: null,
+  },
 };
 
 const el = {
@@ -94,11 +108,33 @@ const el = {
   btnTheme: document.getElementById("btn-theme"),
 
   tabBtnStudio: document.getElementById("tab-btn-studio"),
+  tabBtnHistory: document.getElementById("tab-btn-history"),
   tabBtnApi: document.getElementById("tab-btn-api"),
   tabBtnSettings: document.getElementById("tab-btn-settings"),
   panelStudio: document.getElementById("panel-studio"),
+  panelHistory: document.getElementById("panel-history"),
   panelApi: document.getElementById("panel-api"),
   panelSettings: document.getElementById("panel-settings"),
+
+  histTabTotalBadge: document.getElementById("hist-tab-total-badge"),
+  btnHistTabRefresh: document.getElementById("btn-hist-tab-refresh"),
+  btnHistTabClear: document.getElementById("btn-hist-tab-clear"),
+  btnHistTabClearLabel: document.getElementById("btn-hist-tab-clear-label"),
+  histSourceTabs: document.getElementById("hist-source-tabs"),
+  histTabSearch: document.getElementById("hist-tab-search"),
+  histTabVoice: document.getElementById("hist-tab-voice"),
+  histTabFormat: document.getElementById("hist-tab-format"),
+  histTabTimings: document.getElementById("hist-tab-timings"),
+  histTabPageSize: document.getElementById("hist-tab-page-size"),
+  histTabPlayerBar: document.getElementById("hist-tab-player-bar"),
+  histTabPlayerMeta: document.getElementById("hist-tab-player-meta"),
+  histTabAudio: document.getElementById("hist-tab-audio"),
+  btnHistTabPlayerClose: document.getElementById("btn-hist-tab-player-close"),
+  histTabTbody: document.getElementById("hist-tab-tbody"),
+  histTabPagination: document.getElementById("hist-tab-pagination"),
+  btnHistPagePrev: document.getElementById("btn-hist-page-prev"),
+  histTabPageInfo: document.getElementById("hist-tab-page-info"),
+  btnHistPageNext: document.getElementById("btn-hist-page-next"),
   studioWorkspace: document.getElementById("studio-workspace"),
   studioColMain: document.getElementById("studio-col-main"),
   studioColRightWrap: document.getElementById("studio-col-right-wrap"),
@@ -197,6 +233,7 @@ const el = {
   setBaseModel: document.getElementById("set-base-model"),
   setDesignModel: document.getElementById("set-design-model"),
   setWhisperModel: document.getElementById("set-whisper-model"),
+  setRecordExternalHistory: document.getElementById("set-record-external-history"),
   setMcpEnabled: document.getElementById("set-mcp-enabled"),
   setNormalizeText: document.getElementById("set-normalize-text"),
   setCloneTemperature: document.getElementById("set-clone-temperature"),
@@ -717,6 +754,7 @@ async function loadVoices({ prefetched = null } = {}) {
     state.voices = (data.voices || []).map((v, i) => ({ ...v, _idx: i }));
     renderVoiceSelect();
     renderApiVoiceSelect();
+    syncHistoryVoiceOptions();
     renderDynamicFilterPopovers();
     renderVoicesList();
     renderApiSnippets();
@@ -1846,7 +1884,7 @@ function buildSimilarityBadge(simRaw) {
 
 function renderWordTokens(words) {
   el.wordTokens.textContent = "";
-  el.timingsCount.textContent = `${words.length} words`;
+  el.timingsCount.textContent = tr("result.wordsCount", { count: words.length });
   for (const w of words) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -2157,10 +2195,14 @@ async function handleGenerateSubmit(e) {
     el.btnDownloadAudio.download = `tts-${res.voice}.${fmt}`;
     el.btnSaveAsClone.hidden = false;
     renderResultMeta([
-      `voice: ${res.voice}`,
-      `${Number(res.duration_sec).toFixed(2)}s`,
-      `${res.sample_rate} Hz`,
-      fmt.toUpperCase(),
+      tr("result.voiceBadge", { voice: res.voice }),
+      `${fmt.toUpperCase()} · ${Number(res.duration_sec).toFixed(2)}s · ${res.sample_rate} Hz`,
+      res.generation_time_sec != null
+        ? tr("historyTab.genTimeBadge", { sec: Number(res.generation_time_sec).toFixed(1) })
+        : null,
+      (res.chunk_count || 1) > 1
+        ? tr("historyTab.chunksBadge", { count: res.chunk_count })
+        : null,
       buildSimilarityBadge(res.speaker_similarity),
     ]);
 
@@ -2913,36 +2955,43 @@ el.deleteDialog.addEventListener("close", async () => {
 /* ---------- Tab Switching & Studio Collapse ---------- */
 const TAB_PATHS = {
   studio: "",
+  history: "history",
   api: "api",
   settings: "settings",
 };
 
 function tabFromLocation() {
   const path = getRelativeAppPath(location.pathname);
+  if (path === "/history") return "history";
   if (path === "/api") return "api";
   if (path === "/settings") return "settings";
   if (path === "/studio" || path === "/") {
     const hash = (location.hash || "").replace(/^#/, "");
-    if (["api", "settings"].includes(hash)) return hash;
+    if (["history", "api", "settings"].includes(hash)) return hash;
     return "studio";
   }
   return "studio";
 }
 
 function switchTab(tabName, { push = true } = {}) {
-  const valid = ["studio", "api", "settings"].includes(tabName) ? tabName : "studio";
+  const valid = ["studio", "history", "api", "settings"].includes(tabName) ? tabName : "studio";
   state.activeTab = valid;
   document.body.dataset.activeTab = valid;
   if (valid !== "studio" && state.resultDrawerOpen) {
     setResultDrawerOpen(false);
   }
+  if (valid !== "history" && el.histTabAudio && !el.histTabAudio.paused) {
+    el.histTabAudio.pause();
+  }
 
   const tabs = [
     ["studio", el.tabBtnStudio, el.panelStudio],
+    ["history", el.tabBtnHistory, el.panelHistory],
     ["api", el.tabBtnApi, el.panelApi],
     ["settings", el.tabBtnSettings, el.panelSettings],
   ];
   for (const [key, btn, panel] of tabs) {
+    if (!btn || !panel) continue;
     const active = key === valid;
     btn.setAttribute("aria-selected", String(active));
     panel.hidden = !active;
@@ -2955,7 +3004,10 @@ function switchTab(tabName, { push = true } = {}) {
     history.replaceState({ tab: valid }, "", targetPath);
   }
 
-  if (valid === "api") {
+  if (valid === "history") {
+    syncHistoryVoiceOptions();
+    loadHistoryTab();
+  } else if (valid === "api") {
     renderApiSnippets();
     loadCatalogPreview();
   } else if (valid === "settings") {
@@ -3004,10 +3056,13 @@ function setResultDrawerOpen(open) {
 /* ---------- Studio Persistent History ---------- */
 async function loadHistory({ prefetched = null } = {}) {
   try {
-    const resp = await (prefetched || apiFetch("admin/history"));
+    const resp = await (prefetched || apiFetch("admin/history?source=studio"));
     const data = await resp.json();
     state.history = Array.isArray(data.items) ? data.items : [];
     renderHistoryList();
+    if (state.activeTab === "history") {
+      loadHistoryTab();
+    }
   } catch (err) {
     showToast(tr("history.loadFailed", { msg: err.message }), true);
   }
@@ -3078,10 +3133,14 @@ async function selectHistoryItem(item, { autoplay = true } = {}) {
     }
 
     renderResultMeta([
-      `voice: ${item.voice_label || item.voice}`,
-      `${Number(item.duration_sec || 0).toFixed(2)}s`,
-      `${item.sample_rate || 24000} Hz`,
-      String(item.response_format || "mp3").toUpperCase(),
+      tr("result.voiceBadge", { voice: item.voice_label || item.voice }),
+      `${String(item.response_format || "mp3").toUpperCase()} · ${Number(item.duration_sec || 0).toFixed(2)}s · ${item.sample_rate || 24000} Hz`,
+      item.generation_time_sec != null
+        ? tr("historyTab.genTimeBadge", { sec: Number(item.generation_time_sec).toFixed(1) })
+        : null,
+      (item.chunk_count || 1) > 1
+        ? tr("historyTab.chunksBadge", { count: item.chunk_count })
+        : null,
       buildSimilarityBadge(item.speaker_similarity),
     ]);
 
@@ -3156,13 +3215,601 @@ async function deleteHistoryItem(itemId) {
 async function clearAllHistory() {
   if (!state.history.length) return;
   try {
-    await apiFetch("admin/history", { method: "DELETE" });
+    await apiFetch("admin/history?source=studio", { method: "DELETE" });
     state.activeHistoryId = null;
     await loadHistory();
     showToast(tr("history.cleared"));
   } catch (err) {
     showToast(err.message, true);
   }
+}
+
+/* ---------- Dedicated History Tab (/history) ---------- */
+function syncHistoryVoiceOptions() {
+  if (!el.histTabVoice) return;
+  const current = state.historyTab.voice || "";
+  el.histTabVoice.textContent = "";
+  const allOpt = document.createElement("option");
+  allOpt.value = "";
+  allOpt.textContent = tr("historyTab.allVoices");
+  el.histTabVoice.appendChild(allOpt);
+
+  const vdOpt = document.createElement("option");
+  vdOpt.value = "voice-design";
+  vdOpt.textContent = "VoiceDesign";
+  el.histTabVoice.appendChild(vdOpt);
+
+  const seen = new Set(["voice-design"]);
+  for (const v of state.voices) {
+    const key = String(v.name || "").toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const opt = document.createElement("option");
+    opt.value = v.name;
+    opt.textContent = v.display_name ? `${v.display_name} (${v.name})` : v.name;
+    el.histTabVoice.appendChild(opt);
+  }
+  el.histTabVoice.value = current;
+}
+
+function getSourceLabel(source) {
+  if (source === "api") return tr("historyTab.sourceApi");
+  if (source === "mcp") return tr("historyTab.sourceMcp");
+  return tr("historyTab.sourceStudio");
+}
+
+function closeHistoryTabPlayer() {
+  if (el.histTabAudio) {
+    el.histTabAudio.pause();
+    el.histTabAudio.removeAttribute("src");
+    el.histTabAudio.load();
+  }
+  if (el.histTabPlayerBar) el.histTabPlayerBar.hidden = true;
+  state.historyTab.playingId = null;
+  renderHistoryTab();
+}
+
+function playHistoryTabItem(item) {
+  if (!el.histTabAudio || !el.histTabPlayerBar || !el.histTabPlayerMeta) return;
+  state.historyTab.playingId = item.id;
+  el.histTabPlayerBar.hidden = false;
+  el.histTabPlayerMeta.textContent = `[${getSourceLabel(item.source)}] ${item.voice_label || item.voice} · ${formatHistoryTime(item.created_at) || "-"} · ${Number(item.duration_sec || 0).toFixed(1)}s`;
+  el.histTabAudio.src = appUrl(item.audio_url);
+  el.histTabAudio.play().catch(() => {});
+  renderHistoryTab();
+}
+
+async function downloadHistoryTimings(item) {
+  try {
+    const resp = await apiFetch(`admin/history/${encodeURIComponent(item.id)}/timings`);
+    const tData = await resp.json();
+    const blob = new Blob([JSON.stringify(tData, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `timings-${item.voice}-${item.id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    showToast(tr("result.timingsSaveFailed", { msg: err.message }), true);
+  }
+}
+
+async function deleteHistoryTabItem(itemId) {
+  try {
+    await apiFetch(`admin/history/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+    if (state.activeHistoryId === itemId) state.activeHistoryId = null;
+    if (state.historyTab.playingId === itemId) closeHistoryTabPlayer();
+    await Promise.all([loadHistoryTab(), loadHistory()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function clearHistoryTab() {
+  const src = state.historyTab.source;
+  const count = src ? Number(state.historyTab.counts[src] || 0) : Number(state.historyTab.counts.total || 0);
+  if (count <= 0) return;
+  try {
+    const query = src ? `?source=${encodeURIComponent(src)}` : "";
+    await apiFetch(`admin/history${query}`, { method: "DELETE" });
+    if (src === "" || src === "studio") state.activeHistoryId = null;
+    closeHistoryTabPlayer();
+    await Promise.all([loadHistoryTab(), loadHistory()]);
+    showToast(src ? tr("historyTab.clearedSource", { source: getSourceLabel(src) }) : tr("history.cleared"));
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function loadHistoryTab() {
+  const ht = state.historyTab;
+  const params = new URLSearchParams();
+  params.set("limit", String(ht.pageSize));
+  params.set("offset", String((ht.page - 1) * ht.pageSize));
+  if (ht.source) params.set("source", ht.source);
+  if (ht.q.trim()) params.set("q", ht.q.trim());
+  if (ht.voice) params.set("voice", ht.voice);
+  if (ht.format) params.set("response_format", ht.format);
+  if (ht.timings === "true" || ht.timings === "false") {
+    params.set("has_timings", ht.timings);
+  }
+
+  try {
+    const resp = await apiFetch(`admin/history?${params.toString()}`);
+    const data = await resp.json();
+    ht.items = Array.isArray(data.items) ? data.items : [];
+    ht.total = Number(data.total || 0);
+    ht.maxItems = Number(data.max_items || 100);
+    ht.counts = data.counts || { total: ht.total, studio: 0, api: 0, mcp: 0 };
+    const totalPages = Math.max(1, Math.ceil(ht.total / ht.pageSize));
+    if (ht.page > totalPages && ht.total > 0) {
+      ht.page = totalPages;
+      return loadHistoryTab();
+    }
+    renderHistoryTab();
+  } catch (err) {
+    showToast(tr("history.loadFailed", { msg: err.message }), true);
+  }
+}
+
+function renderHistoryTab() {
+  const ht = state.historyTab;
+  if (el.histTabTotalBadge) {
+    el.histTabTotalBadge.textContent = tr("historyTab.capacityBadge", {
+      total: ht.counts.total ?? ht.total,
+      max: ht.maxItems,
+    });
+  }
+  if (el.histSourceTabs) {
+    for (const btn of el.histSourceTabs.querySelectorAll(".source-pill")) {
+      const src = btn.dataset.source || "";
+      btn.classList.toggle("is-active", src === ht.source);
+      const countEl = btn.querySelector("[data-source-count]");
+      if (countEl) {
+        countEl.textContent = String(src ? ht.counts[src] ?? 0 : ht.counts.total ?? 0);
+      }
+    }
+  }
+  if (el.btnHistTabClear && el.btnHistTabClearLabel) {
+    const activeCount = ht.source ? Number(ht.counts[ht.source] || 0) : Number(ht.counts.total || 0);
+    el.btnHistTabClear.disabled = activeCount <= 0;
+    el.btnHistTabClearLabel.textContent = ht.source
+      ? tr("historyTab.clearSource", { source: getSourceLabel(ht.source) })
+      : tr("historyTab.clearAll");
+  }
+  if (!el.histTabTbody) return;
+  el.histTabTbody.textContent = "";
+
+  if (ht.items.length === 0) {
+    const trRow = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 8;
+    td.className = "activity-empty";
+    td.textContent = tr("historyTab.emptyFiltered");
+    trRow.appendChild(td);
+    el.histTabTbody.appendChild(trRow);
+  } else {
+    for (const item of ht.items) {
+      const row = document.createElement("tr");
+      if (item.id === ht.playingId) row.classList.add("is-playing");
+
+      const tdTime = document.createElement("td");
+      tdTime.className = "history-time-cell";
+      tdTime.textContent = formatHistoryTime(item.created_at) || "-";
+      row.appendChild(tdTime);
+
+      const tdSource = document.createElement("td");
+      tdSource.className = "history-source-cell";
+      const srcBadge = document.createElement("span");
+      const srcKey = ["studio", "api", "mcp"].includes(item.source) ? item.source : "studio";
+      srcBadge.className = `mono-badge source-badge-${srcKey}`;
+      srcBadge.textContent = getSourceLabel(srcKey);
+      tdSource.appendChild(srcBadge);
+      row.appendChild(tdSource);
+
+      const tdVoice = document.createElement("td");
+      tdVoice.className = "history-voice-cell";
+      const voiceBadge = document.createElement("span");
+      voiceBadge.className = item.is_voice_design ? "badge badge-accent" : "badge";
+      voiceBadge.textContent = item.voice_label || item.voice;
+      tdVoice.appendChild(voiceBadge);
+      row.appendChild(tdVoice);
+
+      const tdText = document.createElement("td");
+      tdText.className = "history-text-cell";
+      const previewBtn = document.createElement("button");
+      previewBtn.type = "button";
+      previewBtn.className = "history-text-preview-btn";
+      previewBtn.title = tr("historyTab.viewDetails");
+      previewBtn.addEventListener("click", () => openHistoryDetailDialog(item));
+      const previewText = document.createElement("span");
+      previewText.className = "history-text-preview";
+      previewText.textContent = String(item.text || "").replace(/\s+/g, " ").trim();
+      previewBtn.appendChild(previewText);
+      tdText.appendChild(previewBtn);
+      row.appendChild(tdText);
+
+      const tdAudio = document.createElement("td");
+      tdAudio.className = "history-audio-cell";
+      const audioMeta = document.createElement("div");
+      audioMeta.className = "history-audio-meta";
+      const fmtBadge = document.createElement("span");
+      fmtBadge.className = "mono-badge";
+      fmtBadge.textContent = `${String(item.response_format || "mp3").toUpperCase()} · ${Number(item.duration_sec || 0).toFixed(1)}s`;
+      audioMeta.appendChild(fmtBadge);
+      if ((item.chunk_count || 1) > 1) {
+        const chunkBadge = document.createElement("span");
+        chunkBadge.className = "mono-badge";
+        chunkBadge.textContent = tr("historyTab.chunksBadge", { count: item.chunk_count });
+        audioMeta.appendChild(chunkBadge);
+      }
+      if (item.has_timings) {
+        const timBadge = document.createElement("span");
+        timBadge.className = "badge badge-accent";
+        timBadge.textContent = tr("historyTab.timingsBadge");
+        audioMeta.appendChild(timBadge);
+      }
+      tdAudio.appendChild(audioMeta);
+      row.appendChild(tdAudio);
+
+      const tdGenTime = document.createElement("td");
+      tdGenTime.className = "history-gentime-cell";
+      tdGenTime.textContent =
+        item.generation_time_sec != null
+          ? `${Number(item.generation_time_sec).toFixed(1)}s`
+          : "-";
+      row.appendChild(tdGenTime);
+
+      const tdSim = document.createElement("td");
+      tdSim.className = "history-sim-cell";
+      const simBadgeInfo = buildSimilarityBadge(item.speaker_similarity);
+      if (simBadgeInfo) {
+        const simBadge = document.createElement("span");
+        simBadge.className = `mono-badge ${simBadgeInfo.className}`;
+        simBadge.textContent = simBadgeInfo.text;
+        tdSim.appendChild(simBadge);
+      } else {
+        tdSim.textContent = "-";
+      }
+      row.appendChild(tdSim);
+
+      const tdActions = document.createElement("td");
+      tdActions.className = "history-actions-cell";
+      const actions = document.createElement("div");
+      actions.className = "history-item-actions";
+
+      const btnDetail = document.createElement("button");
+      btnDetail.type = "button";
+      setIconButton(btnDetail, "eye", tr("historyTab.viewDetails"), {
+        className: "btn btn-secondary btn-icon",
+      });
+      btnDetail.addEventListener("click", () => openHistoryDetailDialog(item));
+      actions.appendChild(btnDetail);
+
+      const btnPlay = document.createElement("button");
+      btnPlay.type = "button";
+      setIconButton(btnPlay, "play", tr("historyTab.playInline"), {
+        className: "btn btn-secondary btn-icon",
+      });
+      btnPlay.addEventListener("click", () => playHistoryTabItem(item));
+      actions.appendChild(btnPlay);
+
+      const btnRetest = document.createElement("button");
+      btnRetest.type = "button";
+      setIconButton(btnRetest, "loadLeft", tr("history.loadToStudio"), {
+        className: "btn btn-secondary btn-icon",
+      });
+      btnRetest.addEventListener("click", () => {
+        loadHistoryIntoPlayground(item);
+        switchTab("studio");
+      });
+      actions.appendChild(btnRetest);
+
+      const btnPin = document.createElement("button");
+      btnPin.type = "button";
+      setIconButton(btnPin, "userPlus", tr("result.saveAsClone"), {
+        className: "btn btn-secondary btn-icon",
+      });
+      btnPin.addEventListener("click", () => openVoiceDialogFromHistory(item));
+      actions.appendChild(btnPin);
+
+      const linkDownload = document.createElement("a");
+      linkDownload.className = "btn btn-secondary btn-icon";
+      linkDownload.href = appUrl(item.audio_url);
+      linkDownload.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
+      linkDownload.innerHTML = ICONS.fileAudio;
+      linkDownload.dataset.tooltip = tr("result.downloadAudio");
+      linkDownload.setAttribute("aria-label", tr("result.downloadAudio"));
+      actions.appendChild(linkDownload);
+
+      if (item.has_timings) {
+        const btnDownTimings = document.createElement("button");
+        btnDownTimings.type = "button";
+        setIconButton(btnDownTimings, "fileJson", tr("result.downloadTimings"), {
+          className: "btn btn-secondary btn-icon",
+        });
+        btnDownTimings.addEventListener("click", () => downloadHistoryTimings(item));
+        actions.appendChild(btnDownTimings);
+      }
+
+      const btnDel = document.createElement("button");
+      btnDel.type = "button";
+      setIconButton(btnDel, "trash", tr("history.delete"), {
+        className: "btn btn-secondary btn-icon",
+      });
+      btnDel.addEventListener("click", () => deleteHistoryTabItem(item.id));
+      actions.appendChild(btnDel);
+
+      tdActions.appendChild(actions);
+      row.appendChild(tdActions);
+      el.histTabTbody.appendChild(row);
+    }
+  }
+
+  if (el.histTabPagination && el.histTabPageInfo && el.btnHistPagePrev && el.btnHistPageNext) {
+    const totalPages = Math.max(1, Math.ceil(ht.total / ht.pageSize));
+    el.histTabPagination.hidden = ht.total <= ht.pageSize;
+    el.histTabPageInfo.textContent = `${ht.page} / ${totalPages}`;
+    el.btnHistPagePrev.disabled = ht.page <= 1;
+    el.btnHistPageNext.disabled = ht.page >= totalPages;
+  }
+}
+
+let _historyDetailItem = null;
+let _historyDetailBound = false;
+
+function _bindHistoryDetailControls() {
+  if (_historyDetailBound) return;
+  const dialog = document.getElementById("history-detail-dialog");
+  if (!dialog) return;
+  _historyDetailBound = true;
+
+  const audioEl = document.getElementById("hd-audio");
+  const btnClose = document.getElementById("btn-close-history-detail");
+  const btnCopyText = document.getElementById("btn-hd-copy-text");
+  const btnCopyInstruct = document.getElementById("btn-hd-copy-instruct");
+  const btnRetest = document.getElementById("btn-hd-retest");
+  const btnClone = document.getElementById("btn-hd-clone");
+  const btnTimingsDl = document.getElementById("btn-hd-timings-dl");
+  const btnDelete = document.getElementById("btn-hd-delete");
+
+  dialog.addEventListener("close", () => {
+    if (audioEl) {
+      audioEl.pause();
+    }
+  });
+  if (btnClose) {
+    btnClose.addEventListener("click", () => dialog.close());
+  }
+  if (btnCopyText) {
+    btnCopyText.addEventListener("click", async () => {
+      if (!_historyDetailItem?.text) return;
+      await navigator.clipboard.writeText(_historyDetailItem.text);
+      showToast(tr("historyDetail.copied"));
+    });
+  }
+  if (btnCopyInstruct) {
+    btnCopyInstruct.addEventListener("click", async () => {
+      if (!_historyDetailItem?.instructions) return;
+      await navigator.clipboard.writeText(_historyDetailItem.instructions);
+      showToast(tr("historyDetail.copied"));
+    });
+  }
+  if (btnRetest) {
+    btnRetest.addEventListener("click", () => {
+      if (!_historyDetailItem) return;
+      const item = _historyDetailItem;
+      dialog.close();
+      loadHistoryIntoPlayground(item);
+      switchTab("studio");
+    });
+  }
+  if (btnClone) {
+    btnClone.addEventListener("click", () => {
+      if (!_historyDetailItem) return;
+      const item = _historyDetailItem;
+      dialog.close();
+      openVoiceDialogFromHistory(item);
+    });
+  }
+  if (btnTimingsDl) {
+    btnTimingsDl.addEventListener("click", () => {
+      if (_historyDetailItem) {
+        downloadHistoryTimings(_historyDetailItem);
+      }
+    });
+  }
+  if (btnDelete) {
+    btnDelete.addEventListener("click", async () => {
+      if (!_historyDetailItem) return;
+      const item = _historyDetailItem;
+      dialog.close();
+      if (state.activeTab === "history") {
+        await deleteHistoryTabItem(item.id);
+      } else {
+        await deleteHistoryItem(item.id);
+      }
+    });
+  }
+}
+
+async function openHistoryDetailDialog(item) {
+  const dialog = document.getElementById("history-detail-dialog");
+  if (!dialog) return;
+  _bindHistoryDetailControls();
+  _historyDetailItem = item;
+
+  const badgesEl = document.getElementById("hd-badges");
+  const audioEl = document.getElementById("hd-audio");
+  const metaGrid = document.getElementById("hd-meta-grid");
+  const textEl = document.getElementById("hd-text");
+  const instructSec = document.getElementById("hd-instruct-section");
+  const instructEl = document.getElementById("hd-instruct");
+  const paramsEl = document.getElementById("hd-params");
+  const timingsSec = document.getElementById("hd-timings-section");
+  const timingsWords = document.getElementById("hd-timings-words");
+  const dlLink = document.getElementById("btn-hd-download");
+  const timingsDlBtn = document.getElementById("btn-hd-timings-dl");
+
+  if (badgesEl) {
+    badgesEl.textContent = "";
+    const srcKey = ["studio", "api", "mcp"].includes(item.source) ? item.source : "studio";
+    const srcBadge = document.createElement("span");
+    srcBadge.className = `mono-badge source-badge-${srcKey}`;
+    srcBadge.textContent = getSourceLabel(srcKey);
+    badgesEl.appendChild(srcBadge);
+
+    if (item.has_timings) {
+      const timBadge = document.createElement("span");
+      timBadge.className = "badge badge-accent";
+      timBadge.textContent = tr("historyTab.timingsBadge");
+      badgesEl.appendChild(timBadge);
+    }
+  }
+
+  if (audioEl) {
+    audioEl.src = appUrl(item.audio_url);
+    audioEl.load();
+  }
+
+  if (metaGrid) {
+    metaGrid.textContent = "";
+    const simBadgeInfo = buildSimilarityBadge(item.speaker_similarity);
+    const metaRows = [
+      [tr("historyDetail.metaTime"), formatHistoryTime(item.created_at) || "-"],
+      [tr("historyDetail.metaSource"), getSourceLabel(item.source || "studio")],
+      [tr("historyDetail.metaVoice"), item.voice_label || item.voice || "-"],
+      [tr("historyDetail.metaLang"), item.language || "-"],
+      [tr("historyDetail.metaDuration"), `${Number(item.duration_sec || 0).toFixed(2)}s`],
+      [
+        tr("historyDetail.metaGenTime"),
+        item.generation_time_sec != null ? `${Number(item.generation_time_sec).toFixed(2)}s` : "-",
+      ],
+      [tr("historyDetail.metaChunks"), String(item.chunk_count || 1)],
+      [
+        tr("historyDetail.metaFormat"),
+        `${String(item.response_format || "mp3").toUpperCase()} · ${Number(item.sample_rate || 24000)} Hz`,
+      ],
+      [tr("historyDetail.metaSimilarity"), simBadgeInfo ? simBadgeInfo.text : "-"],
+    ];
+    for (const [label, val] of metaRows) {
+      const card = document.createElement("div");
+      card.className = "history-meta-card";
+      const lbl = document.createElement("span");
+      lbl.className = "history-meta-label";
+      lbl.textContent = label;
+      const v = document.createElement("span");
+      v.className = "history-meta-value";
+      v.textContent = val;
+      card.append(lbl, v);
+      metaGrid.appendChild(card);
+    }
+  }
+
+  if (textEl) textEl.textContent = item.text || "";
+  if (instructSec && instructEl) {
+    const hasInstruct = Boolean(item.instructions && item.instructions.trim());
+    instructSec.hidden = !hasInstruct;
+    instructEl.textContent = hasInstruct ? item.instructions : "";
+  }
+
+  if (paramsEl) {
+    paramsEl.textContent = "";
+    const rp = item.request_params;
+    if (rp && typeof rp === "object" && Object.keys(rp).length > 0) {
+      const paramSpecs = [
+        ["model_id", "historyDetail.paramModel"],
+        ["speed", "historyDetail.paramSpeed", (v) => `${Number(v).toFixed(2)}x`],
+        ["sampling_preset", "historyDetail.paramSampling"],
+        ["temperature", "historyDetail.paramTemp"],
+        ["top_p", "historyDetail.paramTopP"],
+        ["repetition_penalty", "historyDetail.paramRepPenalty"],
+        ["pause_preset", "historyDetail.paramPause"],
+        ["sentence_pause_ms", "historyDetail.paramSentPause", (v) => `${v} ms`],
+        ["paragraph_pause_ms", "historyDetail.paramParaPause", (v) => `${v} ms`],
+        ["normalize_text", "historyDetail.paramNormText", (v) => (v ? "ON" : "OFF")],
+        ["trim_silence", "historyDetail.paramTrim", (v) => (v ? "ON" : "OFF")],
+        ["normalize_loudness", "historyDetail.paramLoudnorm", (v) => (v ? "ON" : "OFF")],
+        ["target_lufs", "historyDetail.paramTargetLufs", (v) => `${Number(v).toFixed(1)} LUFS`],
+        ["auto_chunk", "historyDetail.paramAutoChunk", (v) => (v ? "ON" : "OFF")],
+        ["dynamic_batch", "historyDetail.paramDynamicBatch", (v) => (v ? "ON" : "OFF")],
+        ["chunk_max_words", "historyDetail.paramChunkWords"],
+        ["chunk_batch_size", "historyDetail.paramBatchSize"],
+        ["crossfade_ms", "historyDetail.paramCrossfade", (v) => `${v} ms`],
+        ["whisper_language", "historyDetail.paramWhisperLang"],
+      ];
+      for (const [key, i18nKey, fmt] of paramSpecs) {
+        if (rp[key] === undefined || rp[key] === null || rp[key] === "") continue;
+        const chip = document.createElement("div");
+        chip.className = "history-param-chip";
+        const kEl = document.createElement("span");
+        kEl.className = "history-param-key";
+        kEl.textContent = tr(i18nKey);
+        const vEl = document.createElement("span");
+        vEl.className = "history-param-val";
+        vEl.textContent = fmt ? fmt(rp[key]) : String(rp[key]);
+        chip.append(kEl, vEl);
+        paramsEl.appendChild(chip);
+      }
+    } else {
+      const empty = document.createElement("div");
+      empty.className = "muted-text";
+      empty.textContent = tr("historyDetail.paramsEmpty");
+      paramsEl.appendChild(empty);
+    }
+  }
+
+  if (dlLink) {
+    dlLink.href = appUrl(item.audio_url);
+    dlLink.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
+  }
+  if (timingsDlBtn) {
+    timingsDlBtn.hidden = !item.has_timings;
+  }
+
+  if (timingsSec && timingsWords) {
+    if (!item.has_timings) {
+      timingsSec.hidden = true;
+      timingsWords.textContent = "";
+    } else {
+      timingsSec.hidden = false;
+      timingsWords.textContent = tr("historyDetail.timingsLoading");
+      dialog.showModal();
+      try {
+        const res = await fetch(appUrl(`/admin/history/${encodeURIComponent(item.id)}/timings`));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = await res.json();
+        if (_historyDetailItem?.id !== item.id) return;
+        const words = Array.isArray(payload.words) ? payload.words : [];
+        timingsWords.textContent = "";
+        for (const w of words) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "history-word-chip";
+          const wordSpan = document.createElement("span");
+          wordSpan.textContent = w.word || "";
+          const timeSpan = document.createElement("span");
+          timeSpan.className = "history-word-chip-time";
+          timeSpan.textContent = `${Number(w.start || 0).toFixed(2)}s`;
+          btn.append(wordSpan, timeSpan);
+          btn.addEventListener("click", () => {
+            if (!audioEl) return;
+            audioEl.currentTime = Math.max(0, Number(w.start || 0));
+            audioEl.play().catch(() => {});
+          });
+          timingsWords.appendChild(btn);
+        }
+      } catch {
+        if (_historyDetailItem?.id === item.id) {
+          timingsWords.textContent = tr("historyDetail.timingsFailed");
+        }
+      }
+      return;
+    }
+  }
+
+  dialog.showModal();
 }
 
 function renderHistoryList() {
@@ -3199,19 +3846,48 @@ function renderHistoryList() {
 
     const durBadge = document.createElement("span");
     durBadge.className = "mono-badge";
-    durBadge.textContent = `${Number(item.duration_sec || 0).toFixed(1)}s`;
-    meta.appendChild(durBadge);
+    durBadge.textContent = `${String(item.response_format || "mp3").toUpperCase()} · ${Number(item.duration_sec || 0).toFixed(1)}s`;
+    durBadge.dataset.tooltip = tr("historyDetail.metaDuration");
+
+    const results = document.createElement("div");
+    results.className = "history-item-results";
+    results.appendChild(durBadge);
+
+    if (item.generation_time_sec != null) {
+      const genBadge = document.createElement("span");
+      genBadge.className = "mono-badge";
+      genBadge.textContent = tr("historyTab.genTimeBadge", {
+        sec: Number(item.generation_time_sec).toFixed(1),
+      });
+      genBadge.dataset.tooltip = tr("historyDetail.metaGenTime");
+      results.appendChild(genBadge);
+    }
+
+    if ((item.chunk_count || 1) > 1) {
+      const chunkBadge = document.createElement("span");
+      chunkBadge.className = "mono-badge";
+      chunkBadge.textContent = tr("historyTab.chunksBadge", { count: item.chunk_count });
+      results.appendChild(chunkBadge);
+    }
 
     const simBadgeInfo = buildSimilarityBadge(item.speaker_similarity);
     if (simBadgeInfo) {
       const simBadge = document.createElement("span");
       simBadge.className = `mono-badge ${simBadgeInfo.className}`;
       simBadge.textContent = simBadgeInfo.text;
-      meta.appendChild(simBadge);
+      results.appendChild(simBadge);
     }
 
     const actions = document.createElement("div");
     actions.className = "history-item-actions";
+
+    const btnDetail = document.createElement("button");
+    btnDetail.type = "button";
+    setIconButton(btnDetail, "eye", tr("historyTab.viewDetails"), {
+      className: "btn btn-secondary btn-icon",
+    });
+    btnDetail.addEventListener("click", () => openHistoryDetailDialog(item));
+    actions.appendChild(btnDetail);
 
     const btnPlay = document.createElement("button");
     btnPlay.type = "button";
@@ -3252,21 +3928,7 @@ function renderHistoryList() {
       setIconButton(btnDownTimings, "fileJson", tr("result.downloadTimings"), {
         className: "btn btn-secondary btn-icon",
       });
-      btnDownTimings.addEventListener("click", async () => {
-        try {
-          const resp = await apiFetch(`admin/history/${encodeURIComponent(item.id)}/timings`);
-          const tData = await resp.json();
-          const blob = new Blob([JSON.stringify(tData, null, 2)], { type: "application/json" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `timings-${item.voice}-${item.id}.json`;
-          a.click();
-          URL.revokeObjectURL(url);
-        } catch (err) {
-          showToast(tr("result.timingsSaveFailed", { msg: err.message }), true);
-        }
-      });
+      btnDownTimings.addEventListener("click", () => downloadHistoryTimings(item));
       actions.appendChild(btnDownTimings);
     }
 
@@ -3281,11 +3943,15 @@ function renderHistoryList() {
 
     head.append(meta, actions);
 
+    const sub = document.createElement("div");
+    sub.className = "history-item-sub";
+    sub.appendChild(results);
+
     const text = document.createElement("p");
     text.className = "history-item-text";
     text.textContent = item.text;
 
-    row.append(head, text);
+    row.append(head, sub, text);
     el.historyList.appendChild(row);
   }
 }
@@ -3512,13 +4178,16 @@ function applyRuntimeSettingsData(data, { syncPlaygroundLang = false } = {}) {
   }
 
   el.setIdleTimeout.value = String(data.idle_timeout_seconds ?? 300);
-  el.setHistoryMax.value = String(data.history_max_items ?? 30);
+  el.setHistoryMax.value = String(data.history_max_items ?? 100);
 
   const presets = data.model_presets || {};
   populateModelSelect(el.setCustomModel, presets.tts_custom_voice_model, data.tts_custom_voice_model);
   populateModelSelect(el.setBaseModel, presets.tts_base_model, data.tts_base_model);
   populateModelSelect(el.setDesignModel, presets.tts_voice_design_model, data.tts_voice_design_model);
   populateModelSelect(el.setWhisperModel, presets.whisper_model, data.whisper_model);
+  if (el.setRecordExternalHistory) {
+    el.setRecordExternalHistory.checked = data.record_external_history !== false;
+  }
   if (el.setMcpEnabled) el.setMcpEnabled.checked = Boolean(data.mcp_enabled);
   renderApiSnippets();
   if (el.setNormalizeText) el.setNormalizeText.checked = Boolean(data.normalize_text);
@@ -3791,6 +4460,9 @@ async function handleSaveRuntimeSettings(e) {
       tts_base_model: el.setBaseModel.value,
       tts_voice_design_model: el.setDesignModel.value,
       whisper_model: el.setWhisperModel.value,
+      record_external_history: el.setRecordExternalHistory
+        ? Boolean(el.setRecordExternalHistory.checked)
+        : undefined,
       mcp_enabled: el.setMcpEnabled ? Boolean(el.setMcpEnabled.checked) : undefined,
       idle_timeout_seconds: Number(el.setIdleTimeout.value),
       history_max_items: Number(el.setHistoryMax.value),
@@ -4382,9 +5054,11 @@ async function initI18nUI() {
     setResultDrawerOpen(state.resultDrawerOpen);
     renderVoiceSelect();
     renderApiVoiceSelect();
+    syncHistoryVoiceOptions();
     renderDynamicFilterPopovers();
     renderVoicesList();
     renderHistoryList();
+    renderHistoryTab();
     renderPresetChips();
     syncPlaygroundClonePresetHint();
     syncPlaygroundPausePresetHint();
@@ -4405,7 +5079,7 @@ async function init() {
   const voicesReq = apiFetch("v1/voices?all=true");
   const settingsReq = apiFetch("admin/settings");
   const presetsReq = apiFetch("admin/presets");
-  const historyReq = apiFetch("admin/history");
+  const historyReq = apiFetch("admin/history?source=studio");
   voicesReq.catch(() => {});
   settingsReq.catch(() => {});
   presetsReq.catch(() => {});
@@ -4479,8 +5153,54 @@ async function init() {
   });
 
   el.tabBtnStudio.addEventListener("click", () => switchTab("studio"));
+  el.tabBtnHistory?.addEventListener("click", () => switchTab("history"));
   el.tabBtnApi.addEventListener("click", () => switchTab("api"));
   el.tabBtnSettings.addEventListener("click", () => switchTab("settings"));
+
+  el.btnHistTabRefresh?.addEventListener("click", () => loadHistoryTab());
+  el.btnHistTabClear?.addEventListener("click", clearHistoryTab);
+  el.btnHistTabPlayerClose?.addEventListener("click", closeHistoryTabPlayer);
+  el.histSourceTabs?.addEventListener("click", (ev) => {
+    const btn = ev.target instanceof Element ? ev.target.closest(".source-pill") : null;
+    if (!btn) return;
+    state.historyTab.source = btn.dataset.source || "";
+    state.historyTab.page = 1;
+    loadHistoryTab();
+  });
+  let histSearchTimer = null;
+  el.histTabSearch?.addEventListener("input", () => {
+    state.historyTab.q = el.histTabSearch.value;
+    state.historyTab.page = 1;
+    clearTimeout(histSearchTimer);
+    histSearchTimer = setTimeout(() => loadHistoryTab(), 200);
+  });
+  for (const ctrl of [el.histTabVoice, el.histTabFormat, el.histTabTimings]) {
+    ctrl?.addEventListener("change", () => {
+      state.historyTab.voice = el.histTabVoice?.value || "";
+      state.historyTab.format = el.histTabFormat?.value || "";
+      state.historyTab.timings = el.histTabTimings?.value || "";
+      state.historyTab.page = 1;
+      loadHistoryTab();
+    });
+  }
+  el.histTabPageSize?.addEventListener("change", () => {
+    state.historyTab.pageSize = Number(el.histTabPageSize.value) || 20;
+    state.historyTab.page = 1;
+    loadHistoryTab();
+  });
+  el.btnHistPagePrev?.addEventListener("click", () => {
+    if (state.historyTab.page > 1) {
+      state.historyTab.page -= 1;
+      loadHistoryTab();
+    }
+  });
+  el.btnHistPageNext?.addEventListener("click", () => {
+    const totalPages = Math.max(1, Math.ceil(state.historyTab.total / state.historyTab.pageSize));
+    if (state.historyTab.page < totalPages) {
+      state.historyTab.page += 1;
+      loadHistoryTab();
+    }
+  });
 
   el.btnToggleDrawer.addEventListener("click", () => setResultDrawerOpen(!state.resultDrawerOpen));
   document.getElementById("btn-mobile-drawer-close")?.addEventListener("click", () => setResultDrawerOpen(false));

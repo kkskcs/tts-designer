@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -126,6 +127,8 @@ class SynthesisResult:
     language: str
     speaker_similarity: float | None = None
     chunk_count: int = 1
+    generation_time_sec: float | None = None
+    request_params: dict[str, Any] | None = None
 
 
 class TTSEngine:
@@ -392,6 +395,7 @@ class TTSEngine:
         return audios, sample_rate
 
     def _synthesize_sync(self, request: SpeechRequest, profile: VoiceProfile) -> SynthesisResult:
+        started_at = time.monotonic()
         model_id = self._select_model_id(profile, request.model)
         language = request.language or profile.language or self._settings.default_language
         request_preset_cfg = SAMPLING_PRESET_VALUES.get(request.sampling_preset or "")
@@ -728,6 +732,32 @@ class TTSEngine:
             stage="encoding",
         )
 
+        generation_time_sec = round(time.monotonic() - started_at, 3)
+        request_params: dict[str, Any] = {
+            "model_id": model_id,
+            "voice_mode": profile.mode,
+            "language": language,
+            "speed": float(request.speed),
+            "response_format": request.response_format,
+            "sampling_preset": request.sampling_preset or profile.sampling_preset,
+            "temperature": temperature,
+            "top_p": top_p,
+            "repetition_penalty": repetition_penalty,
+            "pause_preset": request.pause_preset or profile.pause_preset,
+            "sentence_pause_ms": eff_sent_ms,
+            "paragraph_pause_ms": eff_para_ms,
+            "normalize_text": eff_normalize,
+            "trim_silence": eff_trim,
+            "normalize_loudness": eff_loudnorm,
+            "target_lufs": eff_lufs if eff_loudnorm else None,
+            "auto_chunk": eff_auto_chunk,
+            "dynamic_batch": eff_dynamic_batch,
+            "chunk_max_words": eff_max_words,
+            "chunk_batch_size": eff_batch_size,
+            "chunk_max_batch_size": eff_max_batch_size,
+            "crossfade_ms": int(round(eff_crossfade_sec * 1000)),
+            "chunk_count": total_chunks,
+        }
         return SynthesisResult(
             audio_np=audio_np,
             encoded_bytes=encoded_bytes,
@@ -738,6 +768,8 @@ class TTSEngine:
             language=language,
             speaker_similarity=speaker_similarity,
             chunk_count=total_chunks,
+            generation_time_sec=generation_time_sec,
+            request_params=request_params,
         )
 
     def _align_words_sync(
@@ -841,6 +873,7 @@ class TTSEngine:
         self, request: SpeechWithTimingsRequest
     ) -> SpeechWithTimingsResponse:
         """Synthesize speech and extract Whisper word-level timestamps."""
+        started_at = time.monotonic()
         profile = self._resolve_request_profile(request)
         async with self._manager.inference_session():
             synth: SynthesisResult = await self._manager.run_in_worker(
@@ -856,6 +889,11 @@ class TTSEngine:
                 whisper_lang,
             )
 
+        total_gen_time = round(time.monotonic() - started_at, 3)
+        req_params = dict(synth.request_params) if synth.request_params else {}
+        if whisper_lang:
+            req_params["whisper_language"] = whisper_lang
+
         return SpeechWithTimingsResponse(
             audio_base64=base64.b64encode(synth.encoded_bytes).decode("ascii"),
             format=synth.audio_format,
@@ -867,6 +905,8 @@ class TTSEngine:
             words=words,
             speaker_similarity=synth.speaker_similarity,
             chunk_count=synth.chunk_count,
+            generation_time_sec=total_gen_time,
+            request_params=req_params,
         )
 
     def _transcribe_wav_sync(self, wav_bytes: bytes, whisper_language: str | None) -> str:

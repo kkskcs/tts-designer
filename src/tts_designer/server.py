@@ -28,6 +28,7 @@ from starlette.routing import Route
 
 from tts_designer.audio import (
     MEDIA_TYPES,
+    AudioFormat,
     AudioProcessingError,
     convert_to_reference_wav,
     trim_audio_to_reference_wav,
@@ -35,7 +36,7 @@ from tts_designer.audio import (
 from tts_designer.config import Settings, get_settings, normalize_root_path
 from tts_designer.db import AppDatabase
 from tts_designer.engine import TTSEngine
-from tts_designer.history import HistoryStore
+from tts_designer.history import HistorySource, HistoryStore
 from tts_designer.manager import ModelManager
 from tts_designer.mcp_server import create_embedded_mcp_server
 from tts_designer.presets import DesignPreset, PresetsFile, PresetStore, ScriptPreset
@@ -196,6 +197,7 @@ def create_app(
         "whisper_model": cfg.whisper_model,
         "idle_timeout_seconds": cfg.idle_timeout_seconds,
         "history_max_items": cfg.history_max_items,
+        "record_external_history": cfg.record_external_history,
         "default_language": cfg.default_language,
         "model_cache_dir": cfg.model_cache_dir,
         "mcp_enabled": cfg.mcp_enabled,
@@ -308,6 +310,7 @@ def create_app(
     def _record_job_history(
         req: SpeechJobRequest,
         *,
+        source: HistorySource = "studio",
         voice: str,
         audio_bytes: bytes,
         audio_format: str,
@@ -316,8 +319,20 @@ def create_app(
         language: str,
         timings_payload: dict | None = None,
         speaker_similarity: float | None = None,
+        generation_time_sec: float | None = None,
+        chunk_count: int = 1,
+        request_params: dict | None = None,
     ) -> str | None:
-        if not req.save_history:
+        should_save = (
+            (req.save_history is not False)
+            if source == "studio"
+            else (
+                req.save_history
+                if req.save_history is not None
+                else cfg.record_external_history
+            )
+        )
+        if not should_save:
             return None
         is_vd = req.voice.strip().lower() in ("voice-design", "__voice_design__")
         resolved_gender = req.gender
@@ -332,6 +347,7 @@ def create_app(
             except VoiceNotFoundError:
                 voice_label = voice
         item = hist_store.add_entry(
+            source=source,
             voice=voice,
             voice_label=voice_label,
             is_voice_design=is_vd,
@@ -346,10 +362,18 @@ def create_app(
             audio_bytes=audio_bytes,
             timings_payload=timings_payload,
             speaker_similarity=speaker_similarity,
+            generation_time_sec=generation_time_sec,
+            chunk_count=chunk_count,
+            request_params=request_params,
         )
         return item.id
 
-    async def _run_speech_job(job: _SpeechJob, req: SpeechJobRequest) -> None:
+    async def _run_speech_job(
+        job: _SpeechJob,
+        req: SpeechJobRequest,
+        *,
+        source: HistorySource = "studio",
+    ) -> None:
         job.status = "running"
         try:
             if req.with_timings:
@@ -365,6 +389,7 @@ def create_app(
                 }
                 hist_id = _record_job_history(
                     req,
+                    source=source,
                     voice=resp.voice,
                     audio_bytes=audio_bytes,
                     audio_format=resp.format,
@@ -373,6 +398,9 @@ def create_app(
                     language=resp.language,
                     timings_payload=timings_payload,
                     speaker_similarity=resp.speaker_similarity,
+                    generation_time_sec=resp.generation_time_sec,
+                    chunk_count=resp.chunk_count,
+                    request_params=resp.request_params,
                 )
                 job.audio_bytes = None if hist_id else audio_bytes
                 job.timings_payload = timings_payload
@@ -386,12 +414,14 @@ def create_app(
                     history_id=hist_id,
                     speaker_similarity=resp.speaker_similarity,
                     chunk_count=resp.chunk_count,
+                    generation_time_sec=resp.generation_time_sec,
                     words=resp.words,
                 )
             else:
                 synth = await eng.synthesize(req)
                 hist_id = _record_job_history(
                     req,
+                    source=source,
                     voice=synth.voice,
                     audio_bytes=synth.encoded_bytes,
                     audio_format=synth.audio_format,
@@ -399,6 +429,9 @@ def create_app(
                     sample_rate=synth.sample_rate,
                     language=synth.language,
                     speaker_similarity=synth.speaker_similarity,
+                    generation_time_sec=synth.generation_time_sec,
+                    chunk_count=synth.chunk_count,
+                    request_params=synth.request_params,
                 )
                 job.audio_bytes = None if hist_id else synth.encoded_bytes
                 job.result = SpeechJobResult(
@@ -411,6 +444,7 @@ def create_app(
                     history_id=hist_id,
                     speaker_similarity=synth.speaker_similarity,
                     chunk_count=synth.chunk_count,
+                    generation_time_sec=synth.generation_time_sec,
                 )
             job.status = "done"
         except VoiceNotFoundError as exc:
@@ -433,7 +467,11 @@ def create_app(
             job.finished_at = datetime.now(timezone.utc).isoformat()
             _prune_finished_jobs()
 
-    def _start_speech_job(payload: SpeechJobRequest) -> _SpeechJob:
+    def _start_speech_job(
+        payload: SpeechJobRequest,
+        *,
+        source: HistorySource = "studio",
+    ) -> _SpeechJob:
         job_id = uuid.uuid4().hex[:16]
         job = _SpeechJob(
             job_id=job_id,
@@ -441,8 +479,50 @@ def create_app(
             created_at=datetime.now(timezone.utc).isoformat(),
         )
         speech_jobs[job_id] = job
-        job.task = asyncio.create_task(_run_speech_job(job, payload))
+        job.task = asyncio.create_task(_run_speech_job(job, payload, source=source))
         return job
+
+    def _register_temp_audio_job(
+        *,
+        voice: str,
+        language: str,
+        audio_format: AudioFormat,
+        sample_rate: int,
+        duration_sec: float,
+        text: str,
+        audio_bytes: bytes,
+        timings_payload: dict | None = None,
+        speaker_similarity: float | None = None,
+        chunk_count: int = 1,
+        generation_time_sec: float | None = None,
+        words: list | None = None,
+    ) -> str:
+        job_id = uuid.uuid4().hex[:16]
+        now_iso = datetime.now(timezone.utc).isoformat()
+        job = _SpeechJob(
+            job_id=job_id,
+            status="done",
+            created_at=now_iso,
+            finished_at=now_iso,
+            audio_bytes=audio_bytes,
+            timings_payload=timings_payload,
+            result=SpeechJobResult(
+                voice=voice,
+                language=language,
+                format=audio_format,
+                sample_rate=sample_rate,
+                duration_sec=duration_sec,
+                text=text,
+                history_id=None,
+                speaker_similarity=speaker_similarity,
+                chunk_count=chunk_count,
+                generation_time_sec=generation_time_sec,
+                words=words,
+            ),
+        )
+        speech_jobs[job_id] = job
+        _prune_finished_jobs()
+        return job_id
 
     mcp_server, mcp_http_app = create_embedded_mcp_server(
         cfg=cfg,
@@ -450,7 +530,8 @@ def create_app(
         reg=reg,
         eng=eng,
         hist_store=hist_store,
-        start_job_fn=_start_speech_job,
+        start_job_fn=lambda req: _start_speech_job(req, source="mcp"),
+        register_temp_audio_fn=_register_temp_audio_job,
         get_job_response_fn=lambda jid: (
             _job_to_response(
                 speech_jobs[jid],
@@ -513,6 +594,7 @@ def create_app(
             "X-History-Id",
             "X-Speaker-Similarity",
             "X-Chunk-Count",
+            "X-Generation-Time",
         ],
     )
     application.add_middleware(
@@ -653,9 +735,13 @@ def create_app(
             1,
         )
         active_tab = (
-            "api"
-            if route_path == "/api"
-            else ("settings" if route_path == "/settings" else "studio")
+            "history"
+            if route_path == "/history"
+            else (
+                "api"
+                if route_path == "/api"
+                else ("settings" if route_path == "/settings" else "studio")
+            )
         )
         if active_tab != "studio":
             raw_html = raw_html.replace(
@@ -724,6 +810,11 @@ def create_app(
     @application.get("/studio/", include_in_schema=False)
     async def index_studio(request: Request) -> HTMLResponse:
         return _render_index_html(request, "/studio")
+
+    @application.get("/history", include_in_schema=False)
+    @application.get("/history/", include_in_schema=False)
+    async def index_history(request: Request) -> HTMLResponse:
+        return _render_index_html(request, "/history")
 
     @application.get("/api", include_in_schema=False)
     @application.get("/api/", include_in_schema=False)
@@ -930,6 +1021,7 @@ def create_app(
     def _record_history(
         request: SpeechRequest,
         *,
+        source: HistorySource = "api",
         voice: str,
         audio_bytes: bytes,
         audio_format: str,
@@ -938,8 +1030,20 @@ def create_app(
         language: str,
         timings_payload: dict | None = None,
         speaker_similarity: float | None = None,
+        generation_time_sec: float | None = None,
+        chunk_count: int = 1,
+        request_params: dict | None = None,
     ) -> str | None:
-        if not request.save_history:
+        should_save = (
+            (request.save_history is not False)
+            if source == "studio"
+            else (
+                request.save_history
+                if request.save_history is not None
+                else cfg.record_external_history
+            )
+        )
+        if not should_save:
             return None
         is_vd = request.voice.strip().lower() in ("voice-design", "__voice_design__")
         resolved_gender = request.gender
@@ -954,6 +1058,7 @@ def create_app(
             except VoiceNotFoundError:
                 voice_label = voice
         item = hist_store.add_entry(
+            source=source,
             voice=voice,
             voice_label=voice_label,
             is_voice_design=is_vd,
@@ -968,6 +1073,9 @@ def create_app(
             audio_bytes=audio_bytes,
             timings_payload=timings_payload,
             speaker_similarity=speaker_similarity,
+            generation_time_sec=generation_time_sec,
+            chunk_count=chunk_count,
+            request_params=request_params,
         )
         return item.id
 
@@ -1024,6 +1132,9 @@ def create_app(
             sample_rate=result.sample_rate,
             language=request.language or cfg.default_language,
             speaker_similarity=result.speaker_similarity,
+            generation_time_sec=result.generation_time_sec,
+            chunk_count=result.chunk_count,
+            request_params=result.request_params,
         )
         headers = {
             "X-Audio-Duration": f"{result.duration_sec:.3f}",
@@ -1031,6 +1142,8 @@ def create_app(
             "X-Resolved-Voice": result.voice,
             "X-Chunk-Count": str(result.chunk_count),
         }
+        if result.generation_time_sec is not None:
+            headers["X-Generation-Time"] = f"{result.generation_time_sec:.3f}"
         if hist_id:
             headers["X-History-Id"] = hist_id
         if result.speaker_similarity is not None:
@@ -1082,6 +1195,9 @@ def create_app(
                 language=resp.language,
                 timings_payload=timings_payload,
                 speaker_similarity=resp.speaker_similarity,
+                generation_time_sec=resp.generation_time_sec,
+                chunk_count=resp.chunk_count,
+                request_params=resp.request_params,
             )
             return resp.model_copy(update={"history_id": hist_id})
         return resp
@@ -1123,7 +1239,7 @@ def create_app(
         request: Request,
         payload: SpeechJobRequest,
     ) -> SpeechJobStatusResponse:
-        job = _start_speech_job(payload)
+        job = _start_speech_job(payload, source="api")
         return _job_to_response(
             job,
             root_path=_request_root_path(request),
@@ -1175,7 +1291,7 @@ def create_app(
         request: Request,
         payload: SpeechJobRequest,
     ) -> SpeechJobStatusResponse:
-        job = _start_speech_job(payload)
+        job = _start_speech_job(payload, source="studio")
         return _job_to_response(
             job,
             root_path=_request_root_path(request),
@@ -2233,15 +2349,31 @@ def create_app(
         offset: int = Query(default=0, ge=0),
         q: str | None = Query(default=None),
         voice: str | None = Query(default=None),
+        source: HistorySource | None = Query(default=None),
+        response_format: AudioFormat | None = Query(default=None),
+        has_timings: bool | None = Query(default=None),
     ) -> HistoryListResponse:
         root_path = _request_root_path(request)
-        items, total = hist_store.query_items(limit=limit, offset=offset, q=q, voice=voice)
+        items, total = hist_store.query_items(
+            limit=limit,
+            offset=offset,
+            q=q,
+            voice=voice,
+            source=source,
+            response_format=response_format,
+            has_timings=has_timings,
+        )
         if root_path:
             items = [
                 item.model_copy(update={"audio_url": f"{root_path}{item.audio_url}"})
                 for item in items
             ]
-        return HistoryListResponse(items=items, max_items=cfg.history_max_items, total=total)
+        return HistoryListResponse(
+            items=items,
+            max_items=cfg.history_max_items,
+            total=total,
+            counts=hist_store.count_by_source(),
+        )
 
     @application.get("/history/{item_id}/audio", include_in_schema=False)
     async def get_history_audio(item_id: str) -> FileResponse:
@@ -2278,8 +2410,10 @@ def create_app(
         "/admin/history",
         include_in_schema=False,
     )
-    async def admin_clear_history() -> dict[str, object]:
-        count = hist_store.clear_all()
+    async def admin_clear_history(
+        source: HistorySource | None = Query(default=None),
+    ) -> dict[str, object]:
+        count = hist_store.clear_all(source=source)
         return {"deleted": count}
 
     def _build_runtime_settings_response() -> RuntimeSettingsResponse:
@@ -2298,6 +2432,7 @@ def create_app(
             whisper_model=cfg.whisper_model,
             idle_timeout_seconds=cfg.idle_timeout_seconds,
             history_max_items=cfg.history_max_items,
+            record_external_history=cfg.record_external_history,
             default_language=cfg.default_language,
             model_cache_dir=cfg.model_cache_dir,
             mcp_enabled=cfg.mcp_enabled,

@@ -304,6 +304,37 @@ async def test_mcp_voices_synthesize_and_download_urls(tmp_path: Path) -> None:
                 t_resp = await client.get(f"/admin/history/{s2['history_id']}/timings")
                 assert t_resp.status_code == 200
                 assert len(t_resp.json()["words"]) == 2
+
+                # Verify source="mcp" recorded in history with generation_time_sec and request_params
+                hist_mcp = (await client.get("/admin/history?source=mcp")).json()
+                assert hist_mcp["counts"]["mcp"] == 2
+                assert isinstance(s1["generation_time_sec"], float)
+                assert isinstance(s2["generation_time_sec"], float)
+                assert isinstance(hist_mcp["items"][0]["generation_time_sec"], float)
+                assert hist_mcp["items"][0]["chunk_count"] >= 1
+                assert isinstance(hist_mcp["items"][0]["request_params"], dict)
+
+                # Disable record_external_history -> MCP falls back to temp /v1/jobs/* URLs without adding DB rows
+                assert (
+                    await client.put(
+                        "/admin/settings", json={"record_external_history": False}
+                    )
+                ).status_code == 200
+                s3 = await _mcp_call(
+                    client,
+                    "synthesize_speech",
+                    {"text": "안녕 세상", "voice": "sohee", "with_timings": True},
+                )
+                assert s3["history_id"] is None
+                assert s3["audio_url"].startswith("http://testserver/v1/jobs/")
+                assert s3["timings_url"].startswith("http://testserver/v1/jobs/")
+                assert (
+                    await client.get(s3["audio_url"].replace("http://testserver", ""))
+                ).status_code == 200
+                assert (
+                    await client.get(s3["timings_url"].replace("http://testserver", ""))
+                ).status_code == 200
+                assert (await client.get("/admin/history?source=mcp")).json()["counts"]["mcp"] == 2
     finally:
         registry.close()
 

@@ -72,7 +72,8 @@ class Settings(BaseSettings):
     database_path: Path = Path("tts_designer.db")
     voices_dir: Path = Path("voices")
     history_dir: Path = Path("history")
-    history_max_items: int = 30
+    history_max_items: int = 100
+    record_external_history: bool = True
     storage_state_path: Path = Path(".run/storage.yaml")
     project_root: Path = Path(__file__).resolve().parents[2]
 

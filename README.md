@@ -28,7 +28,7 @@ The built-in Voice Studio web UI (`/`) covers voice auditioning, profile managem
 - Record from a microphone or upload audio, trim segments with dual waveform handles, and auto-transcribe with `mlx-whisper`.
 - Tune sampling presets (`Expressive`, `Original`, `Balanced`, `Stable`, `Mechanical`), input text normalization, and optional `ffmpeg` post-processing (edge silence trimming + EBU R128 loudness normalization with cascading `target_lufs`: request > profile > global Settings), and inspect `X-Speaker-Similarity` / `speaker_similarity` on clone outputs.
 - Synthesize long scripts automatically with sentence-first, word/phrase-counted chunking (`budoux` phrase segmentation for unspaced Japanese/Chinese), `batch_generate` GPU batching for `clone` and `custom_voice`, configurable crossfade and sentence/paragraph pauses, and async studio job polling so long runs do not time out behind reverse proxies such as Cloudflare.
-- Export and import profiles as portable `.zip` archives, inspect generation history (with one-click retest in Studio), and save generated audio directly as a clone voice.
+- Export and import profiles as portable `.zip` archives, browse and filter unified generation history (`Studio`, `API`, and `MCP` in the dedicated `/history` tab with up to `100` retained items by default), retest in Studio with one click, and save generated audio directly as a clone voice.
 - Switch UI languages at runtime (English by default, Korean included, and custom JSON packs supported).
 
 ![Generation Result, Word Timestamps, and History](./docs/images/result-en.png)
