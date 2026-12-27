@@ -20,9 +20,9 @@ https://github.com/user-attachments/assets/5600a245-e3af-4259-8c94-b4d9df0c3797
 - 자막 싱크와 영상 파이프라인에는 음성 + 단어 타임스탬프 API(`POST /v1/audio/speech-with-timings`)와 OpenAI 호환 `POST /v1/audio/speech`를 쓰고, 외부 앱에는 배포 잠금된 보이스(`GET /v1/voices?published=true&ready=true`)만 노출합니다.
 - 16GB Apple Silicon 환경에 맞춰 단일 TTS 모델 슬롯, `IDLE_TIMEOUT_SECONDS` 자동 해제, 새 요청 시 취소되는 `POST /v1/unload` (`mode="if_idle"`) 지연 언로드, `DATA_ROOT` 기반 SQLite DB(`tts_designer.db` WAL + FTS5 trigram) + 미디어 폴더 구조, 에이전트용 `/openapi.json`과 `/llms.txt`를 제공합니다.
 
-## 동작 사이클 (오디션 → 클론 고정 → TTS 자동화)
+## 동작 사이클 (오디션, 클론 고정, TTS 자동화)
 
-단독 TTS 엔진만으로는 일회성 오디오 파일만 얻을 수 있지만, Voice Studio(`/`)와 OpenAI 호환 HTTP API(`/v1/*`), MCP 서버(`/mcp`)를 묶어두면 **일관된 보이스 자산을 만들고 자동화까지 연결하는 제작 파이프라인**이 됩니다. 원하는 목소리 뉘앙스를 지시해 프로필 오염 없이 오디션을 돌리고, 직접 들어보며 고른 12~15초 테이크를 `clone` 프로필로 고정한 뒤, OpenAI 호환 API로 장문 분할 합성·음량 통일(`LUFS`)·단어 타임스탬프 추출을 자동화할 수 있습니다. 사람이 웹 스튜디오에서 직접 다룰 수도 있고, AI 에이전트에게 MCP로 위임한 뒤 통합 `/history`와 스튜디오에서 결과를 검증·재활용할 수도 있습니다.
+단독 TTS 엔진만으로는 일회성 오디오 파일만 얻을 수 있지만, Voice Studio(`/`)와 OpenAI 호환 HTTP API(`/v1/*`), MCP 서버(`/mcp`)를 묶어두면 일관된 보이스 자산을 만들고 자동화까지 연결하는 제작 파이프라인이 됩니다. 원하는 목소리 뉘앙스를 지시해 프로필 오염 없이 오디션을 돌리고, 직접 들어보며 고른 12~15초 테이크를 `clone` 프로필로 고정한 뒤, OpenAI 호환 API로 장문 분할 합성·음량 통일(`LUFS`)·단어 타임스탬프 추출을 자동화할 수 있습니다. 사람이 웹 스튜디오에서 직접 다룰 수도 있고, AI 에이전트에게 MCP로 위임한 뒤 통합 `/history`와 스튜디오에서 결과를 검증·재활용할 수도 있습니다.
 
 ![tts-designer Voice Production Cycle](./docs/images/cycle-en.png)
 
@@ -58,11 +58,11 @@ flowchart TD
 ## 주요 기능
 
 내장 Voice Studio 웹 UI(`/`)에서 보이스 오디션, 프로필 관리, 대본 읽기를 처리합니다.
-- 자연어 지시문(`instructions`)으로 목소리를 오디션(`40어절` 이하, 장문은 클론 프로필로 저장)하거나, 마이크 녹음·오디오 업로드·생성된 음성에서 듀얼 핸들 파형 트리밍과 `mlx-whisper` 자동 전사로 클론 보이스 프로필을 만듭니다.
+- 자연어 지시문(`instructions`)으로 목소리를 오디션(`40어절` 이하, 장문은 클론 프로필로 저장)하거나, 마이크 녹음·오디오 업로드·생성된 음성에서 듀얼 핸들 파형 트리밍과 `mlx-whisper` 자동 전사로 클론 보이스 프로필을 만듭니다. 클론 레퍼런스 WAV 저장 시 앞뒤 무음 트리밍과 선형 RMS 음량 평탄화(`-18 dBFS` 목표, `-1.5 dBFS` 피크 상한)가 자동 적용됩니다.
 - 배포 잠금(`published`)으로 외부 앱에 노출할 프로필(`GET /v1/voices?published=true&ready=true`)을 편집·삭제로부터 보호하고, 레퍼런스 음성과 아바타가 포함된 `.zip` 아카이브로 프로필을 내보내거나 가져옵니다.
 - 샘플링 프리셋(`표현형`, `원본`, `균형형`, `안정형`, `기계적`), 텍스트 정규화, 선택형 `ffmpeg` 후처리(앞뒤 무음 트리밍 + EBU R128 라우드니스 정규화, `target_lufs` 요청 > 프로필 > 전역 설정 우선순위), 클론 화자 유사도(`X-Speaker-Similarity` / `speaker_similarity`) 검증을 지원합니다.
 - 긴 대본은 문장·어절(일본어·중국어는 `budoux` 문절) 기준으로 자동 분할하고, `clone`·`custom_voice`는 `batch_generate` GPU 배치로 병렬 합성한 뒤 크로스페이드와 문장/문단 휴지로 이어붙입니다. 웹 스튜디오는 비동기 Job 폴링으로 동작해 Cloudflare 등 프록시 환경에서도 100초 타임아웃 없이 장문을 생성합니다.
-- `Studio` · `API` · `MCP` 전 채널의 생성 결과를 모으는 `/history` 탭(기본 100개 보관)에서 적용 파라미터·소요 시간·단어 타임스탬프 상세 확인, 스튜디오 원클릭 재테스트, 실시간 진행/대기 큐 조회 및 취소를 제공합니다.
+- `Studio` · `API` · `MCP` 전 채널의 생성 결과를 모으는 `/history` 탭(기본 100개 보관, 실패·취소된 작업의 오류 메시지와 상태 필터 포함)에서 적용 파라미터·소요 시간·단어 타임스탬프 상세 확인, 스튜디오 원클릭 재테스트, 실시간 진행/대기 큐 조회 및 취소를 제공합니다.
 - `src/tts_designer/static/locales/`에 JSON 언어 파일을 추가하면 새 UI 언어를 바로 적용할 수 있습니다(영어·한국어 기본 포함, [새 UI 언어 팩 추가하기](#새-ui-언어-팩-추가하기) 참고).
 
 ![tts-designer Voice Studio](./docs/images/studio-ko.png)
@@ -72,16 +72,16 @@ flowchart TD
 ![통합 생성 기록 및 실시간 작업 큐](./docs/images/history-ko.png)
 
 외부 앱 및 AI 에이전트 연동용 인터페이스는 역할별로 분리된 문서에서 확인할 수 있습니다.
-- **HTTP API** ([docs/api.md](./docs/api.md)): 28개 공개 엔드포인트 (OpenAI 호환 음성 `POST /v1/audio/speech`, 단어 타임스탬프 `POST /v1/audio/speech-with-timings`, 보이스 클론·수정·폐기·복제·클립, 읽기 전용 생성 기록 `GET /v1/history`, 프리셋 `GET /v1/presets`, 통합 작업 큐 `GET /v1/jobs` · 취소, `POST /v1/unload`)
-- **MCP 서버** ([docs/mcp.md](./docs/mcp.md)): `/mcp` Streamable HTTP 도구 16개 (오디션→클론 저장, 프로필 관리, 합성, 작업 제어, 생성 기록 조회, RAM 관리)
-- **추론 백엔드** ([docs/backends.md](./docs/backends.md)): `InferenceBackend` 인터페이스 (Apple Silicon `MLXBackend` 기본 내장, CUDA/ROCm/CPU용 백엔드 확장 가이드)
+- HTTP API ([docs/api.md](./docs/api.md)): 28개 공개 엔드포인트 (OpenAI 호환 음성 `POST /v1/audio/speech`, 단어 타임스탬프 `POST /v1/audio/speech-with-timings`, 보이스 클론·수정·폐기·복제·클립, 읽기 전용 생성 기록 `GET /v1/history`, 프리셋 `GET /v1/presets`, 통합 작업 큐 `GET /v1/jobs` · 취소, `POST /v1/unload`)
+- MCP 서버 ([docs/mcp.md](./docs/mcp.md)): `/mcp` Streamable HTTP 도구 16개 (오디션·클론 저장, 프로필 관리, 합성, 작업 제어, 생성 기록 조회, RAM 관리)
+- 추론 백엔드 ([docs/backends.md](./docs/backends.md)): `InferenceBackend` 인터페이스 (Apple Silicon `MLXBackend` 기본 내장, CUDA/ROCm/CPU용 백엔드 확장 가이드)
 
 16GB Apple Silicon 환경을 기준으로 8-bit/4-bit 양자화 모델(`Qwen3-TTS-12Hz-1.7B-*-8bit`, `whisper-large-v3-turbo-q4`)을 기본 사용하며, 단일 TTS 모델 슬롯과 전용 MLX 워커 스레드로 Metal GPU 동시 접근 충돌을 막고 유휴 시간(`IDLE_TIMEOUT_SECONDS`, 기본 300초) 경과 시 RAM에서 모델을 자동으로 내립니다.
 
 ## 요구 사항
 
-- **기본 내장 런타임**: macOS (Apple Silicon), 16GB RAM 이상 권장 (`MLXBackend`)
-- **기타 환경 (NVIDIA CUDA, Linux ROCm, CPU 등)**: 웹 UI, HTTP API, MCP 서버, 청킹·후처리, `.zip` 보이스 팩은 공통 코어입니다. [docs/backends.md](./docs/backends.md) 안내에 따라 `InferenceBackend` 필수 메서드 3개와 모델 기본값만 구현해 연결하면 그대로 동작합니다
+- 기본 내장 런타임: macOS (Apple Silicon), 16GB RAM 이상 권장 (`MLXBackend`)
+- 기타 환경 (NVIDIA CUDA, Linux ROCm, CPU 등): 웹 UI, HTTP API, MCP 서버, 청킹·후처리, `.zip` 보이스 팩은 공통 코어입니다. [docs/backends.md](./docs/backends.md) 안내에 따라 `InferenceBackend` 필수 메서드 3개와 모델 기본값만 구현해 연결하면 그대로 동작합니다.
 - Python 3.12 (`>=3.12,<3.13`)
 - [uv](https://docs.astral.sh/uv/) 및 ffmpeg (`brew install uv ffmpeg`)
 
@@ -164,7 +164,7 @@ uv run tts-designer speak "안녕하세요, 로컬 TTS 테스트입니다." --vo
 | `TTS_HOST` | `127.0.0.1` | `.env`, CLI | 기본적으로 로컬호스트에만 바인딩됩니다. Docker(`host.docker.internal`)나 LAN 접속이 필요하면 `0.0.0.0`으로 설정합니다. |
 | `TTS_PORT` | `8880` | `.env`, CLI | HTTP 서버 포트입니다. |
 | `TTS_ROOT_PATH` | `""` (빈 값) | `.env`, CLI (`--root-path`) | 서브패스 리버스 프록시(예: `/tts`) 뒤에서 서비스할 때 사용하는 선택형 URL prefix입니다. `X-Forwarded-Prefix` / `X-Script-Name` 헤더도 자동 인식합니다. |
-| `TTS_BACKEND` | `auto` | `.env`, 설정 탭 | 활성 추론 백엔드 선택(`auto`는 사용 가능한 최고 우선순위 백엔드인 기본 `mlx`를 선택하며, 직접 등록한 백엔드 이름으로 지정 가능 — [docs/backends.md](./docs/backends.md) 참고). |
+| `TTS_BACKEND` | `auto` | `.env`, 설정 탭 | 활성 추론 백엔드 선택(`auto`는 사용 가능한 최고 우선순위 백엔드인 기본 `mlx`를 선택하며, 직접 등록한 백엔드 이름으로 지정 가능, [docs/backends.md](./docs/backends.md) 참고). |
 | `DEFAULT_LANGUAGE` | `English` | `.env`, 설정 탭 | 요청에 `language`를 생략했을 때 사용할 기본 합성 언어(`English`, `Korean`, `Japanese`, `Chinese`, `Auto`)입니다. |
 | `TTS_CUSTOM_VOICE_MODEL`, `TTS_BASE_MODEL`, `TTS_VOICE_DESIGN_MODEL`, `WHISPER_MODEL` | 8-bit / 4-bit MLX | `.env`, 설정 탭 | CustomVoice, 클론 보이스, VoiceDesign, Whisper에 사용할 Hugging Face 모델 ID입니다. 설정 탭에서 모델을 바꾸면 현재 RAM 모델을 내리고 다음 요청 시 새 모델을 받습니다. |
 | `IDLE_TIMEOUT_SECONDS` | `300` | `.env`, 설정 탭 | 마지막 요청 이후 모델이 유휴 상태일 때 RAM에서 자동 해제할 대기 시간(초)입니다(`0`이면 자동 해제 안 함). |
@@ -220,7 +220,7 @@ http://127.0.0.1:8880/llms.txt (필요 시 http://127.0.0.1:8880/openapi.json)�
 }
 ```
 
-**오디션 → 청취 → 클론 고정** 워크플로우, 프로필 수정·소프트 폐기(`deprecate`)·복제·클립, 프리셋 조회, 생성 기록 검색, 비동기 합성·취소, RAM 해제까지 16개 도구를 제공합니다. 전체 도구 목록과 지침 작성 팁은 [docs/mcp.md](./docs/mcp.md)를 참고하세요.
+오디션, 청취, 클론 고정 워크플로우, 프로필 수정·소프트 폐기(`deprecate`)·복제·클립, 프리셋 조회, 생성 기록 검색, 비동기 합성·취소, RAM 해제까지 16개 도구를 제공합니다. 전체 도구 목록과 지침 작성 팁은 [docs/mcp.md](./docs/mcp.md)를 참고하세요.
 
 MCP로 AI 에이전트에게 보이스 생성·검증을 맡기는 예시:
 
@@ -236,9 +236,9 @@ tts-designer MCP로 유튜브 다큐 스타일에 어울리는 중후하고 신�
 
 | 스킬 | 역할 | 문서 |
 |---|---|---|
-| `tts-voice-casting` | 자연어 뉘앙스·인터뷰 → 오디션 → 직접 청취 → 클론 프로필 저장 | [skills/tts-voice-casting/SKILL.md](./skills/tts-voice-casting/SKILL.md) |
-| `tts-voice-street-casting` | 레퍼런스 영상·오디오·URL → 5축 음향 분석 → 반복 A/B 오디션 → 원본 복제 없는 새 프로필 캐스팅 | [skills/tts-voice-street-casting/SKILL.md](./skills/tts-voice-street-casting/SKILL.md) |
-| `tts-run` | 대본 + 프로필 ID 또는 목소리 묘사 → 완성 오디오(MP3 등 + 선택 타임스탬프) 즉시 생성 | [skills/tts-run/SKILL.md](./skills/tts-run/SKILL.md) |
+| `tts-voice-casting` | 자연어 뉘앙스·인터뷰 기반 오디션, 직접 청취, 클론 프로필 저장 | [skills/tts-voice-casting/SKILL.md](./skills/tts-voice-casting/SKILL.md) |
+| `tts-voice-street-casting` | 레퍼런스 영상·오디오·URL 5축 음향 분석, 반복 A/B 오디션, 원본 복제 없는 새 프로필 캐스팅 | [skills/tts-voice-street-casting/SKILL.md](./skills/tts-voice-street-casting/SKILL.md) |
+| `tts-run` | 대본과 프로필 ID(또는 목소리 묘사)로 완성 오디오(MP3 등, 선택 타임스탬프) 즉시 생성 | [skills/tts-run/SKILL.md](./skills/tts-run/SKILL.md) |
 
 ### OpenAI Python SDK (`POST /v1/audio/speech`)
 

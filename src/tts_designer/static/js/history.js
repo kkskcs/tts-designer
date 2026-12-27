@@ -286,6 +286,7 @@ export async function loadHistoryTab() {
   if (ht.source) params.set("source", ht.source);
   if (ht.q.trim()) params.set("q", ht.q.trim());
   if (ht.voice) params.set("voice", ht.voice);
+  if (ht.status) params.set("status", ht.status);
   if (ht.format) params.set("response_format", ht.format);
   if (ht.timings === "true" || ht.timings === "false") {
     params.set("has_timings", ht.timings);
@@ -320,7 +321,9 @@ export function renderHistoryTab() {
   if (el.histSourceTabs) {
     for (const btn of el.histSourceTabs.querySelectorAll(".source-pill")) {
       const src = btn.dataset.source || "";
-      btn.classList.toggle("is-active", src === ht.source);
+      const active = src === ht.source;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
       const countEl = btn.querySelector("[data-source-count]");
       if (countEl) {
         countEl.textContent = String(src ? ht.counts[src] ?? 0 : ht.counts.total ?? 0);
@@ -692,7 +695,19 @@ export async function openHistoryDetailDialog(item) {
   if (errorBanner) {
     const showErr = !ready && Boolean(item.error);
     errorBanner.hidden = !showErr;
-    errorBanner.textContent = showErr ? `${tr("historyDetail.errorTitle")}: ${item.error}` : "";
+    errorBanner.classList.toggle("is-cancelled", itemStatus === "cancelled");
+    errorBanner.textContent = "";
+    if (showErr) {
+      const titleEl = document.createElement("strong");
+      titleEl.className = "history-detail-error-title";
+      titleEl.textContent = tr(
+        itemStatus === "cancelled" ? "historyDetail.cancelledTitle" : "historyDetail.errorTitle"
+      );
+      const msgEl = document.createElement("p");
+      msgEl.className = "history-detail-error-msg";
+      msgEl.textContent = String(item.error);
+      errorBanner.append(titleEl, msgEl);
+    }
   }
 
   if (audioEl) {

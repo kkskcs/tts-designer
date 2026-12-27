@@ -239,9 +239,10 @@ export async function init() {
     clearTimeout(histSearchTimer);
     histSearchTimer = setTimeout(() => loadHistoryTab(), 200);
   });
-  for (const ctrl of [el.histTabVoice, el.histTabFormat, el.histTabTimings]) {
+  for (const ctrl of [el.histTabVoice, el.histTabStatus, el.histTabFormat, el.histTabTimings]) {
     ctrl?.addEventListener("change", () => {
       state.historyTab.voice = el.histTabVoice?.value || "";
+      state.historyTab.status = el.histTabStatus?.value || "";
       state.historyTab.format = el.histTabFormat?.value || "";
       state.historyTab.timings = el.histTabTimings?.value || "";
       state.historyTab.page = 1;

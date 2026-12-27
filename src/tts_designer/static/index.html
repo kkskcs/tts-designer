@@ -763,31 +763,37 @@
           </section>
 
           <div class="history-tab-toolbar">
-            <div class="source-pill-group" id="hist-source-tabs" role="group" aria-label="Source filter">
-              <button type="button" class="source-pill is-active" data-source="">
+            <div class="source-pill-group" id="hist-source-tabs" role="group" aria-label="Source filter" data-i18n-aria-label="historyTab.sourceFilterLabel">
+              <button type="button" class="source-pill is-active" data-source="" aria-pressed="true">
                 <span data-i18n="historyTab.sourceAll">All</span>
                 <span class="mono-badge" data-source-count="">0</span>
               </button>
-              <button type="button" class="source-pill" data-source="studio">
+              <button type="button" class="source-pill" data-source="studio" aria-pressed="false">
                 <span data-i18n="historyTab.sourceStudio">Studio</span>
                 <span class="mono-badge" data-source-count="studio">0</span>
               </button>
-              <button type="button" class="source-pill" data-source="api">
+              <button type="button" class="source-pill" data-source="api" aria-pressed="false">
                 <span data-i18n="historyTab.sourceApi">API</span>
                 <span class="mono-badge" data-source-count="api">0</span>
               </button>
-              <button type="button" class="source-pill" data-source="mcp">
+              <button type="button" class="source-pill" data-source="mcp" aria-pressed="false">
                 <span data-i18n="historyTab.sourceMcp">MCP</span>
                 <span class="mono-badge" data-source-count="mcp">0</span>
               </button>
             </div>
 
             <div class="history-tab-filters">
-              <input type="search" id="hist-tab-search" placeholder="Search text, voice, or instructions..." data-i18n-placeholder="historyTab.searchPlaceholder" aria-label="Search history">
-              <select id="hist-tab-voice" aria-label="Voice filter">
+              <input type="search" id="hist-tab-search" placeholder="Search text, voice, or instructions..." data-i18n-placeholder="historyTab.searchPlaceholder" aria-label="Search history" data-i18n-aria-label="historyTab.searchLabel">
+              <select id="hist-tab-voice" aria-label="Voice filter" data-i18n-aria-label="historyTab.voiceFilterLabel">
                 <option value="" data-i18n="historyTab.allVoices">All voices</option>
               </select>
-              <select id="hist-tab-format" aria-label="Format filter">
+              <select id="hist-tab-status" aria-label="Status filter" data-i18n-aria-label="historyTab.statusFilterLabel">
+                <option value="" data-i18n="historyTab.allStatuses">All statuses</option>
+                <option value="done" data-i18n="historyTab.statusDone">Done</option>
+                <option value="error" data-i18n="historyTab.statusError">Failed</option>
+                <option value="cancelled" data-i18n="historyTab.statusCancelled">Cancelled</option>
+              </select>
+              <select id="hist-tab-format" aria-label="Format filter" data-i18n-aria-label="historyTab.formatFilterLabel">
                 <option value="" data-i18n="historyTab.allFormats">All formats</option>
                 <option value="mp3">MP3</option>
                 <option value="wav">WAV</option>
@@ -795,12 +801,12 @@
                 <option value="aac">AAC</option>
                 <option value="flac">FLAC</option>
               </select>
-              <select id="hist-tab-timings" aria-label="Timings filter">
+              <select id="hist-tab-timings" aria-label="Timings filter" data-i18n-aria-label="historyTab.timingsFilterLabel">
                 <option value="" data-i18n="historyTab.allTimings">All timings</option>
                 <option value="true" data-i18n="historyTab.withTimings">With timings</option>
                 <option value="false" data-i18n="historyTab.withoutTimings">Without timings</option>
               </select>
-              <select id="hist-tab-page-size" class="sort-select" aria-label="Items per page">
+              <select id="hist-tab-page-size" class="sort-select" aria-label="Items per page" data-i18n-aria-label="historyTab.pageSizeLabel">
                 <option value="10">10</option>
                 <option value="20" selected>20</option>
                 <option value="50">50</option>
@@ -2264,7 +2270,7 @@
           <audio id="hd-audio" controls preload="metadata"></audio>
         </div>
 
-        <div id="hd-error-banner" class="history-detail-error" hidden></div>
+        <div id="hd-error-banner" class="history-detail-error" role="alert" hidden></div>
 
         <div id="hd-meta-grid" class="history-detail-meta"></div>
 

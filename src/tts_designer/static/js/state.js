@@ -99,6 +99,7 @@ export const state = {
     source: "",
     q: "",
     voice: "",
+    status: "",
     format: "",
     timings: "",
     page: 1,

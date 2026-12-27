@@ -507,7 +507,7 @@ dialog::backdrop {
 }
 
 .history-item-actions .btn-icon:disabled {
-  opacity: 0.35;
+  opacity: 0.42;
   cursor: not-allowed;
 }
 

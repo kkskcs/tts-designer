@@ -107,7 +107,7 @@
 
 .live-job-status-cancelling {
   background: light-dark(#fef3c7, rgba(245, 158, 11, 0.16));
-  color: light-dark(#b45309, #fbbf24);
+  color: light-dark(#92400e, #fbbf24);
   border-color: light-dark(#fcd34d, rgba(245, 158, 11, 0.42));
 }
 
@@ -449,7 +449,7 @@
 
 .history-status-cancelled {
   background: light-dark(#fef3c7, rgba(245, 158, 11, 0.16));
-  color: light-dark(#b45309, #fbbf24);
+  color: light-dark(#92400e, #fbbf24);
   border-color: light-dark(#fcd34d, rgba(245, 158, 11, 0.42));
 }
 
@@ -457,8 +457,16 @@
   background: color-mix(in srgb, var(--danger-soft) 32%, transparent);
 }
 
+.history-table tbody tr.is-error:hover {
+  background: color-mix(in srgb, var(--danger-soft) 55%, var(--surface-muted));
+}
+
 .history-table tbody tr.is-cancelled {
   background: color-mix(in srgb, var(--warn) 6%, transparent);
+}
+
+.history-table tbody tr.is-cancelled:hover {
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface-muted));
 }
 
 .history-item.is-error {
@@ -495,6 +503,25 @@
   color: light-dark(#991b1b, #fecaca);
   font-size: 12.5px;
   line-height: 1.45;
+  word-break: break-word;
+}
+
+.history-detail-error.is-cancelled {
+  border-color: light-dark(#fcd34d, rgba(245, 158, 11, 0.45));
+  background: light-dark(#fef3c7, rgba(245, 158, 11, 0.14));
+  color: light-dark(#92400e, #fde68a);
+}
+
+.history-detail-error-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+
+.history-detail-error-msg {
+  margin: 0;
+  white-space: pre-wrap;
   word-break: break-word;
 }
 

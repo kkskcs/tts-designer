@@ -24,16 +24,16 @@ For HTTP endpoints, query parameters, and OpenAI SDK examples, see the [HTTP API
 
 ## Recommended workflows
 
-### 1. Audition → Listen → Save as Clone (primary voice-casting flow)
+### 1. Audition, listen, and save as clone
 
 VoiceDesign synthesis is stochastic. Audition candidates without creating profiles first, listen to verify gender, tone, and clean audio, and then lock the exact winning take as a reusable `clone` profile:
 
-1. **Audition**: Call `synthesize_speech` with `voice="voice-design"`, `save_history=False`, and `instructions` written in **English with explicit gender and vocal register first** (e.g. `"Young adult Korean male, resonant baritone-tenor, bright upbeat delivery, zero laughter or sighs"`). Avoid cues like `"smile"` or breathy phrasing that can trigger chuckles or sighs.
-   - **Optimal reference length & script**: Aim for **12–15s** (at most **~18s**). Use a **comma-joined single flowing sentence** rather than multiple period-separated sentences, because VoiceDesign frequently inserts audible sighs or inhales at sentence boundaries.
-2. **Listen & refine**: Download/play the returned `audio_url`. Retry with adjusted `instructions` until the voice matches your target with clean onset and ending.
-3. **Save exact audio as Clone**: Lock the winning take directly without re-synthesizing via `design_voice(name="...", source_job_id="<job_id>")` (or `source_history_id` found via `list_history`).
-   - If trimming with `start_sec`/`end_sec` (with `auto_transcribe=True` if needed), avoid cutting tightly against a final syllable — leave a natural tail margin or keep a clean full take so the trailing syllable does not bleed into the start of generated chunks.
-4. **Verify**: Run one short `synthesize_speech` check on the saved clone profile and listen to confirm clean reproduction and strong `speaker_similarity` (typically `>= 0.80`).
+1. Audition: Call `synthesize_speech` with `voice="voice-design"`, `save_history=False`, and `instructions` written in English with explicit gender and vocal register first (e.g. `"Young adult Korean male, resonant baritone-tenor, bright upbeat delivery, zero laughter or sighs"`). Avoid cues like `"smile"` or breathy phrasing that can trigger chuckles or sighs.
+   - Aim for 12-15s (at most ~18s) and use a comma-joined single flowing sentence rather than multiple period-separated sentences, because VoiceDesign frequently inserts audible sighs or inhales at sentence boundaries.
+2. Listen and refine: Download and play the returned `audio_url`. Retry with adjusted `instructions` until the voice matches your target with clean onset and ending.
+3. Save exact audio as clone: Lock the winning take directly without re-synthesizing via `design_voice(name="...", source_job_id="<job_id>")` (or `source_history_id` found via `list_history`).
+   - If trimming with `start_sec`/`end_sec` (with `auto_transcribe=True` if needed), avoid cutting tightly against a final syllable; leave a natural tail margin or keep a clean full take so the trailing syllable does not bleed into the start of generated chunks.
+4. Verify: Run one short `synthesize_speech` check on the saved clone profile and listen to confirm clean reproduction and strong `speaker_similarity` (typically `>= 0.80`).
 
 ### 2. Long-form synthesis and queue management
 
@@ -53,7 +53,7 @@ VoiceDesign synthesis is stochastic. Audition candidates without creating profil
 |---|---|---|
 | `list_voices` | `q`, `language`, `gender`, `mode`, `tags`, `favorite`, `published`, `deprecated` (`false`\|`true`\|`all`), `ready`, `sort`, `limit`, `offset` | List, filter, sort, and paginate voice profiles |
 | `get_voice` | `name` | Fetch full details, `sample_audio_url`, and preset bindings for one voice |
-| `get_presets` | — | List built-in `sampling_preset`, `pause_preset`, and `target_lufs` values and server defaults |
+| `get_presets` | (none) | List built-in `sampling_preset`, `pause_preset`, and `target_lufs` values and server defaults |
 | `design_voice` | `name`, `source_job_id` / `source_history_id` (or `instructions` + `sample_text`), `start_sec`, `end_sec`, `auto_transcribe`, presets, `overwrite` | Save an audition/generation directly as a `clone` profile, or synthesize a new voice from instructions |
 | `update_voice` | `name`, `display_name`, `description`, `gender`, `language`, `tags`, `favorite`, `published`, `deprecated`, presets | Update metadata, tags, presets, or flags (published profiles reject metadata/preset edits and deprecation) |
 | `deprecate_voice` | `name`, `deprecated` (`true`/`false`) | Soft-deprecate or restore a voice profile |
@@ -63,14 +63,14 @@ VoiceDesign synthesis is stochastic. Audition candidates without creating profil
 | `synthesize_speech` | `text`, `voice` (or `'voice-design'`), `response_format`, `speed`, `language`, `instructions`, `gender`, `with_timings`, presets, `save_history` | Synchronously synthesize speech and return `job_id`, `history_id`, `audio_url`, and optional `timings_url`/`words` |
 | `start_speech_job` | Same synthesis options as `synthesize_speech` | Start an async speech synthesis job for long scripts (returns `job_id`) |
 | `get_speech_job` | `job_id` | Poll async job status, live `stage`/`progress`, and download URLs |
-| `list_speech_jobs` | `include_recent` | List active (`running`, `cancelling`, `queued`) and optional recent jobs across all channels |
+| `list_speech_jobs` | `include_recent`, `limit`, `ids` | List active (`running`, `cancelling`, `queued`) and optional recent jobs (`limit` `1..500`, `ids` filter) across all channels |
 | `cancel_speech_job` | `job_id` | Cooperatively cancel a queued or running speech job |
-| `server_status` | — | Check loaded TTS/Whisper models, queue depth, and pending unload countdown |
+| `server_status` | (none) | Check loaded TTS/Whisper models, queue depth, and pending unload countdown |
 | `unload_models` | `mode` (`now`\|`if_idle`), `grace_seconds` | Unload cached models from RAM immediately or after an idle grace period |
 
 ## Preset-first synthesis design
 
 MCP synthesis tools expose the same preset controls as Web Studio (`sampling_preset`, `pause_preset`, `target_lufs`). Call `get_presets` to inspect exact numeric values and current global server defaults; precedence is `request preset > profile preset > global Settings`.
 
-- **Presets are optional**: Leave `sampling_preset`, `pause_preset`, and `target_lufs` unset (`null`) on **general-purpose** profiles so callers can apply different effects per request (inheriting global Settings unless overridden).
-- **Bind presets only for specialized roles**: Attach presets only when a profile is intentionally tuned for a specific format (e.g., Shorts `3xs` pause + `-14 LUFS`, or Documentary `stable` sampling + `m` pause + `-16 LUFS`).
+- Presets are optional. Leave `sampling_preset`, `pause_preset`, and `target_lufs` unset (`null`) on general-purpose profiles so callers can apply different effects per request (inheriting global Settings unless overridden).
+- Bind presets only when a profile is tuned for a specific format (e.g., Shorts `3xs` pause + `-14 LUFS`, or Documentary `stable` sampling + `m` pause + `-16 LUFS`).

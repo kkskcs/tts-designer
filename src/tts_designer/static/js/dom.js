@@ -30,6 +30,7 @@ export const el = {
   histSourceTabs: document.getElementById("hist-source-tabs"),
   histTabSearch: document.getElementById("hist-tab-search"),
   histTabVoice: document.getElementById("hist-tab-voice"),
+  histTabStatus: document.getElementById("hist-tab-status"),
   histTabFormat: document.getElementById("hist-tab-format"),
   histTabTimings: document.getElementById("hist-tab-timings"),
   histTabPageSize: document.getElementById("hist-tab-page-size"),
