@@ -87,45 +87,14 @@ def _registered_backend_names() -> list[str]:
     return list(list_backends().keys())
 
 
+def _mlx_model_presets() -> dict[str, list[dict[str, str]]]:
+    from tts_designer.backends.mlx import MLXBackend
+
+    return MLXBackend().model_presets()
+
+
 MODEL_PRESETS: dict[str, dict[str, list[dict[str, str]]]] = {
-    "mlx": {
-        "tts_custom_voice_model": [
-            {
-                "id": "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
-                "label": "Qwen3-TTS 1.7B CustomVoice (8-bit, Recommended)",
-            },
-            {
-                "id": "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit",
-                "label": "Qwen3-TTS 0.6B CustomVoice (8-bit, Fast)",
-            },
-        ],
-        "tts_base_model": [
-            {
-                "id": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
-                "label": "Qwen3-TTS 1.7B Base (8-bit, Recommended)",
-            },
-            {
-                "id": "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
-                "label": "Qwen3-TTS 0.6B Base (8-bit, Fast)",
-            },
-        ],
-        "tts_voice_design_model": [
-            {
-                "id": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
-                "label": "Qwen3-TTS 1.7B VoiceDesign (8-bit, Recommended)",
-            },
-        ],
-        "whisper_model": [
-            {
-                "id": "mlx-community/whisper-large-v3-turbo-q4",
-                "label": "Whisper large-v3-turbo (q4, Recommended)",
-            },
-            {
-                "id": "mlx-community/whisper-small-mlx",
-                "label": "Whisper small (Light)",
-            },
-        ],
-    },
+    "mlx": _mlx_model_presets(),
     "torch": {
         "tts_custom_voice_model": [
             {

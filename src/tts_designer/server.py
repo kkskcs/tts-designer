@@ -22,6 +22,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+import yaml
+
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
@@ -1102,8 +1104,6 @@ def create_app(
         _asset_ver_cache = (now, val)
         return val
 
-    import yaml
-
     def _request_root_path(request: Request) -> str:
         return normalize_root_path(request.scope.get("root_path", ""))
 
@@ -1120,32 +1120,37 @@ def create_app(
     ) -> str | None:
         return f"{root_path}/voices/{profile.name}/sample" if has_ref else None
 
-    def _to_voice_detail(profile: VoiceProfile, root_path: str = "") -> VoiceDetail:
+    def _voice_base_fields(profile: VoiceProfile, root_path: str = "") -> dict[str, Any]:
         ready, error = reg.is_ready(profile)
         has_ref = bool(
             profile.ref_audio and reg.resolve_ref_audio_path(profile.ref_audio, profile.name).is_file()
         )
+        return {
+            "name": profile.name,
+            "display_name": profile.display_name,
+            "mode": profile.mode,
+            "gender": profile.gender,
+            "language": profile.language,
+            "speaker": profile.speaker,
+            "description": profile.description,
+            "ready": ready,
+            "error": error,
+            "has_ref_audio": has_ref,
+            "sample_audio_url": _sample_audio_url(profile, has_ref, root_path=root_path),
+            "avatar_url": _avatar_url(profile, root_path=root_path),
+            "tags": list(profile.tags),
+            "favorite": profile.favorite,
+            "published": profile.published,
+            "deprecated": profile.deprecated,
+            "sampling_preset": profile.sampling_preset,
+            "pause_preset": profile.pause_preset,
+            "target_lufs": profile.target_lufs,
+            "created_at": profile.created_at,
+        }
+
+    def _to_voice_detail(profile: VoiceProfile, root_path: str = "") -> VoiceDetail:
         return VoiceDetail(
-            name=profile.name,
-            display_name=profile.display_name,
-            mode=profile.mode,
-            gender=profile.gender,
-            language=profile.language,
-            speaker=profile.speaker,
-            description=profile.description,
-            ready=ready,
-            error=error,
-            has_ref_audio=has_ref,
-            sample_audio_url=_sample_audio_url(profile, has_ref, root_path=root_path),
-            avatar_url=_avatar_url(profile, root_path=root_path),
-            tags=list(profile.tags),
-            favorite=profile.favorite,
-            published=profile.published,
-            deprecated=profile.deprecated,
-            sampling_preset=profile.sampling_preset,
-            pause_preset=profile.pause_preset,
-            target_lufs=profile.target_lufs,
-            created_at=profile.created_at,
+            **_voice_base_fields(profile, root_path=root_path),
             instruct=profile.instruct,
             ref_audio=profile.ref_audio,
             ref_text=profile.ref_text,
@@ -1427,32 +1432,7 @@ def create_app(
         )
 
     def _to_voice_info(profile: VoiceProfile, root_path: str = "") -> VoiceInfo:
-        ready, error = reg.is_ready(profile)
-        has_ref = bool(
-            profile.ref_audio and reg.resolve_ref_audio_path(profile.ref_audio, profile.name).is_file()
-        )
-        return VoiceInfo(
-            name=profile.name,
-            display_name=profile.display_name,
-            mode=profile.mode,
-            gender=profile.gender,
-            language=profile.language,
-            speaker=profile.speaker,
-            description=profile.description,
-            ready=ready,
-            error=error,
-            has_ref_audio=has_ref,
-            sample_audio_url=_sample_audio_url(profile, has_ref, root_path=root_path),
-            avatar_url=_avatar_url(profile, root_path=root_path),
-            tags=list(profile.tags),
-            favorite=profile.favorite,
-            published=profile.published,
-            deprecated=profile.deprecated,
-            sampling_preset=profile.sampling_preset,
-            pause_preset=profile.pause_preset,
-            target_lufs=profile.target_lufs,
-            created_at=profile.created_at,
-        )
+        return VoiceInfo(**_voice_base_fields(profile, root_path=root_path))
 
     @application.get(
         "/v1/voices",
@@ -3893,4 +3873,13 @@ def create_app(
     return application
 
 
-app = create_app()
+_default_app: FastAPI | None = None
+
+
+def __getattr__(name: str) -> Any:
+    global _default_app
+    if name == "app":
+        if _default_app is None:
+            _default_app = create_app()
+        return _default_app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

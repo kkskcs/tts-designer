@@ -44,7 +44,8 @@ def serve(
         root_path if root_path is not None else settings.tts_root_path
     )
     uvicorn.run(
-        "tts_designer.server:app",
+        "tts_designer.server:create_app",
+        factory=True,
         host=host or settings.tts_host,
         port=port or settings.tts_port,
         root_path=effective_root_path,

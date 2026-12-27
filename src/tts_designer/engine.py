@@ -1067,7 +1067,7 @@ class TTSEngine:
     async def transcribe_wav_bytes(
         self, wav_bytes: bytes, language: str | None = None
     ) -> str:
-        """Transcribe already-normalized WAV bytes using mlx-whisper."""
+        """Transcribe already-normalized WAV bytes using Whisper."""
         whisper_lang = LANGUAGE_TO_WHISPER.get(language.strip().lower()) if language else None
         async with self._manager.inference_session():
             return await self._manager.run_in_worker(
@@ -1080,7 +1080,7 @@ class TTSEngine:
         filename: str = "upload.wav",
         language: str | None = None,
     ) -> tuple[str, float]:
-        """Convert uploaded audio to 24kHz mono WAV and transcribe via mlx-whisper."""
+        """Convert uploaded audio to 24kHz mono WAV and transcribe via Whisper."""
         wav_bytes, dur = await self._manager.run_in_worker(
             convert_to_reference_wav, raw_bytes, filename
         )

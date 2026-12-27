@@ -270,7 +270,7 @@ class ModelManager:
         self._unload_scheduled_at = time.monotonic() + grace
         self._deferred_unload_task = asyncio.create_task(
             self._deferred_unload_worker(grace),
-            name="mlx-deferred-unload",
+            name="tts-deferred-unload",
         )
 
     async def _deferred_unload_worker(self, grace_seconds: float) -> None:
@@ -566,7 +566,7 @@ class ModelManager:
     def start_idle_reaper(self) -> None:
         """Start the background idle-unload task if enabled."""
         if self._idle_timeout_seconds > 0 and (self._reaper_task is None or self._reaper_task.done()):
-            self._reaper_task = asyncio.create_task(self._reaper_loop(), name="mlx-idle-reaper")
+            self._reaper_task = asyncio.create_task(self._reaper_loop(), name="tts-idle-reaper")
 
     async def stop_idle_reaper(self) -> None:
         """Cancel and await the background idle-unload task."""

@@ -314,3 +314,9 @@ def test_batched_backend_hooks_used_for_clone_similarity(tmp_path: Path) -> None
         body = resp.json()
         assert backend.batch_calls >= 1
         assert body["speaker_similarity"] == 1.0
+
+
+def test_importing_server_has_no_eager_app_creation_side_effect() -> None:
+    import tts_designer.server as server_mod
+
+    assert server_mod._default_app is None
