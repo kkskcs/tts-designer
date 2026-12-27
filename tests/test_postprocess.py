@@ -308,3 +308,64 @@ def test_profile_target_lufs_cascade_export_import_and_db_migration(tmp_path: Pa
         arr_off, _ = sf.read(io.BytesIO(r_off.content), dtype="float32")
         rms_off = float(np.sqrt(np.mean(arr_off**2)))
         assert rms_prof > rms_off * 3.0
+
+
+def test_whisper_align_filters_trailing_hallucinations_and_sets_safe_options(
+    tmp_path: Path,
+) -> None:
+    observed_kwargs: list[dict] = []
+
+    def _fake_transcribe(_wav_path: str, **kwargs):
+        observed_kwargs.append(dict(kwargs))
+        return {
+            "text": "정상 발화 감사합니다 감사합니다",
+            "segments": [
+                {
+                    "compression_ratio": 1.1,
+                    "no_speech_prob": 0.05,
+                    "avg_logprob": -0.2,
+                    "words": [
+                        {"word": "정상", "start": 0.65, "end": 0.85, "probability": 0.95},
+                        {"word": "발화", "start": 0.86, "end": 1.05, "probability": 0.92},
+                        {"word": "무음환각", "start": 1.35, "end": 1.65, "probability": 0.4},
+                        {"word": "범위초과", "start": 2.1, "end": 2.3, "probability": 0.9},
+                    ],
+                },
+                {
+                    "compression_ratio": 3.2,
+                    "no_speech_prob": 0.1,
+                    "avg_logprob": -0.4,
+                    "words": [
+                        {"word": "반복환각", "start": 0.9, "end": 1.0, "probability": 0.8},
+                    ],
+                },
+                {
+                    "compression_ratio": 1.0,
+                    "no_speech_prob": 0.92,
+                    "avg_logprob": -1.3,
+                    "words": [
+                        {"word": "무음세그먼트", "start": 0.95, "end": 1.05, "probability": 0.7},
+                    ],
+                },
+            ],
+        }
+
+    with _build_postprocess_client(tmp_path, transcriber=_fake_transcribe) as client:
+        resp = client.post(
+            "/v1/audio/speech-with-timings",
+            json={
+                "model": "qwen3-tts",
+                "voice": "sohee-test",
+                "input": "정상 발화",
+                "response_format": "wav",
+                "trim_silence": False,
+                "normalize_loudness": False,
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(observed_kwargs) == 1
+        assert observed_kwargs[0]["condition_on_previous_text"] is False
+        assert observed_kwargs[0]["hallucination_silence_threshold"] == 1.5
+        assert [w["word"] for w in body["words"]] == ["정상", "발화"]
+        assert all(0.0 <= w["start"] <= w["end"] <= body["duration_sec"] for w in body["words"])

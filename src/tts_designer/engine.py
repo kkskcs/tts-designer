@@ -56,6 +56,51 @@ def _check_cancelled(cancel_event: threading.Event | None) -> None:
         raise SynthesisCancelledError("Speech synthesis cancelled.")
 
 
+def _find_last_audible_sec(
+    audio_np: np.ndarray,
+    sample_rate: int,
+    *,
+    threshold_db: float = -45.0,
+    frame_ms: float = 20.0,
+) -> float | None:
+    """Return the end timestamp (sec) of the last non-silent frame in audio_np."""
+    if sample_rate <= 0:
+        return None
+    mono = np.asarray(audio_np, dtype=np.float32).reshape(-1)
+    if mono.size == 0:
+        return None
+    peak = float(np.max(np.abs(mono)))
+    if peak <= 1e-6:
+        return None
+    amp_thresh = max(1e-4, peak * (10.0 ** (threshold_db / 20.0)))
+    frame_len = max(1, int(round(sample_rate * frame_ms / 1000.0)))
+    total_dur = mono.size / float(sample_rate)
+    num_frames = (mono.size + frame_len - 1) // frame_len
+    for idx in range(num_frames - 1, -1, -1):
+        start_i = idx * frame_len
+        end_i = min(mono.size, start_i + frame_len)
+        if float(np.max(np.abs(mono[start_i:end_i]))) >= amp_thresh:
+            return min(total_dur, end_i / float(sample_rate))
+    return None
+
+
+def _slice_peak_ratio(
+    mono: np.ndarray,
+    sample_rate: int,
+    start_sec: float,
+    end_sec: float,
+    overall_peak: float,
+) -> float:
+    """Return local peak amplitude relative to overall_peak over [start_sec, end_sec]."""
+    if mono.size == 0 or sample_rate <= 0 or overall_peak <= 1e-6:
+        return 0.0
+    s_idx = max(0, min(mono.size, int(round(start_sec * sample_rate))))
+    e_idx = max(s_idx + 1, min(mono.size, int(round(end_sec * sample_rate))))
+    if s_idx >= mono.size:
+        return 0.0
+    return float(np.max(np.abs(mono[s_idx:e_idx]))) / overall_peak
+
+
 def _build_chunk_batches(
     text_chunks: list[TextChunk],
     *,
@@ -829,6 +874,8 @@ class TTSEngine:
             kwargs: dict[str, Any] = {
                 "path_or_hf_repo": whisper_target,
                 "word_timestamps": True,
+                "condition_on_previous_text": False,
+                "hallucination_silence_threshold": 1.5,
             }
             if whisper_language:
                 kwargs["language"] = whisper_language
@@ -839,23 +886,92 @@ class TTSEngine:
         finally:
             tmp_path.unlink(missing_ok=True)
 
-        words: list[WordTiming] = []
+        mono = np.asarray(audio_np, dtype=np.float32).reshape(-1)
+        total_dur = duration_seconds(audio_np, sample_rate)
+        overall_peak = float(np.max(np.abs(mono))) if mono.size > 0 else 0.0
+        last_audible_sec = _find_last_audible_sec(audio_np, sample_rate)
+        tail_cutoff = (
+            min(total_dur, last_audible_sec + 0.15)
+            if last_audible_sec is not None
+            else total_dur
+        )
+
+        kept: list[tuple[WordTiming, float | None]] = []
+        filtered_count = 0
         for segment in raw.get("segments", []):
-            for item in segment.get("words", []):
+            comp_ratio = segment.get("compression_ratio")
+            no_speech_prob = segment.get("no_speech_prob")
+            avg_logprob = segment.get("avg_logprob")
+            seg_words = segment.get("words", []) or []
+
+            is_hallucinated_seg = False
+            if comp_ratio is not None and float(comp_ratio) > 2.4:
+                is_hallucinated_seg = True
+            elif no_speech_prob is not None and float(no_speech_prob) >= 0.85:
+                is_hallucinated_seg = True
+            elif (
+                no_speech_prob is not None
+                and float(no_speech_prob) >= 0.6
+                and avg_logprob is not None
+                and float(avg_logprob) < -1.0
+            ):
+                is_hallucinated_seg = True
+
+            if is_hallucinated_seg:
+                filtered_count += sum(
+                    1 for item in seg_words if str(item.get("word", "")).strip()
+                )
+                continue
+
+            for item in seg_words:
                 word = str(item.get("word", "")).strip()
                 if not word:
                     continue
-                words.append(
-                    WordTiming(
-                        word=word,
-                        start=round(float(item.get("start", 0.0)), 3),
-                        end=round(float(item.get("end", 0.0)), 3),
+                raw_start = float(item.get("start", 0.0))
+                raw_end = float(item.get("end", raw_start))
+                if raw_start >= total_dur or (
+                    last_audible_sec is not None and raw_start >= tail_cutoff
+                ):
+                    filtered_count += 1
+                    continue
+                clamped_start = round(max(0.0, min(raw_start, total_dur)), 3)
+                clamped_end = round(max(clamped_start, min(raw_end, total_dur)), 3)
+                prob_raw = item.get("probability")
+                prob = float(prob_raw) if prob_raw is not None else None
+                kept.append(
+                    (
+                        WordTiming(
+                            word=word,
+                            start=clamped_start,
+                            end=clamped_end,
+                        ),
+                        prob,
                     )
                 )
-        self._manager.log_event(
-            f"Extracted timestamps ({len(words)} words)",
-            stage="aligning_whisper",
-        )
+
+        while kept:
+            wt, prob = kept[-1]
+            if (
+                prob is not None
+                and prob < 0.15
+                and _slice_peak_ratio(mono, sample_rate, wt.start, wt.end, overall_peak) < 0.02
+            ):
+                kept.pop()
+                filtered_count += 1
+            else:
+                break
+
+        words = [wt for wt, _prob in kept]
+        if filtered_count > 0:
+            self._manager.log_event(
+                f"Extracted timestamps ({len(words)} words, filtered {filtered_count} trailing/noise)",
+                stage="aligning_whisper",
+            )
+        else:
+            self._manager.log_event(
+                f"Extracted timestamps ({len(words)} words)",
+                stage="aligning_whisper",
+            )
         return words
 
     def _resolve_ad_hoc_voice_design(self, request: SpeechRequest) -> VoiceProfile:
