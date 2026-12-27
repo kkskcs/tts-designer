@@ -1,0 +1,504 @@
+/* Live Progress Panel */
+.progress-panel {
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.progress-panel[hidden] {
+  display: none;
+}
+
+.progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stage-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stage-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.stage-step.is-active {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: #ffffff;
+  animation: stagePulse 1.6s ease-in-out infinite;
+}
+
+.stage-step.is-active::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  animation: tts-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+.stage-step.is-done {
+  border-color: var(--ok);
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, var(--surface));
+}
+
+.stage-step.is-done::before {
+  content: "✓";
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.progress-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.progress-detail-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.progress-spinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent-solid) 25%, transparent);
+  border-top-color: var(--accent-solid);
+  animation: tts-spin 0.75s linear infinite;
+}
+
+.progress-detail {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progress-panel progress {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent-solid) 16%, var(--surface));
+  accent-color: var(--accent-solid);
+}
+
+.progress-panel progress::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--accent-solid) 16%, var(--surface));
+  border-radius: 999px;
+}
+
+.progress-panel progress::-webkit-progress-value {
+  background: var(--accent-solid);
+  border-radius: 999px;
+  transition: width 220ms ease;
+}
+
+.progress-panel progress::-moz-progress-bar {
+  background: var(--accent-solid);
+  border-radius: 999px;
+  transition: width 220ms ease;
+}
+
+.progress-panel progress:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 0%,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 30%,
+    var(--accent-solid) 50%,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 70%,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 100%
+  );
+  background-size: 220% 100%;
+  animation: progressIndeterminate 1.35s ease-in-out infinite;
+}
+
+.progress-panel progress:indeterminate::-moz-progress-bar {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 0%,
+    var(--accent-solid) 50%,
+    color-mix(in srgb, var(--accent-solid) 14%, var(--surface)) 100%
+  );
+  background-size: 220% 100%;
+  animation: progressIndeterminate 1.35s ease-in-out infinite;
+}
+
+@keyframes stagePulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-solid) 42%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent-solid) 0%, transparent);
+  }
+}
+
+@keyframes progressIndeterminate {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+.progress-chunks {
+  border-top: 1px solid color-mix(in srgb, var(--accent-solid) 20%, var(--border));
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.progress-chunks[hidden] {
+  display: none;
+}
+
+.progress-chunks-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.progress-chunks-toggle:hover .progress-chunks-title {
+  color: var(--accent-fg);
+}
+
+.progress-chunks-toggle:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.progress-chunks-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.progress-chunks-chevron {
+  flex-shrink: 0;
+  color: var(--fg-muted);
+  transition: transform 160ms ease;
+  transform: rotate(-90deg);
+}
+
+.progress-chunks-toggle[aria-expanded="true"] .progress-chunks-chevron {
+  transform: rotate(0deg);
+}
+
+.progress-chunks-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.progress-chunks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.progress-chunks-list[hidden] {
+  display: none;
+}
+
+.live-job-chunks {
+  border-top: 1px solid color-mix(in srgb, var(--accent-solid) 20%, var(--border));
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.live-job-chunks[hidden] {
+  display: none;
+}
+
+.progress-chunk-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  min-width: 0;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.progress-chunk-row.is-running {
+  border-color: color-mix(in srgb, var(--accent-solid) 60%, var(--border));
+  background: color-mix(in srgb, var(--accent-solid) 6%, var(--surface));
+}
+
+.progress-chunk-row.is-playing {
+  border-color: var(--accent-solid);
+  background: color-mix(in srgb, var(--accent-solid) 11%, var(--surface));
+}
+
+.chunk-play-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.chunk-play-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.chunk-play-btn.is-playing {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: #ffffff;
+}
+
+.chunk-play-btn:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+
+.chunk-idx-badge {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.chunk-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chunk-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.chunk-status-pending {
+  color: var(--fg-muted);
+}
+
+.chunk-status-running {
+  color: var(--accent-solid);
+  border-color: color-mix(in srgb, var(--accent-solid) 45%, var(--border));
+}
+
+/* Activity Log & Cache Badges */
+.cache-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.env-strip {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.env-strip .mono-badge,
+.cache-badges .mono-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#model-cache-resolved-path {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+}
+
+.activity-log {
+  max-height: 200px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  padding: 12px 14px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.activity-row {
+  display: flex;
+  gap: 8px;
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-time {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.activity-empty {
+  color: var(--fg-muted);
+}
+
+/* Result & Word-Timing Sync */
+.result-card {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: var(--radius);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.result-card[hidden] {
+  display: none;
+}
+
+.result-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#audio-player {
+  width: 100%;
+}
+
+.timings-section[hidden] {
+  display: none;
+}
+
+.timings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.timings-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--accent-fg);
+}
+
+.word-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px;
+}
+
+.word-token {
+  font: inherit;
+  font-size: 13.5px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+
+.word-token:hover {
+  border-color: var(--accent);
+}
+
+.word-token .word-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.word-token.is-active {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: #ffffff;
+}
+
+.word-token.is-active .word-time {
+  color: rgba(255, 255, 255, 0.85);
+}
+

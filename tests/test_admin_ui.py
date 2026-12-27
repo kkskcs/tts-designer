@@ -261,9 +261,29 @@ def test_ui_html_and_static_assets(tmp_path: Path) -> None:
 
         css = client.get("/static/app.css")
         assert css.status_code == 200
-        assert "overscroll-behavior: contain" in css.text
-        assert "appearance: base-select" in css.text
-        assert "is-dragover" in css.text
+        assert '@import "./css/base.css";' in css.text
+
+        css_modules = [
+            "base",
+            "history-tab",
+            "studio",
+            "controls",
+            "activity",
+            "voices",
+            "dialogs",
+            "api-settings",
+            "responsive",
+        ]
+        all_css_parts: list[str] = [css.text]
+        for mod_name in css_modules:
+            mod_resp = client.get(f"/static/css/{mod_name}.css")
+            assert mod_resp.status_code == 200
+            all_css_parts.append(mod_resp.text)
+        all_css = "\n".join(all_css_parts)
+
+        assert "overscroll-behavior: contain" in all_css
+        assert "appearance: base-select" in all_css
+        assert "is-dragover" in all_css
 
         js = client.get("/static/app.js")
         assert js.status_code == 200
