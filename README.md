@@ -24,6 +24,11 @@
 
 Raw TTS engines generate one-off audio clips; pairing the engine with Voice Studio (`/`), an OpenAI-compatible HTTP API (`/v1/*`), and an MCP server (`/mcp`) turns those models into a repeatable voice production pipeline. You (or an AI agent via MCP) describe the desired vocal nuance, audition candidates without cluttering your library, listen and trim the winning 12-15s take into a fixed `clone` profile, and then automate long-script synthesis with consistent speaker identity, `-14`/`-16 LUFS` loudness normalization, and Whisper word timestamps — while inspecting, retesting, or retiring voices from the unified `/history` and Studio UI.
 
+![tts-designer Voice Production Cycle](./docs/images/cycle-en.png)
+
+<details>
+<summary>Mermaid diagram (text source)</summary>
+
 ```mermaid
 flowchart TD
     subgraph Control["Human & AI Control Plane"]
@@ -48,6 +53,8 @@ flowchart TD
     E -.->|"Soft-deprecate unused voices"| C
 ```
 
+</details>
+
 ## Features
 
 The built-in Voice Studio web UI (`/`) covers voice auditioning, profile management, and script reading:
@@ -60,15 +67,19 @@ The built-in Voice Studio web UI (`/`) covers voice auditioning, profile managem
 
 ![Generation Result, Word Timestamps, and History](./docs/images/result-en.png)
 
+![Unified Generation History and Live Queue](./docs/images/history-en.png)
+
 The HTTP API and MCP server cover external applications and AI agents:
 - **HTTP API** ([docs/api.md](./docs/api.md)): 28 public endpoints for OpenAI-compatible speech (`POST /v1/audio/speech`), Whisper word timestamps (`POST /v1/audio/speech-with-timings`), voice cloning/lifecycle (`from-generation`, `from-audio`, `PATCH`, `publish`, `deprecate`, `duplicate`, `clip`), read-only history (`GET /v1/history`), presets (`GET /v1/presets`), unified jobs (`GET /v1/jobs`, `cancel`), and `POST /v1/unload`.
 - **MCP Server** ([docs/mcp.md](./docs/mcp.md)): 16 Streamable HTTP tools at `/mcp` for audition-to-clone voice casting, profile management, synthesis, job control, history search, and RAM management.
+- **Inference Backends** ([docs/backends.md](./docs/backends.md)): pluggable `InferenceBackend` interface (`MLXBackend` built in for Apple Silicon; add custom backends for CUDA/ROCm/CPU).
 
 For 16GB Apple Silicon machines, the server uses 8-bit and 4-bit quantized MLX models by default (`Qwen3-TTS-12Hz-1.7B-*-8bit` and `whisper-large-v3-turbo-q4`), keeps one active TTS model slot on a dedicated MLX worker thread to avoid Metal GPU contention, and unloads idle models from RAM after `IDLE_TIMEOUT_SECONDS` (default `300`s).
 
 ## Requirements
 
-- macOS (Apple Silicon), 16GB+ RAM recommended
+- **Built-in runtime**: macOS (Apple Silicon), 16GB+ RAM recommended (`MLXBackend`)
+- **Other platforms (NVIDIA CUDA, Linux ROCm, CPU, etc.)**: the Web UI, HTTP API, MCP server, chunking, post-processing, and `.zip` voice packs are backend-agnostic — implement the 3 required `InferenceBackend` methods + model defaults in [docs/backends.md](./docs/backends.md) to run on your hardware
 - Python 3.12 (`>=3.12,<3.13`)
 - [uv](https://docs.astral.sh/uv/) and ffmpeg (`brew install uv ffmpeg`)
 
@@ -151,6 +162,7 @@ Server binding and storage paths can be configured in `.env` (created by `./scri
 | `TTS_HOST` | `127.0.0.1` | `.env`, CLI | Binds to localhost only by default. Set `0.0.0.0` for Docker (`host.docker.internal`) or LAN access. |
 | `TTS_PORT` | `8880` | `.env`, CLI | HTTP server port. |
 | `TTS_ROOT_PATH` | `""` (empty) | `.env`, CLI (`--root-path`) | Optional URL prefix when served behind a subpath reverse proxy (e.g. `/tts`). `X-Forwarded-Prefix` / `X-Script-Name` headers are also detected automatically. |
+| `TTS_BACKEND` | `auto` | `.env`, Settings | Selects the active inference backend (`auto` picks the highest-priority available backend such as built-in `mlx`, or set a custom registered backend name — see [docs/backends.md](./docs/backends.md)). |
 | `DEFAULT_LANGUAGE` | `English` | `.env`, Settings | Default synthesis language when requests omit `language` (`English`, `Korean`, `Japanese`, `Chinese`, `Auto`). |
 | `TTS_CUSTOM_VOICE_MODEL`, `TTS_BASE_MODEL`, `TTS_VOICE_DESIGN_MODEL`, `WHISPER_MODEL` | 8-bit / 4-bit MLX | `.env`, Settings | Hugging Face model IDs for CustomVoice, Voice Cloning, VoiceDesign, and Whisper. Changing a model in Settings unloads the active RAM model so the new one downloads on the next request. |
 | `IDLE_TIMEOUT_SECONDS` | `300` | `.env`, Settings | Seconds of inactivity before cached models unload from RAM (`0` disables auto-unload). |
