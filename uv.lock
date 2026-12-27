@@ -1526,8 +1526,8 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "mcp" },
-    { name = "mlx-audio" },
-    { name = "mlx-whisper" },
+    { name = "mlx-audio", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "mlx-whisper", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "numpy" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1536,6 +1536,12 @@ dependencies = [
     { name = "soundfile" },
     { name = "typer" },
     { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.optional-dependencies]
+mlx = [
+    { name = "mlx-audio" },
+    { name = "mlx-whisper" },
 ]
 
 [package.dev-dependencies]
@@ -1550,8 +1556,10 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", specifier = ">=0.27.2" },
     { name = "mcp", specifier = ">=2.0.0" },
-    { name = "mlx-audio", specifier = ">=0.2.0" },
-    { name = "mlx-whisper", specifier = ">=0.4.0" },
+    { name = "mlx-audio", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.2.0" },
+    { name = "mlx-audio", marker = "extra == 'mlx'", specifier = ">=0.2.0" },
+    { name = "mlx-whisper", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.4.0" },
+    { name = "mlx-whisper", marker = "extra == 'mlx'", specifier = ">=0.4.0" },
     { name = "numpy", specifier = ">=1.26.4" },
     { name = "pydantic", specifier = ">=2.9.0" },
     { name = "pydantic-settings", specifier = ">=2.5.0" },
@@ -1561,6 +1569,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.12.5" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32.0" },
 ]
+provides-extras = ["mlx"]
 
 [package.metadata.requires-dev]
 dev = [

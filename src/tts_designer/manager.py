@@ -17,35 +17,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from tts_designer.backends import InferenceBackend, MLXBackend
+
 logger = logging.getLogger(__name__)
 _INITIAL_HF_HUB_CACHE = os.environ.get("HF_HUB_CACHE")
-
-
-def _default_model_loader(model_id: str) -> Any:
-    from mlx_audio.tts.utils import load_model
-
-    return load_model(model_id)
-
-
-def _default_cache_clearer() -> None:
-    try:
-        import mlx.core as mx
-
-        if hasattr(mx, "clear_cache"):
-            mx.clear_cache()
-        elif hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
-            mx.metal.clear_cache()
-    except Exception:
-        logger.debug("MLX cache clear skipped", exc_info=True)
-
-
-def _clear_whisper_model_holder() -> None:
-    mod = sys.modules.get("mlx_whisper.transcribe")
-    if mod is not None:
-        holder = getattr(mod, "ModelHolder", None)
-        if holder is not None:
-            holder.model = None
-            holder.model_path = None
 
 
 @dataclass(frozen=True)
@@ -97,15 +72,17 @@ class ModelManager:
         idle_check_interval_seconds: float = 30.0,
         model_loader: Callable[[str], Any] | None = None,
         cache_clearer: Callable[[], None] | None = None,
+        backend: InferenceBackend | None = None,
     ) -> None:
         self._idle_timeout_seconds = max(0.0, float(idle_timeout_seconds))
         self._idle_check_interval_seconds = max(0.05, float(idle_check_interval_seconds))
+        self._backend: InferenceBackend = backend or MLXBackend()
         self._use_hf_prefetch = model_loader is None
-        self._model_loader = model_loader or _default_model_loader
-        self._cache_clearer = cache_clearer or _default_cache_clearer
+        self._model_loader = model_loader or self._backend.load_tts_model
+        self._cache_clearer = cache_clearer or self._backend.clear_memory_cache
 
         self._lock = asyncio.Lock()
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-worker")
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts-worker")
 
         self._tts_model: Any = None
         self._tts_model_id: str | None = None
@@ -125,6 +102,11 @@ class ModelManager:
         self._unload_grace_seconds: float = 0.0
         self._unload_scheduled_at: float | None = None
         self._deferred_unload_task: asyncio.Task[None] | None = None
+
+    @property
+    def backend(self) -> InferenceBackend:
+        """Return the active inference backend."""
+        return self._backend
 
     def log_event(self, message: str, stage: str | None = None) -> None:
         """Append a timestamped entry to the in-memory activity log."""
@@ -403,7 +385,7 @@ class ModelManager:
             self._cache_clearer()
 
         load_target = model_id
-        if self._use_hf_prefetch and not Path(model_id).exists():
+        if self._use_hf_prefetch and self._backend.uses_hf_hub(model_id):
             load_target = self.ensure_model_downloaded(
                 model_id, stage="downloading_tts", label="TTS model"
             )
@@ -438,7 +420,6 @@ class ModelManager:
         self._tts_model_id = None
         self._whisper_loaded = False
         self._last_used_at = None
-        _clear_whisper_model_holder()
         gc.collect()
         self._cache_clearer()
         self.log_event(f"Unloaded models from RAM (reason={reason})", stage="unloading")

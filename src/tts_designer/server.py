@@ -37,6 +37,7 @@ from tts_designer.audio import (
     encode_audio,
     trim_audio_to_reference_wav,
 )
+from tts_designer.backends import apply_backend_model_defaults, resolve_backend
 from tts_designer.config import Settings, get_settings, normalize_root_path
 from tts_designer.db import AppDatabase
 from tts_designer.engine import ChunkProgressCallbacks, SynthesisCancelledError, TTSEngine
@@ -207,6 +208,13 @@ def create_app(
 ) -> FastAPI:
     """Build and configure the FastAPI application."""
     cfg = settings or get_settings()
+    if engine is not None:
+        active_backend = engine.backend
+    elif manager is not None:
+        active_backend = manager.backend
+    else:
+        active_backend = resolve_backend(cfg.tts_backend, allow_unavailable=True)
+    apply_backend_model_defaults(cfg, active_backend)
     base_runtime_defaults = {
         "tts_backend": cfg.tts_backend,
         "tts_custom_voice_model": cfg.tts_custom_voice_model,
@@ -252,10 +260,11 @@ def create_app(
     mgr = manager or ModelManager(
         idle_timeout_seconds=cfg.idle_timeout_seconds,
         idle_check_interval_seconds=cfg.idle_check_interval_seconds,
+        backend=active_backend,
     )
     mgr.set_idle_timeout(cfg.idle_timeout_seconds)
     mgr.set_model_cache_dir(cfg.resolve_model_cache_dir())
-    eng = engine or TTSEngine(cfg, mgr, reg)
+    eng = engine or TTSEngine(cfg, mgr, reg, backend=active_backend)
 
     @dataclass
     class _SpeechJob:
@@ -1383,13 +1392,13 @@ def create_app(
     async def list_models() -> ModelsResponse:
         return ModelsResponse(
             data=[
-                ModelCard(id="qwen3-tts"),
-                ModelCard(id="qwen3-tts-custom-voice"),
-                ModelCard(id="qwen3-tts-base"),
-                ModelCard(id="qwen3-tts-voice-design"),
-                ModelCard(id=cfg.tts_custom_voice_model),
-                ModelCard(id=cfg.tts_base_model),
-                ModelCard(id=cfg.tts_voice_design_model),
+                ModelCard(id="qwen3-tts", owned_by=active_backend.owned_by),
+                ModelCard(id="qwen3-tts-custom-voice", owned_by=active_backend.owned_by),
+                ModelCard(id="qwen3-tts-base", owned_by=active_backend.owned_by),
+                ModelCard(id="qwen3-tts-voice-design", owned_by=active_backend.owned_by),
+                ModelCard(id=cfg.tts_custom_voice_model, owned_by=active_backend.owned_by),
+                ModelCard(id=cfg.tts_base_model, owned_by=active_backend.owned_by),
+                ModelCard(id=cfg.tts_voice_design_model, owned_by=active_backend.owned_by),
             ]
         )
 
@@ -3633,11 +3642,15 @@ def create_app(
     def _build_runtime_settings_response() -> RuntimeSettingsResponse:
         env = detect_runtime_environment()
         effective = (
-            env["detected_backend"]
+            active_backend.name
             if cfg.tts_backend == "auto"
             else cfg.tts_backend.lower()
         )
-        preset_key = "torch" if effective in ("cuda", "torch") else "mlx"
+        if effective == active_backend.name:
+            presets_map = active_backend.model_presets()
+        else:
+            preset_key = "torch" if effective in ("cuda", "torch") else "mlx"
+            presets_map = MODEL_PRESETS[preset_key]
         return RuntimeSettingsResponse(
             tts_backend=cfg.tts_backend,
             tts_custom_voice_model=cfg.tts_custom_voice_model,
@@ -3667,7 +3680,7 @@ def create_app(
             sentence_pause_ms=cfg.sentence_pause_ms,
             paragraph_pause_ms=cfg.paragraph_pause_ms,
             environment=env,
-            model_presets=MODEL_PRESETS[preset_key],
+            model_presets=presets_map,
             storage=StorageInfo(**build_storage_info(cfg)),
         )
 

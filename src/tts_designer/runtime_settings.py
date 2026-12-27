@@ -70,7 +70,21 @@ def detect_runtime_environment() -> dict[str, str]:
         "arch": arch,
         "detected_backend": backend,
         "device_label": device_label,
+        "available_backends": ", ".join(_available_backend_names()),
+        "registered_backends": ", ".join(_registered_backend_names()),
     }
+
+
+def _available_backend_names() -> list[str]:
+    from tts_designer.backends import list_backends
+
+    return [name for name, impl in list_backends().items() if impl.is_available()]
+
+
+def _registered_backend_names() -> list[str]:
+    from tts_designer.backends import list_backends
+
+    return list(list_backends().keys())
 
 
 MODEL_PRESETS: dict[str, dict[str, list[dict[str, str]]]] = {

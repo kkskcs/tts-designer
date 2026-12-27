@@ -13,6 +13,7 @@ import typer
 import uvicorn
 
 from tts_designer.audio import AudioFormat
+from tts_designer.backends import apply_backend_model_defaults, resolve_backend
 from tts_designer.config import get_settings, normalize_root_path
 from tts_designer.engine import TTSEngine
 from tts_designer.manager import ModelManager
@@ -71,9 +72,11 @@ def speak(
 
     if local:
         async def _run_local() -> None:
-            mgr = ModelManager(idle_timeout_seconds=0.0)
+            backend = resolve_backend(settings.tts_backend)
+            apply_backend_model_defaults(settings, backend)
+            mgr = ModelManager(idle_timeout_seconds=0.0, backend=backend)
             reg = VoiceRegistry(settings.effective_data_root())
-            eng = TTSEngine(settings, mgr, reg)
+            eng = TTSEngine(settings, mgr, reg, backend=backend)
             try:
                 if timings:
                     resp = await eng.synthesize_with_timings(

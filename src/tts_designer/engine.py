@@ -25,6 +25,7 @@ from tts_designer.audio import (
     normalize_audio,
     stitch_audio_chunks,
 )
+from tts_designer.backends import InferenceBackend
 from tts_designer.chunking import TextChunk, chunk_text, count_words
 from tts_designer.config import Settings
 from tts_designer.manager import ModelManager
@@ -173,12 +174,6 @@ LANGUAGE_TO_WHISPER: dict[str, str | None] = {
 }
 
 
-def _default_transcriber(audio_path: str, **kwargs: Any) -> dict[str, Any]:
-    import mlx_whisper
-
-    return mlx_whisper.transcribe(audio_path, **kwargs)
-
-
 @dataclass(frozen=True)
 class SynthesisResult:
     """In-memory synthesized audio plus metadata."""
@@ -205,13 +200,20 @@ class TTSEngine:
         manager: ModelManager,
         registry: VoiceRegistry,
         transcriber: Callable[..., dict[str, Any]] | None = None,
+        backend: InferenceBackend | None = None,
     ) -> None:
         self._settings = settings
         self._manager = manager
         self._registry = registry
+        self._backend = backend or manager.backend
         self._use_hf_prefetch = transcriber is None
-        self._transcriber = transcriber or _default_transcriber
+        self._custom_transcriber = transcriber
         self._ref_emb_cache: dict[tuple[str, float, str], np.ndarray] = {}
+
+    @property
+    def backend(self) -> InferenceBackend:
+        """Return the active inference backend."""
+        return self._backend
 
     def _select_model_id(self, profile: VoiceProfile, requested_model: str) -> str:
         if profile.model:
@@ -230,34 +232,7 @@ class TTSEngine:
         audio_np: np.ndarray,
         sample_rate: int,
     ) -> np.ndarray | None:
-        if sample_rate != 24000:
-            return None
-        extractor = getattr(model, "extract_speaker_embedding", None)
-        if not callable(extractor):
-            return None
-        if hasattr(model, "speaker_encoder") and getattr(model, "speaker_encoder") is None:
-            return None
-        try:
-            wav = np.asarray(audio_np, dtype=np.float32).reshape(-1)
-            if wav.size == 0:
-                return None
-            inp: Any = wav
-            if type(model).__module__.startswith("mlx_audio"):
-                import mlx.core as mx
-
-                inp = mx.array(wav)
-            emb = extractor(inp, sr=24000)
-            if type(model).__module__.startswith("mlx_audio") and hasattr(emb, "astype"):
-                import mlx.core as mx
-
-                emb = emb.astype(mx.float32)
-            vec = np.asarray(emb, dtype=np.float32).reshape(-1)
-            norm = float(np.linalg.norm(vec))
-            if norm <= 1e-8 or not np.isfinite(norm):
-                return None
-            return vec / norm
-        except Exception:
-            return None
+        return self._backend.extract_speaker_embedding(model, audio_np, sample_rate)
 
     def _get_ref_speaker_embedding(
         self,
@@ -319,52 +294,18 @@ class TTSEngine:
         top_p: float,
         repetition_penalty: float,
     ) -> tuple[np.ndarray, int]:
-        if profile.mode == "custom_voice":
-            results = list(
-                model.generate_custom_voice(
-                    text=text,
-                    speaker=profile.speaker,
-                    language=language,
-                    instruct=instruct,
-                    temperature=temperature,
-                    top_p=top_p,
-                    repetition_penalty=repetition_penalty,
-                    verbose=False,
-                )
-            )
-        elif profile.mode == "voice_design":
-            results = list(
-                model.generate_voice_design(
-                    text=text,
-                    instruct=instruct or "",
-                    language=language,
-                    temperature=temperature,
-                    top_p=top_p,
-                    repetition_penalty=repetition_penalty,
-                    verbose=False,
-                )
-            )
-        else:
-            results = list(
-                model.generate(
-                    text=text,
-                    ref_audio=str(ref_path),
-                    ref_text=profile.ref_text,
-                    lang_code=language,
-                    temperature=temperature,
-                    top_p=top_p,
-                    repetition_penalty=repetition_penalty,
-                    verbose=False,
-                )
-            )
-        if not results:
-            raise RuntimeError("TTS model returned no audio segments.")
-        chunks = [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in results]
-        audio_np = normalize_audio(np.concatenate(chunks) if len(chunks) > 1 else chunks[0])
-        sample_rate = int(
-            getattr(results[0], "sample_rate", None) or getattr(model, "sample_rate", 24000)
+        audio_np, sample_rate = self._backend.generate_single(
+            model,
+            profile,
+            text=text,
+            language=language,
+            instruct=instruct,
+            ref_path=ref_path,
+            temperature=temperature,
+            top_p=top_p,
+            repetition_penalty=repetition_penalty,
         )
-        return audio_np, sample_rate
+        return normalize_audio(np.asarray(audio_np, dtype=np.float32).reshape(-1)), int(sample_rate)
 
     def _can_batch_generate(
         self,
@@ -374,31 +315,12 @@ class TTSEngine:
         ref_path: Path | None,
         instruct: str | None,
     ) -> bool:
-        if profile.mode not in ("clone", "custom_voice"):
-            return False
-        if not callable(getattr(model, "batch_generate", None)):
-            return False
-        checker = getattr(model, "supports_tts_batch", None)
-        if callable(checker):
-            try:
-                if profile.mode == "clone":
-                    return bool(
-                        checker(
-                            stream=False,
-                            ref_audio=str(ref_path) if ref_path else None,
-                            ref_text=profile.ref_text,
-                        )
-                    )
-                return bool(
-                    checker(
-                        stream=False,
-                        voice=profile.speaker,
-                        instruct=instruct,
-                    )
-                )
-            except Exception:
-                return False
-        return True
+        return self._backend.can_batch(
+            model,
+            profile,
+            ref_path=ref_path,
+            instruct=instruct,
+        )
 
     def _generate_chunk_batch(
         self,
@@ -413,51 +335,20 @@ class TTSEngine:
         top_p: float,
         repetition_penalty: float,
     ) -> tuple[list[np.ndarray], int]:
-        if profile.mode == "clone":
-            results = list(
-                model.batch_generate(
-                    texts=texts,
-                    ref_audio=str(ref_path),
-                    ref_text=profile.ref_text,
-                    lang_code=language,
-                    temperature=temperature,
-                    top_p=top_p,
-                    repetition_penalty=repetition_penalty,
-                    verbose=False,
-                )
-            )
-        else:
-            results = list(
-                model.batch_generate(
-                    texts=texts,
-                    voices=[profile.speaker] * len(texts),
-                    instructs=[instruct] * len(texts),
-                    lang_code=language,
-                    temperature=temperature,
-                    top_p=top_p,
-                    repetition_penalty=repetition_penalty,
-                    verbose=False,
-                )
-            )
-        if not results:
-            raise RuntimeError("TTS model returned no batched audio segments.")
-
-        per_seq: list[list[np.ndarray]] = [[] for _ in range(len(texts))]
-        sample_rate = int(getattr(model, "sample_rate", 24000))
-        for fallback_idx, r in enumerate(results):
-            seq_idx = int(getattr(r, "sequence_idx", fallback_idx))
-            if 0 <= seq_idx < len(texts):
-                per_seq[seq_idx].append(np.asarray(r.audio, dtype=np.float32).reshape(-1))
-            sr_val = getattr(r, "sample_rate", None)
-            if sr_val:
-                sample_rate = int(sr_val)
-
-        audios: list[np.ndarray] = []
-        for parts in per_seq:
-            if not parts:
-                raise RuntimeError("TTS model omitted a sequence in batch output.")
-            audios.append(normalize_audio(np.concatenate(parts) if len(parts) > 1 else parts[0]))
-        return audios, sample_rate
+        audios, sample_rate = self._backend.generate_batch(
+            model,
+            profile,
+            texts=texts,
+            language=language,
+            instruct=instruct,
+            ref_path=ref_path,
+            temperature=temperature,
+            top_p=top_p,
+            repetition_penalty=repetition_penalty,
+        )
+        return [
+            normalize_audio(np.asarray(a, dtype=np.float32).reshape(-1)) for a in audios
+        ], int(sample_rate)
 
     def _synthesize_sync(
         self,
@@ -875,7 +766,7 @@ class TTSEngine:
     ) -> list[WordTiming]:
         _check_cancelled(cancel_event)
         whisper_target = self._settings.whisper_model
-        if self._use_hf_prefetch and not Path(whisper_target).exists():
+        if self._use_hf_prefetch and self._backend.uses_hf_hub(whisper_target):
             whisper_target = self._manager.ensure_model_downloaded(
                 whisper_target,
                 stage="downloading_whisper",
@@ -893,16 +784,23 @@ class TTSEngine:
 
         try:
             sf.write(tmp_path, audio_np, sample_rate, format="WAV", subtype="PCM_16")
-            kwargs: dict[str, Any] = {
-                "path_or_hf_repo": whisper_target,
-                "word_timestamps": True,
-                "condition_on_previous_text": False,
-                "hallucination_silence_threshold": 1.5,
-            }
-            if whisper_language:
-                kwargs["language"] = whisper_language
-
-            raw = self._transcriber(str(tmp_path), **kwargs)
+            if self._custom_transcriber is not None:
+                kwargs: dict[str, Any] = {
+                    "path_or_hf_repo": whisper_target,
+                    "word_timestamps": True,
+                    "condition_on_previous_text": False,
+                    "hallucination_silence_threshold": 1.5,
+                }
+                if whisper_language:
+                    kwargs["language"] = whisper_language
+                raw = self._custom_transcriber(str(tmp_path), **kwargs)
+            else:
+                raw = self._backend.transcribe(
+                    str(tmp_path),
+                    model_id=whisper_target,
+                    language=whisper_language,
+                    word_timestamps=True,
+                )
             self._manager.mark_whisper_used()
             _check_cancelled(cancel_event)
         finally:
@@ -1123,7 +1021,7 @@ class TTSEngine:
 
     def _transcribe_wav_sync(self, wav_bytes: bytes, whisper_language: str | None) -> str:
         whisper_target = self._settings.whisper_model
-        if self._use_hf_prefetch and not Path(whisper_target).exists():
+        if self._use_hf_prefetch and self._backend.uses_hf_hub(whisper_target):
             whisper_target = self._manager.ensure_model_downloaded(
                 whisper_target,
                 stage="downloading_whisper",
@@ -1141,13 +1039,21 @@ class TTSEngine:
             tmp_path = Path(tmp.name)
 
         try:
-            kwargs: dict[str, Any] = {
-                "path_or_hf_repo": whisper_target,
-                "word_timestamps": False,
-            }
-            if whisper_language:
-                kwargs["language"] = whisper_language
-            raw = self._transcriber(str(tmp_path), **kwargs)
+            if self._custom_transcriber is not None:
+                kwargs: dict[str, Any] = {
+                    "path_or_hf_repo": whisper_target,
+                    "word_timestamps": False,
+                }
+                if whisper_language:
+                    kwargs["language"] = whisper_language
+                raw = self._custom_transcriber(str(tmp_path), **kwargs)
+            else:
+                raw = self._backend.transcribe(
+                    str(tmp_path),
+                    model_id=whisper_target,
+                    language=whisper_language,
+                    word_timestamps=False,
+                )
             self._manager.mark_whisper_used()
             text = str(raw.get("text", "")).strip()
             self._manager.log_event(
