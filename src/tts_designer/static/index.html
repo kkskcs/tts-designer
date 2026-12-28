@@ -165,10 +165,10 @@
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
               </svg>
-              <span data-i18n="pg.modeDesign">Voice Design : New Voice Audition</span>
+              <span data-i18n="pg.modeDesign">New Voice Audition</span>
             </button>
             <button type="button" role="tab" class="pg-mode-tab" id="pg-tab-profile" aria-selected="false" aria-controls="pg-profile-row">
-              <span data-i18n="pg.modeProfile">Profile Voice : Read Script</span>
+              <span data-i18n="pg.modeProfile">Read with Profile</span>
             </button>
           </div>
 
@@ -216,7 +216,7 @@
                 </button>
               </div>
               <select id="tts-clone-preset" name="sampling_preset">
-                <option value="" id="tts-clone-preset-inherit" data-i18n="pg.clonePresetInheritDefault">Parent (0.9)</option>
+                <option value="" id="tts-clone-preset-inherit" data-i18n="pg.clonePresetInheritDefault">Default (0.9)</option>
                 <option value="expressive" data-i18n="settings.clonePresetExpressive">Expressive (1.15)</option>
                 <option value="native" data-i18n="settings.clonePresetNative">Original (0.9, Default)</option>
                 <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
@@ -232,7 +232,7 @@
                 </button>
               </div>
               <select id="tts-pause-preset" name="pause_preset">
-                <option value="" id="tts-pause-preset-inherit" data-i18n="pg.pausePresetInheritDefault">Parent (1000/2000)</option>
+                <option value="" id="tts-pause-preset-inherit" data-i18n="pg.pausePresetInheritDefault">Default (1000/2000)</option>
                 <option value="4xs" data-i18n="settings.pausePreset4xs">4XS (100/200)</option>
                 <option value="3xs" data-i18n="settings.pausePreset3xs">3XS (200/400)</option>
                 <option value="2xs" data-i18n="settings.pausePreset2xs">2XS (400/800)</option>
@@ -257,7 +257,7 @@
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 </button>
               </div>
-              <input id="tts-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" placeholder="Parent (-16)" data-i18n-placeholder="pg.targetLufsInheritDefault">
+              <input id="tts-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" placeholder="Default (-16)" data-i18n-placeholder="pg.targetLufsInheritDefault">
             </div>
           </div>
 
@@ -322,7 +322,7 @@
             </select>
             <label class="checkbox-row" for="tts-with-timings">
               <input id="tts-with-timings" name="with_timings" type="checkbox" checked>
-              <span data-i18n="pg.withTimings">Extract word timestamps (mlx-whisper)</span>
+              <span data-i18n="pg.withTimings">Extract word timestamps</span>
             </label>
           </div>
         </form>
@@ -1337,7 +1337,7 @@
               <div class="settings-subsection">
                 <div class="settings-subhead">
                   <div>
-                    <h3 data-i18n="settings.postprocessTitle">Audio Post-Processing (ffmpeg)</h3>
+                    <h3 data-i18n="settings.postprocessTitle">Audio Post-Processing</h3>
                     <p class="help-text" data-i18n="settings.postprocessDesc">Trim leading/trailing silence or normalize perceived loudness (LUFS) before word-timestamp extraction.</p>
                   </div>
                   <div class="settings-subhead-actions">
@@ -1368,7 +1368,7 @@
                     <div class="checkbox-with-help">
                       <label class="checkbox-inline">
                         <input id="set-normalize-loudness" name="normalize_loudness" type="checkbox" checked>
-                        <span data-i18n="settings.normalizeLoudness">Loudness normalization (EBU R128)</span>
+                        <span data-i18n="settings.normalizeLoudness">Loudness normalization</span>
                       </label>
                       <button type="button" class="help-tip-btn" data-tooltip="Levels output volume consistently across voices and scripts using ffmpeg loudnorm." data-i18n-tooltip="settings.normalizeLoudnessHelp" aria-label="Levels output volume consistently across voices and scripts using ffmpeg loudnorm." data-i18n-aria-label="settings.normalizeLoudnessHelp">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -1539,7 +1539,7 @@
                 </div>
                 <form id="storage-switch-form" class="stack">
                   <div class="field">
-                    <label for="set-data-root" data-i18n="storage.rootLabel">Data Root Folder (DATA_ROOT)</label>
+                    <label for="set-data-root" data-i18n="storage.rootLabel">Data Folder Path</label>
                     <div class="storage-input-row">
                       <input id="set-data-root" name="data_root" type="text" placeholder="e.g. ~/Documents/tts-designer-data (blank for ./data)" data-i18n-placeholder="storage.rootPlaceholder">
                       <button type="submit" class="btn btn-primary" id="btn-switch-data-root" data-tooltip="Apply path &amp; reload" data-i18n-tooltip="storage.apply" data-tooltip-align="right" aria-label="Apply path &amp; reload" data-i18n-aria-label="storage.apply">
@@ -1815,7 +1815,7 @@
           </div>
 
           <div class="field">
-            <label for="vf-ref-text"><span data-i18n="voiceModal.refText">Reference Transcript (ref_text)</span> <span class="req" aria-hidden="true">*</span></label>
+            <label for="vf-ref-text"><span data-i18n="voiceModal.refText">Reference Transcript</span> <span class="req" aria-hidden="true">*</span></label>
             <textarea id="vf-ref-text" name="ref_text" rows="3" placeholder="Enter the exact transcript spoken in the reference audio." data-i18n-placeholder="voiceModal.refTextPlaceholder"></textarea>
           </div>
           <input id="vf-ref-audio-path" name="ref_audio" type="hidden">
@@ -1830,7 +1830,7 @@
               </button>
             </div>
             <select id="vf-clone-preset" name="sampling_preset">
-              <option value="" data-i18n="voiceModal.clonePresetGlobal">Follow parent setting (default)</option>
+              <option value="" data-i18n="voiceModal.clonePresetGlobal">Use global default</option>
               <option value="expressive" data-i18n="settings.clonePresetExpressive">Expressive (1.15)</option>
               <option value="native" data-i18n="settings.clonePresetNative">Original (0.9, Default)</option>
               <option value="balanced" data-i18n="settings.clonePresetBalanced">Balanced (0.8)</option>
@@ -1846,7 +1846,7 @@
               </button>
             </div>
             <select id="vf-pause-preset" name="pause_preset">
-              <option value="" data-i18n="voiceModal.clonePresetGlobal">Follow parent setting (default)</option>
+              <option value="" data-i18n="voiceModal.clonePresetGlobal">Use global default</option>
               <option value="4xs" data-i18n="settings.pausePreset4xs">4XS (100/200)</option>
               <option value="3xs" data-i18n="settings.pausePreset3xs">3XS (200/400)</option>
               <option value="2xs" data-i18n="settings.pausePreset2xs">2XS (400/800)</option>
@@ -1862,12 +1862,12 @@
           </div>
           <div class="field" id="vf-target-lufs-field">
             <div class="label-with-help">
-              <label for="vf-target-lufs" data-i18n="voiceModal.targetLufs">Target Loudness LUFS (Optional)</label>
-              <button type="button" class="help-tip-btn" data-tooltip="Override parent (global) loudness setting for this voice profile only (-36 to -6)." data-i18n-tooltip="voiceModal.targetLufsHelp" aria-label="Override parent (global) loudness setting for this voice profile only (-36 to -6)." data-i18n-aria-label="voiceModal.targetLufsHelp">
+              <label for="vf-target-lufs" data-i18n="voiceModal.targetLufs">Target Loudness (LUFS, Optional)</label>
+              <button type="button" class="help-tip-btn" data-tooltip="Override global loudness setting for this voice profile only (-36 to -6)." data-i18n-tooltip="voiceModal.targetLufsHelp" aria-label="Override global loudness setting for this voice profile only (-36 to -6)." data-i18n-aria-label="voiceModal.targetLufsHelp">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               </button>
             </div>
-            <input id="vf-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" placeholder="Follow parent" data-i18n-placeholder="voiceModal.targetLufsPlaceholder">
+            <input id="vf-target-lufs" name="target_lufs" type="number" inputmode="decimal" min="-36" max="-6" step="0.5" placeholder="Use global default" data-i18n-placeholder="voiceModal.targetLufsPlaceholder">
           </div>
         </div>
 
@@ -2226,7 +2226,7 @@
               </div>
             </div>
             <div class="field">
-              <label for="pf-instruct"><span data-i18n="presets.instruct">Voice Instruction (Instruct)</span> <span class="req" aria-hidden="true">*</span></label>
+              <label for="pf-instruct"><span data-i18n="presets.instruct">Voice Instruction</span> <span class="req" aria-hidden="true">*</span></label>
               <textarea id="pf-instruct" class="textarea-instruct" rows="3" placeholder="Describe tone, age, pacing, and mood." data-i18n-placeholder="presets.instructPlaceholder"></textarea>
             </div>
           </div>

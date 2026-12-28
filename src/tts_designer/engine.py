@@ -972,7 +972,6 @@ class TTSEngine:
         chunk_callbacks: ChunkProgressCallbacks | None = None,
     ) -> SpeechWithTimingsResponse:
         """Synthesize speech and extract Whisper word-level timestamps."""
-        started_at = time.monotonic()
         _check_cancelled(cancel_event)
         profile = self._resolve_request_profile(request)
         try:
@@ -980,6 +979,7 @@ class TTSEngine:
                 cancel_waiter=cancel_waiter,
                 on_acquire=on_acquire,
             ):
+                started_at = time.monotonic()
                 synth: SynthesisResult = await self._manager.run_in_worker(
                     self._synthesize_sync,
                     request,
@@ -998,12 +998,12 @@ class TTSEngine:
                     whisper_lang,
                     cancel_event,
                 )
+                total_gen_time = round(time.monotonic() - started_at, 3)
         except asyncio.CancelledError as exc:
             if cancel_event is not None and cancel_event.is_set():
                 raise SynthesisCancelledError("Speech synthesis cancelled.") from exc
             raise
 
-        total_gen_time = round(time.monotonic() - started_at, 3)
         req_params = dict(synth.request_params) if synth.request_params else {}
         if whisper_lang:
             req_params["whisper_language"] = whisper_lang

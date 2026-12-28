@@ -727,13 +727,6 @@ export function renderVoicesList() {
       titleRow.appendChild(idOnly);
     }
 
-    if (v.language) {
-      const langBadge = document.createElement("span");
-      langBadge.className = "badge badge-lang";
-      langBadge.textContent = v.language;
-      titleRow.appendChild(langBadge);
-    }
-
     if (v.deprecated) {
       const depBadge = document.createElement("span");
       depBadge.className = "badge badge-warn";
@@ -791,6 +784,13 @@ export function renderVoicesList() {
 
     const metaRow = document.createElement("div");
     metaRow.className = "voice-meta-row";
+
+    if (v.language) {
+      const langBadge = document.createElement("span");
+      langBadge.className = "badge badge-lang";
+      langBadge.textContent = v.language;
+      metaRow.appendChild(langBadge);
+    }
 
     const gLabel = getGenderLabel(v.gender);
     if (gLabel) {
