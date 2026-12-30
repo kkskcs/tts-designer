@@ -46,6 +46,34 @@ from tts_designer.voices import (
     VoiceRegistry,
 )
 
+
+@dataclass(frozen=True)
+class _ResolvedSynthParams:
+    """Resolved per-request synthesis, chunking, and post-processing parameters."""
+
+    model_id: str
+    language: str
+    synth_text: str
+    eff_normalize: bool
+    temperature: float
+    top_p: float
+    repetition_penalty: float
+    eff_auto_chunk: bool
+    eff_dynamic_batch: bool
+    eff_max_words: int
+    eff_batch_size: int
+    eff_max_batch_size: int
+    eff_crossfade_sec: float
+    eff_sent_ms: int
+    eff_para_ms: int
+    eff_sentence_pause_sec: float
+    eff_paragraph_pause_sec: float
+    eff_trim: bool
+    eff_lufs: float
+    eff_loudnorm: bool
+    instruct: str | None
+    ref_path: Path | None
+
 VOICE_DESIGN_MAX_WORDS = 40
 
 
@@ -351,15 +379,11 @@ class TTSEngine:
             normalize_audio(np.asarray(a, dtype=np.float32).reshape(-1)) for a in audios
         ], int(sample_rate)
 
-    def _synthesize_sync(
+    def _resolve_synth_params(
         self,
         request: SpeechRequest,
         profile: VoiceProfile,
-        cancel_event: threading.Event | None = None,
-        chunk_callbacks: ChunkProgressCallbacks | None = None,
-    ) -> SynthesisResult:
-        started_at = time.monotonic()
-        _check_cancelled(cancel_event)
+    ) -> _ResolvedSynthParams:
         model_id = self._select_model_id(profile, request.model)
         language = request.language or profile.language or self._settings.default_language
         request_preset_cfg = SAMPLING_PRESET_VALUES.get(request.sampling_preset or "")
@@ -378,21 +402,6 @@ class TTSEngine:
         synth_text = (
             normalize_tts_text(request.input, language) if eff_normalize else request.input
         )
-
-        ready, reason = self._registry.is_ready(profile)
-        if not ready:
-            raise VoiceConfigurationError(reason or f"Voice '{profile.name}' is not ready.")
-
-        if profile.mode == "voice_design":
-            vd_words = count_words(synth_text)
-            if vd_words > VOICE_DESIGN_MAX_WORDS:
-                raise VoiceConfigurationError(
-                    f"Voice Design is limited to {VOICE_DESIGN_MAX_WORDS} words for auditioning (got {vd_words}). "
-                    "For long scripts, save the voice as a Clone profile first."
-                )
-
-        model = self._manager.get_tts_model(model_id)
-        _check_cancelled(cancel_event)
 
         eff_auto_chunk = bool(
             request.auto_chunk if request.auto_chunk is not None else self._settings.auto_chunk
@@ -422,9 +431,7 @@ class TTSEngine:
         )
         eff_max_batch_size = max(
             eff_batch_size,
-            int(raw_max_batch)
-            if raw_max_batch is not None
-            else recommended_max_batch_size(),
+            int(raw_max_batch) if raw_max_batch is not None else recommended_max_batch_size(),
         )
         eff_crossfade_sec = float(
             request.crossfade_ms
@@ -445,26 +452,6 @@ class TTSEngine:
 
         eff_sent_ms = _resolve_pause_ms(request.sentence_pause_ms, "sentence_pause_ms")
         eff_para_ms = _resolve_pause_ms(request.paragraph_pause_ms, "paragraph_pause_ms")
-        eff_sentence_pause_sec = float(eff_sent_ms) / 1000.0
-        eff_paragraph_pause_sec = float(eff_para_ms) / 1000.0
-
-        text_chunks = (
-            chunk_text(
-                synth_text,
-                max_words=eff_max_words,
-            )
-            if (eff_auto_chunk and profile.mode != "voice_design")
-            else [TextChunk(text=synth_text, break_after="none")]
-        )
-        if not text_chunks:
-            text_chunks = [TextChunk(text=synth_text, break_after="none")]
-
-        speaker_similarity: float | None = None
-        temperature = float(_resolve_opt(request.temperature, "temperature"))
-        top_p = float(_resolve_opt(request.top_p, "top_p"))
-        repetition_penalty = float(
-            _resolve_opt(request.repetition_penalty, "repetition_penalty")
-        )
 
         instruct: str | None = None
         ref_path: Path | None = None
@@ -478,191 +465,6 @@ class TTSEngine:
             )
         else:
             ref_path = self._registry.resolve_ref_audio_path(profile.ref_audio or "", profile.name)
-
-        total_chunks = len(text_chunks)
-        if total_chunks == 1:
-            self._manager.set_activity(
-                "synthesizing",
-                f"Synthesizing speech ({profile.name} · {profile.mode})",
-                model_id=model_id,
-                log=True,
-            )
-            audio_np, sample_rate = self._generate_single_chunk(
-                model,
-                profile,
-                text=text_chunks[0].text,
-                language=language,
-                instruct=instruct,
-                ref_path=ref_path,
-                temperature=temperature,
-                top_p=top_p,
-                repetition_penalty=repetition_penalty,
-            )
-            _check_cancelled(cancel_event)
-            if profile.mode == "clone" and ref_path is not None:
-                speaker_similarity = self._compute_clone_similarity(
-                    model, model_id, ref_path, audio_np, sample_rate
-                )
-                if speaker_similarity is not None:
-                    self._manager.log_event(
-                        f"Clone speaker similarity: {speaker_similarity * 100:.1f}%",
-                        stage="synthesizing",
-                    )
-        else:
-            use_batch = eff_batch_size > 1 and self._can_batch_generate(
-                model, profile, ref_path=ref_path, instruct=instruct
-            )
-            batches = (
-                _build_chunk_batches(
-                    text_chunks,
-                    batch_size=eff_batch_size,
-                    max_words=eff_max_words,
-                    dynamic_batch=eff_dynamic_batch,
-                    max_batch_size=eff_max_batch_size,
-                )
-                if use_batch
-                else []
-            )
-            batch_note = (
-                f" · {'dynamic batch ≤' + str(eff_max_batch_size) if eff_dynamic_batch else 'fixed batch ' + str(eff_batch_size)} ({len(batches)} runs)"
-                if use_batch
-                else ""
-            )
-            self._manager.log_event(
-                f"Splitting text into {total_chunks} chunks (max {eff_max_words} words, pause {eff_sent_ms}/{eff_para_ms}ms{batch_note})",
-                stage="synthesizing",
-            )
-            if chunk_callbacks is not None and chunk_callbacks.on_planned is not None:
-                chunk_callbacks.on_planned([tc.text for tc in text_chunks])
-            audio_parts: list[np.ndarray] = []
-            chunk_sims: list[tuple[float, int]] = []
-            sample_rate = int(getattr(model, "sample_rate", 24000))
-
-            if use_batch:
-                audio_parts_slots: list[np.ndarray | None] = [None] * total_chunks
-                done_chunks = 0
-                for batch_slice in batches:
-                    _check_cancelled(cancel_event)
-                    batch_end = done_chunks + len(batch_slice)
-                    label = (
-                        f"Synthesizing chunk {done_chunks + 1}/{total_chunks}"
-                        if len(batch_slice) == 1
-                        else f"Synthesizing chunks {done_chunks + 1}-{batch_end}/{total_chunks}"
-                    )
-                    self._manager.set_activity(
-                        "synthesizing",
-                        f"{label} ({profile.name} · {profile.mode})",
-                        model_id=model_id,
-                        progress=(done_chunks / total_chunks) * 100.0,
-                    )
-                    if chunk_callbacks is not None and chunk_callbacks.on_batch_started is not None:
-                        chunk_callbacks.on_batch_started([orig_idx for orig_idx, _ in batch_slice])
-                    if len(batch_slice) == 1:
-                        part_audio, part_sr = self._generate_single_chunk(
-                            model,
-                            profile,
-                            text=batch_slice[0][1].text,
-                            language=language,
-                            instruct=instruct,
-                            ref_path=ref_path,
-                            temperature=temperature,
-                            top_p=top_p,
-                            repetition_penalty=repetition_penalty,
-                        )
-                        batch_audios = [part_audio]
-                    else:
-                        batch_audios, part_sr = self._generate_chunk_batch(
-                            model,
-                            profile,
-                            texts=[tc.text for _, tc in batch_slice],
-                            language=language,
-                            instruct=instruct,
-                            ref_path=ref_path,
-                            temperature=temperature,
-                            top_p=top_p,
-                            repetition_penalty=repetition_penalty,
-                        )
-                    sample_rate = part_sr
-                    _check_cancelled(cancel_event)
-                    for (orig_idx, _tc), part_audio in zip(batch_slice, batch_audios, strict=True):
-                        audio_parts_slots[orig_idx] = part_audio
-                        sim: float | None = None
-                        if profile.mode == "clone" and ref_path is not None:
-                            sim = self._compute_clone_similarity(
-                                model, model_id, ref_path, part_audio, part_sr
-                            )
-                            if sim is not None:
-                                chunk_sims.append((sim, len(part_audio)))
-                        if chunk_callbacks is not None and chunk_callbacks.on_chunk_done is not None:
-                            chunk_callbacks.on_chunk_done(orig_idx, part_audio, part_sr, sim)
-                    done_chunks = batch_end
-                audio_parts = [p for p in audio_parts_slots if p is not None]
-            else:
-                for idx, tc in enumerate(text_chunks, 1):
-                    _check_cancelled(cancel_event)
-                    self._manager.set_activity(
-                        "synthesizing",
-                        f"Synthesizing chunk {idx}/{total_chunks} ({profile.name} · {profile.mode})",
-                        model_id=model_id,
-                        progress=((idx - 1) / total_chunks) * 100.0,
-                    )
-                    if chunk_callbacks is not None and chunk_callbacks.on_batch_started is not None:
-                        chunk_callbacks.on_batch_started([idx - 1])
-                    part_audio, part_sr = self._generate_single_chunk(
-                        model,
-                        profile,
-                        text=tc.text,
-                        language=language,
-                        instruct=instruct,
-                        ref_path=ref_path,
-                        temperature=temperature,
-                        top_p=top_p,
-                        repetition_penalty=repetition_penalty,
-                    )
-                    sample_rate = part_sr
-                    _check_cancelled(cancel_event)
-                    audio_parts.append(part_audio)
-                    sim = None
-                    if profile.mode == "clone" and ref_path is not None:
-                        sim = self._compute_clone_similarity(
-                            model, model_id, ref_path, part_audio, part_sr
-                        )
-                        if sim is not None:
-                            chunk_sims.append((sim, len(part_audio)))
-                    if chunk_callbacks is not None and chunk_callbacks.on_chunk_done is not None:
-                        chunk_callbacks.on_chunk_done(idx - 1, part_audio, part_sr, sim)
-
-            if chunk_sims:
-                total_weight = sum(w for _, w in chunk_sims)
-                if total_weight > 0:
-                    weighted_avg = sum(s * w for s, w in chunk_sims) / float(total_weight)
-                    speaker_similarity = round(weighted_avg, 4)
-                    min_sim = min(s for s, _ in chunk_sims)
-                    self._manager.log_event(
-                        f"Clone speaker similarity: {speaker_similarity * 100:.1f}% (min {min_sim * 100:.1f}% across {len(chunk_sims)} chunks)",
-                        stage="synthesizing",
-                    )
-
-            _check_cancelled(cancel_event)
-            self._manager.set_activity(
-                "synthesizing",
-                f"Stitching {total_chunks} audio chunks...",
-                model_id=model_id,
-                progress=100.0,
-                log=True,
-            )
-            audio_np = stitch_audio_chunks(
-                audio_parts,
-                sample_rate,
-                break_kinds=[tc.break_after for tc in text_chunks],
-                crossfade_sec=eff_crossfade_sec,
-                sentence_pause_sec=eff_sentence_pause_sec,
-                paragraph_pause_sec=eff_paragraph_pause_sec,
-            )
-
-        _check_cancelled(cancel_event)
-        if abs(request.speed - 1.0) > 1e-3:
-            audio_np = apply_speed(audio_np, sample_rate, request.speed)
 
         eff_trim = bool(
             request.trim_silence
@@ -684,31 +486,228 @@ class TTSEngine:
             eff_loudnorm = True
         else:
             eff_loudnorm = bool(self._settings.normalize_loudness)
-        if eff_trim or eff_loudnorm:
+
+        return _ResolvedSynthParams(
+            model_id=model_id,
+            language=language,
+            synth_text=synth_text,
+            eff_normalize=eff_normalize,
+            temperature=float(_resolve_opt(request.temperature, "temperature")),
+            top_p=float(_resolve_opt(request.top_p, "top_p")),
+            repetition_penalty=float(_resolve_opt(request.repetition_penalty, "repetition_penalty")),
+            eff_auto_chunk=eff_auto_chunk,
+            eff_dynamic_batch=eff_dynamic_batch,
+            eff_max_words=eff_max_words,
+            eff_batch_size=eff_batch_size,
+            eff_max_batch_size=eff_max_batch_size,
+            eff_crossfade_sec=eff_crossfade_sec,
+            eff_sent_ms=eff_sent_ms,
+            eff_para_ms=eff_para_ms,
+            eff_sentence_pause_sec=float(eff_sent_ms) / 1000.0,
+            eff_paragraph_pause_sec=float(eff_para_ms) / 1000.0,
+            eff_trim=eff_trim,
+            eff_lufs=eff_lufs,
+            eff_loudnorm=eff_loudnorm,
+            instruct=instruct,
+            ref_path=ref_path,
+        )
+
+    def _synthesize_chunks(
+        self,
+        model: Any,
+        profile: VoiceProfile,
+        params: _ResolvedSynthParams,
+        text_chunks: list[TextChunk],
+        cancel_event: threading.Event | None,
+        chunk_callbacks: ChunkProgressCallbacks | None,
+    ) -> tuple[np.ndarray, int, float | None]:
+        total_chunks = len(text_chunks)
+        speaker_similarity: float | None = None
+
+        if total_chunks == 1:
+            self._manager.set_activity(
+                "synthesizing",
+                f"Synthesizing speech ({profile.name} · {profile.mode})",
+                model_id=params.model_id,
+                log=True,
+            )
+            audio_np, sample_rate = self._generate_single_chunk(
+                model,
+                profile,
+                text=text_chunks[0].text,
+                language=params.language,
+                instruct=params.instruct,
+                ref_path=params.ref_path,
+                temperature=params.temperature,
+                top_p=params.top_p,
+                repetition_penalty=params.repetition_penalty,
+            )
+            _check_cancelled(cancel_event)
+            if profile.mode == "clone" and params.ref_path is not None:
+                speaker_similarity = self._compute_clone_similarity(
+                    model, params.model_id, params.ref_path, audio_np, sample_rate
+                )
+                if speaker_similarity is not None:
+                    self._manager.log_event(
+                        f"Clone speaker similarity: {speaker_similarity * 100:.1f}%",
+                        stage="synthesizing",
+                    )
+            return audio_np, sample_rate, speaker_similarity
+
+        use_batch = params.eff_batch_size > 1 and self._can_batch_generate(
+            model, profile, ref_path=params.ref_path, instruct=params.instruct
+        )
+        batches = (
+            _build_chunk_batches(
+                text_chunks,
+                batch_size=params.eff_batch_size,
+                max_words=params.eff_max_words,
+                dynamic_batch=params.eff_dynamic_batch,
+                max_batch_size=params.eff_max_batch_size,
+            )
+            if use_batch
+            else [[(idx, tc)] for idx, tc in enumerate(text_chunks)]
+        )
+        batch_note = (
+            f" · {'dynamic batch ≤' + str(params.eff_max_batch_size) if params.eff_dynamic_batch else 'fixed batch ' + str(params.eff_batch_size)} ({len(batches)} runs)"
+            if use_batch
+            else ""
+        )
+        self._manager.log_event(
+            f"Splitting text into {total_chunks} chunks (max {params.eff_max_words} words, pause {params.eff_sent_ms}/{params.eff_para_ms}ms{batch_note})",
+            stage="synthesizing",
+        )
+        if chunk_callbacks is not None and chunk_callbacks.on_planned is not None:
+            chunk_callbacks.on_planned([tc.text for tc in text_chunks])
+
+        audio_parts_slots: list[np.ndarray | None] = [None] * total_chunks
+        chunk_sims: list[tuple[float, int]] = []
+        sample_rate = int(getattr(model, "sample_rate", 24000))
+        done_chunks = 0
+
+        for batch_slice in batches:
+            _check_cancelled(cancel_event)
+            batch_end = done_chunks + len(batch_slice)
+            label = (
+                f"Synthesizing chunk {done_chunks + 1}/{total_chunks}"
+                if len(batch_slice) == 1
+                else f"Synthesizing chunks {done_chunks + 1}-{batch_end}/{total_chunks}"
+            )
+            self._manager.set_activity(
+                "synthesizing",
+                f"{label} ({profile.name} · {profile.mode})",
+                model_id=params.model_id,
+                progress=(done_chunks / total_chunks) * 100.0,
+            )
+            if chunk_callbacks is not None and chunk_callbacks.on_batch_started is not None:
+                chunk_callbacks.on_batch_started([orig_idx for orig_idx, _ in batch_slice])
+            if len(batch_slice) == 1:
+                part_audio, part_sr = self._generate_single_chunk(
+                    model,
+                    profile,
+                    text=batch_slice[0][1].text,
+                    language=params.language,
+                    instruct=params.instruct,
+                    ref_path=params.ref_path,
+                    temperature=params.temperature,
+                    top_p=params.top_p,
+                    repetition_penalty=params.repetition_penalty,
+                )
+                batch_audios = [part_audio]
+            else:
+                batch_audios, part_sr = self._generate_chunk_batch(
+                    model,
+                    profile,
+                    texts=[tc.text for _, tc in batch_slice],
+                    language=params.language,
+                    instruct=params.instruct,
+                    ref_path=params.ref_path,
+                    temperature=params.temperature,
+                    top_p=params.top_p,
+                    repetition_penalty=params.repetition_penalty,
+                )
+            sample_rate = part_sr
+            _check_cancelled(cancel_event)
+            for (orig_idx, _tc), part_audio in zip(batch_slice, batch_audios, strict=True):
+                audio_parts_slots[orig_idx] = part_audio
+                sim: float | None = None
+                if profile.mode == "clone" and params.ref_path is not None:
+                    sim = self._compute_clone_similarity(
+                        model, params.model_id, params.ref_path, part_audio, part_sr
+                    )
+                    if sim is not None:
+                        chunk_sims.append((sim, len(part_audio)))
+                if chunk_callbacks is not None and chunk_callbacks.on_chunk_done is not None:
+                    chunk_callbacks.on_chunk_done(orig_idx, part_audio, part_sr, sim)
+            done_chunks = batch_end
+
+        if chunk_sims:
+            total_weight = sum(w for _, w in chunk_sims)
+            if total_weight > 0:
+                weighted_avg = sum(s * w for s, w in chunk_sims) / float(total_weight)
+                speaker_similarity = round(weighted_avg, 4)
+                min_sim = min(s for s, _ in chunk_sims)
+                self._manager.log_event(
+                    f"Clone speaker similarity: {speaker_similarity * 100:.1f}% (min {min_sim * 100:.1f}% across {len(chunk_sims)} chunks)",
+                    stage="synthesizing",
+                )
+
+        _check_cancelled(cancel_event)
+        self._manager.set_activity(
+            "synthesizing",
+            f"Stitching {total_chunks} audio chunks...",
+            model_id=params.model_id,
+            progress=100.0,
+            log=True,
+        )
+        audio_parts = [p for p in audio_parts_slots if p is not None]
+        audio_np = stitch_audio_chunks(
+            audio_parts,
+            sample_rate,
+            break_kinds=[tc.break_after for tc in text_chunks],
+            crossfade_sec=params.eff_crossfade_sec,
+            sentence_pause_sec=params.eff_sentence_pause_sec,
+            paragraph_pause_sec=params.eff_paragraph_pause_sec,
+        )
+        return audio_np, sample_rate, speaker_similarity
+
+    def _postprocess_and_encode(
+        self,
+        audio_np: np.ndarray,
+        sample_rate: int,
+        request: SpeechRequest,
+        params: _ResolvedSynthParams,
+        cancel_event: threading.Event | None,
+    ) -> tuple[np.ndarray, bytes, float]:
+        _check_cancelled(cancel_event)
+        if abs(request.speed - 1.0) > 1e-3:
+            audio_np = apply_speed(audio_np, sample_rate, request.speed)
+
+        if params.eff_trim or params.eff_loudnorm:
             ops: list[str] = []
-            if eff_trim:
+            if params.eff_trim:
                 ops.append("trim")
-            if eff_loudnorm:
-                ops.append(f"loudnorm {eff_lufs:.1f} LUFS")
+            if params.eff_loudnorm:
+                ops.append(f"loudnorm {params.eff_lufs:.1f} LUFS")
             self._manager.set_activity(
                 "encoding",
                 f"Post-processing audio ({', '.join(ops)})",
-                model_id=model_id,
+                model_id=params.model_id,
                 log=True,
             )
             audio_np = apply_postprocess(
                 audio_np,
                 sample_rate,
-                trim_silence=eff_trim,
-                normalize_loudness=eff_loudnorm,
-                target_lufs=eff_lufs,
+                trim_silence=params.eff_trim,
+                normalize_loudness=params.eff_loudnorm,
+                target_lufs=params.eff_lufs,
             )
 
         _check_cancelled(cancel_event)
         self._manager.set_activity(
             "encoding",
             f"Encoding audio ({request.response_format.upper()})",
-            model_id=model_id,
+            model_id=params.model_id,
         )
         encoded_bytes = encode_audio(audio_np, sample_rate, request.response_format)
         _check_cancelled(cancel_event)
@@ -720,31 +719,83 @@ class TTSEngine:
             f"Speech generated ({dur:.2f}s · {request.response_format.upper()})",
             stage="encoding",
         )
+        return audio_np, encoded_bytes, dur
+
+    def _synthesize_sync(
+        self,
+        request: SpeechRequest,
+        profile: VoiceProfile,
+        cancel_event: threading.Event | None = None,
+        chunk_callbacks: ChunkProgressCallbacks | None = None,
+    ) -> SynthesisResult:
+        started_at = time.monotonic()
+        _check_cancelled(cancel_event)
+        params = self._resolve_synth_params(request, profile)
+
+        ready, reason = self._registry.is_ready(profile)
+        if not ready:
+            raise VoiceConfigurationError(reason or f"Voice '{profile.name}' is not ready.")
+
+        if profile.mode == "voice_design":
+            vd_words = count_words(params.synth_text)
+            if vd_words > VOICE_DESIGN_MAX_WORDS:
+                raise VoiceConfigurationError(
+                    f"Voice Design is limited to {VOICE_DESIGN_MAX_WORDS} words for auditioning (got {vd_words}). "
+                    "For long scripts, save the voice as a Clone profile first."
+                )
+
+        model = self._manager.get_tts_model(params.model_id)
+        _check_cancelled(cancel_event)
+
+        text_chunks = (
+            chunk_text(params.synth_text, max_words=params.eff_max_words)
+            if (params.eff_auto_chunk and profile.mode != "voice_design")
+            else [TextChunk(text=params.synth_text, break_after="none")]
+        )
+        if not text_chunks:
+            text_chunks = [TextChunk(text=params.synth_text, break_after="none")]
+
+        total_chunks = len(text_chunks)
+        audio_np, sample_rate, speaker_similarity = self._synthesize_chunks(
+            model,
+            profile,
+            params,
+            text_chunks,
+            cancel_event,
+            chunk_callbacks,
+        )
+        audio_np, encoded_bytes, dur = self._postprocess_and_encode(
+            audio_np,
+            sample_rate,
+            request,
+            params,
+            cancel_event,
+        )
 
         generation_time_sec = round(time.monotonic() - started_at, 3)
         request_params: dict[str, Any] = {
-            "model_id": model_id,
+            "model_id": params.model_id,
             "voice_mode": profile.mode,
-            "language": language,
+            "language": params.language,
             "speed": float(request.speed),
             "response_format": request.response_format,
             "sampling_preset": request.sampling_preset or profile.sampling_preset,
-            "temperature": temperature,
-            "top_p": top_p,
-            "repetition_penalty": repetition_penalty,
+            "temperature": params.temperature,
+            "top_p": params.top_p,
+            "repetition_penalty": params.repetition_penalty,
             "pause_preset": request.pause_preset or profile.pause_preset,
-            "sentence_pause_ms": eff_sent_ms,
-            "paragraph_pause_ms": eff_para_ms,
-            "normalize_text": eff_normalize,
-            "trim_silence": eff_trim,
-            "normalize_loudness": eff_loudnorm,
-            "target_lufs": eff_lufs if eff_loudnorm else None,
-            "auto_chunk": eff_auto_chunk,
-            "dynamic_batch": eff_dynamic_batch,
-            "chunk_max_words": eff_max_words,
-            "chunk_batch_size": eff_batch_size,
-            "chunk_max_batch_size": eff_max_batch_size,
-            "crossfade_ms": int(round(eff_crossfade_sec * 1000)),
+            "sentence_pause_ms": params.eff_sent_ms,
+            "paragraph_pause_ms": params.eff_para_ms,
+            "normalize_text": params.eff_normalize,
+            "trim_silence": params.eff_trim,
+            "normalize_loudness": params.eff_loudnorm,
+            "target_lufs": params.eff_lufs if params.eff_loudnorm else None,
+            "auto_chunk": params.eff_auto_chunk,
+            "dynamic_batch": params.eff_dynamic_batch,
+            "chunk_max_words": params.eff_max_words,
+            "chunk_batch_size": params.eff_batch_size,
+            "chunk_max_batch_size": params.eff_max_batch_size,
+            "crossfade_ms": int(round(params.eff_crossfade_sec * 1000)),
             "chunk_count": total_chunks,
         }
         return SynthesisResult(
@@ -754,7 +805,7 @@ class TTSEngine:
             sample_rate=sample_rate,
             duration_sec=dur,
             voice=profile.name,
-            language=language,
+            language=params.language,
             speaker_similarity=speaker_similarity,
             chunk_count=total_chunks,
             generation_time_sec=generation_time_sec,
