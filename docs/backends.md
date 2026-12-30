@@ -1,5 +1,7 @@
 # Inference Backends (`tts_designer.backends`)
 
+[한국어 문서](./backends.ko.md)
+
 `tts-designer` separates **shared voice production orchestration** (Web Studio, OpenAI-compatible HTTP API, MCP server, SQLite DB, chunking, crossfades, `ffmpeg` LUFS post-processing, and `.zip` voice packs) from the **runtime inference backend** (`InferenceBackend`).
 
 Apple Silicon (`MLXBackend`) is built in and selected automatically on Apple Silicon Macs. Any other runtime (NVIDIA CUDA, Linux ROCm, PyTorch CPU, ONNX, remote runner) can be plugged in by implementing `InferenceBackend` without modifying `engine.py`, `manager.py`, or `server.py`.

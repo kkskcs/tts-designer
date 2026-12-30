@@ -1,5 +1,7 @@
 # tts-designer API Guide
 
+[한국어 문서](./api.ko.md)
+
 Machine-readable & companion docs:
 - OpenAPI JSON: `GET /openapi.json` (public `TTS API` routes only)
 - Swagger UI: `GET /docs`

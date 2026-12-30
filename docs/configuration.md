@@ -1,5 +1,7 @@
 # Configuration and Operations Guide
 
+[한국어 문서](./configuration.ko.md)
+
 Reference details for models, `.env` and Settings options, storage layout, 16GB RAM tuning, Docker/reverse proxy setup, and UI localization.
 
 ## Model IDs and switching

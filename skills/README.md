@@ -1,12 +1,14 @@
 # tts-designer Skills
 
+[한국어 문서](./README.ko.md)
+
 Portable, self-contained agent skills for `tts-designer`. Every skill requires the `tts-designer` MCP server (`/mcp`, `MCP_ENABLED=true`) to be connected in your agent session.
 
 ## Included skills
 
-- [`tts-voice-casting`](./tts-voice-casting/SKILL.md): 신규 보이스 프로필 캐스팅. 자연어 뉘앙스나 가이드 인터뷰를 바탕으로 영어 음향 지시문을 작성해 `VoiceDesign` 오디션, 직접 청취 검증, `design_voice` 클론 고정(선택 아바타 썸네일 포함)까지 수행합니다.
-- [`tts-voice-street-casting`](./tts-voice-street-casting/SKILL.md): 영상·오디오 스타일 스카우트 캐스팅. 로컬 파일이나 YouTube·웹 URL에서 10~20초 솔로 음성 구간을 추출해 5축 음향 분석을 거친 뒤, 반복 오디션과 A/B 비교 청취로 원본을 직접 클론하지 않는 스튜디오 품질의 새 프로필을 만듭니다.
-- [`tts-run`](./tts-run/SKILL.md): 대본 즉시 합성. 대본과 기존 프로필 ID(또는 보이스 묘사)를 받아 카탈로그 조회나 즉석 보이스 생성 후 단문·장문 합성(MP3 등, 선택 Whisper 단어 타임스탬프)과 청취 검증을 처리합니다.
+- [`tts-voice-casting`](./tts-voice-casting/SKILL.md): Cast a new voice profile from natural-language nuances or a guided interview using English acoustic `VoiceDesign` auditions, direct audio review, and `design_voice` clone locking (with optional avatar thumbnail).
+- [`tts-voice-street-casting`](./tts-voice-street-casting/SKILL.md): Scout vocal style from a local file or YouTube/web URL, run 5-axis acoustic analysis on a 10-20s solo speech clip, and iterate A/B `VoiceDesign` auditions into a clean original clone profile without direct cloning.
+- [`tts-run`](./tts-run/SKILL.md): Synthesize a script into finished audio (MP3, WAV, FLAC, etc.) with optional Whisper word timestamps using an existing profile ID or a fresh voice description.
 
 ## Harness installation
 

@@ -1,5 +1,7 @@
 # tts-designer MCP Guide
 
+[한국어 문서](./mcp.ko.md)
+
 For HTTP endpoints, query parameters, and OpenAI SDK examples, see the [HTTP API Guide](./api.md). Both guides are served combined at `GET /llms.txt`.
 
 ## Setup and connection

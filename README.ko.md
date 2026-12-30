@@ -27,8 +27,8 @@ https://github.com/user-attachments/assets/097a1302-3dfc-45b7-b989-0c4caa96afa4
 | 사용 방식 | 추천 용도 | 진입점 |
 |---|---|---|
 | **Voice Studio 웹 UI** | 목소리 오디션, 레퍼런스 구간 자르기, 대본 읽기 및 단어 싱크 재생, `/history` 확인 | `http://127.0.0.1:8880/` |
-| **OpenAI 호환 HTTP API** | 영상 자동화 파이프라인, 외부 앱, 배치 스크립트 (`POST /v1/audio/speech`, `/v1/audio/speech-with-timings`) | `/v1/*` · [docs/api.md](./docs/api.md) |
-| **MCP 서버 & 에이전트 스킬** | AI 에이전트에게 목소리 오디션·청취·클론 고정·나레이션 생성을 한 번에 위임 | `/mcp` · [docs/mcp.md](./docs/mcp.md) |
+| **OpenAI 호환 HTTP API** | 영상 자동화 파이프라인, 외부 앱, 배치 스크립트 (`POST /v1/audio/speech`, `/v1/audio/speech-with-timings`) | `/v1/*` · [docs/api.ko.md](./docs/api.ko.md) |
+| **MCP 서버 & 에이전트 스킬** | AI 에이전트에게 목소리 오디션·청취·클론 고정·나레이션 생성을 한 번에 위임 | `/mcp` · [docs/mcp.ko.md](./docs/mcp.ko.md) |
 
 ![tts-designer Voice Production Cycle](./docs/images/cycle-en.png)
 
@@ -41,13 +41,13 @@ https://github.com/user-attachments/assets/097a1302-3dfc-45b7-b989-0c4caa96afa4
 | `CustomVoice` | `Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` | `0.6B-8bit` | 내장 스피커(`Vivian`, `Sohee`, `Ryan` 등) + 요청별 톤 지시 |
 | `Whisper` | `whisper-large-v3-turbo-q4` | `whisper-small-mlx` | 단어별 타임스탬프(`words`) 추출 및 레퍼런스 대본 인식 |
 
-RAM에는 한 번에 하나의 TTS 모델만 올라가며, 가중치는 처음 사용할 때 자동으로 다운로드됩니다. 모델 변경과 캐시 경로(`MODEL_CACHE_DIR`) 설정은 [docs/configuration.md](./docs/configuration.md)를 참고하세요.
+RAM에는 한 번에 하나의 TTS 모델만 올라가며, 가중치는 처음 사용할 때 자동으로 다운로드됩니다. 모델 변경과 캐시 경로(`MODEL_CACHE_DIR`) 설정은 [docs/configuration.ko.md](./docs/configuration.ko.md)를 참고하세요.
 
 ## 빠른 시작
 
 ### 요구 사항
 
-- Apple Silicon Mac (16GB RAM 이상 권장, 기타 GPU/CPU 환경은 [docs/backends.md](./docs/backends.md)의 `InferenceBackend` 확장 참고)
+- Apple Silicon Mac (16GB RAM 이상 권장, 기타 GPU/CPU 환경은 [docs/backends.ko.md](./docs/backends.ko.md)의 `InferenceBackend` 확장 참고)
 - Python 3.12 (`>=3.12,<3.13`)
 - `uv` 및 `ffmpeg` (`brew install uv ffmpeg`)
 
@@ -60,7 +60,7 @@ cd tts-designer
 ./scripts/start.sh
 ```
 
-브라우저에서 [http://127.0.0.1:8880/](http://127.0.0.1:8880/)에 접속하세요. 첫 음성 생성 시 필요한 모델 가중치가 Hugging Face에서 자동으로 다운로드됩니다. `.env` 세부 설정, `DATA_ROOT` 경로 변경, 16GB RAM 튜닝, Docker/LAN 접속은 [docs/configuration.md](./docs/configuration.md)에서 확인할 수 있습니다.
+브라우저에서 [http://127.0.0.1:8880/](http://127.0.0.1:8880/)에 접속하세요. 첫 음성 생성 시 필요한 모델 가중치가 Hugging Face에서 자동으로 다운로드됩니다. `.env` 세부 설정, `DATA_ROOT` 경로 변경, 16GB RAM 튜닝, Docker/LAN 접속은 [docs/configuration.ko.md](./docs/configuration.ko.md)에서 확인할 수 있습니다.
 
 상태 확인 및 종료:
 
@@ -106,7 +106,7 @@ curl -s http://127.0.0.1:8880/v1/audio/speech \
   --output narration.mp3
 ```
 
-단어 타임스탬프가 필요하면 `POST /v1/audio/speech-with-timings`를 호출하세요. Python SDK·`httpx` 예제는 [docs/api.md](./docs/api.md), Swagger UI는 `http://127.0.0.1:8880/docs`, 통합 LLM 가이드는 `GET /llms.txt`에서 제공합니다.
+단어 타임스탬프가 필요하면 `POST /v1/audio/speech-with-timings`를 호출하세요. Python SDK·`httpx` 예제는 [docs/api.ko.md](./docs/api.ko.md), Swagger UI는 `http://127.0.0.1:8880/docs`, 통합 LLM 가이드는 `GET /llms.txt`에서 제공합니다.
 
 ### MCP 서버 및 기본 스킬
 
@@ -138,11 +138,11 @@ tts-designer MCP로 차분한 30대 남성 다큐 내레이터 목소리를 오�
 
 | 문서 | 다루는 내용 |
 |---|---|
-| [docs/configuration.md](./docs/configuration.md) | 모델 구성, `.env` · 설정 표, 데이터/모델 저장 경로, 16GB RAM 팁, Docker/프록시, UI 언어 팩 추가 |
-| [docs/api.md](./docs/api.md) | HTTP API 전체 레퍼런스 (28개 엔드포인트) |
-| [docs/mcp.md](./docs/mcp.md) | MCP 서버 및 16개 도구 레퍼런스 |
-| [docs/backends.md](./docs/backends.md) | 커스텀 `InferenceBackend` 구현 가이드 (CUDA / ROCm / CPU) |
-| [skills/README.md](./skills/README.md) | Antigravity · Claude Code · Codex용 전역 스킬 설치 안내 |
+| [docs/configuration.ko.md](./docs/configuration.ko.md) | 모델 구성, `.env` · 설정 표, 데이터/모델 저장 경로, 16GB RAM 팁, Docker/프록시, UI 언어 팩 추가 |
+| [docs/api.ko.md](./docs/api.ko.md) | HTTP API 전체 레퍼런스 (28개 엔드포인트) |
+| [docs/mcp.ko.md](./docs/mcp.ko.md) | MCP 서버 및 16개 도구 레퍼런스 |
+| [docs/backends.ko.md](./docs/backends.ko.md) | 커스텀 `InferenceBackend` 구현 가이드 (CUDA / ROCm / CPU) |
+| [skills/README.ko.md](./skills/README.ko.md) | Antigravity · Claude Code · Codex용 전역 스킬 설치 안내 |
 
 ## 라이선스
 
