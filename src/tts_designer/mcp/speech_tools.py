@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime, timezone
+from contextlib import nullcontext
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
@@ -80,6 +80,87 @@ def register_speech_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
     cfg = ctx.cfg
     eng = ctx.eng
 
+    def _store_mcp_result(
+        *,
+        job: Any,
+        req: SpeechRequest,
+        should_save: bool,
+        voice: str,
+        language: str,
+        audio_format: AudioFormat,
+        sample_rate: int,
+        duration_sec: float,
+        generation_time_sec: float | None,
+        chunk_count: int,
+        speaker_similarity: float | None,
+        request_params: dict[str, Any] | None,
+        audio_bytes: bytes,
+        text: str,
+        timings_payload: dict[str, Any] | None = None,
+        words: list[Any] | None = None,
+    ) -> tuple[str | None, str | None, str, str | None]:
+        tracked_job_id = job.job_id if job is not None else None
+        if should_save:
+            hist_id = ctx.record_mcp_history(
+                req=req,
+                voice=voice,
+                audio_bytes=audio_bytes,
+                audio_format=audio_format,
+                duration_sec=duration_sec,
+                sample_rate=sample_rate,
+                language=language,
+                timings_payload=timings_payload,
+                speaker_similarity=speaker_similarity,
+                generation_time_sec=generation_time_sec,
+                chunk_count=chunk_count,
+                request_params=request_params,
+            )
+            if job is not None:
+                job.result = SpeechJobResult(
+                    voice=voice,
+                    language=language,
+                    format=audio_format,
+                    sample_rate=sample_rate,
+                    duration_sec=duration_sec,
+                    text=text,
+                    history_id=hist_id,
+                    speaker_similarity=speaker_similarity,
+                    chunk_count=chunk_count,
+                    generation_time_sec=generation_time_sec,
+                    words=words,
+                )
+            audio_url = ctx.abs_url(f"/history/{hist_id}/audio")
+            timings_url = (
+                ctx.abs_url(f"/admin/history/{hist_id}/timings")
+                if timings_payload is not None
+                else None
+            )
+            return tracked_job_id, hist_id, audio_url, timings_url
+
+        temp_job_id = ctx.register_temp_audio_fn(
+            voice=voice,
+            language=language,
+            audio_format=audio_format,
+            sample_rate=sample_rate,
+            duration_sec=duration_sec,
+            text=text,
+            audio_bytes=audio_bytes,
+            timings_payload=timings_payload,
+            speaker_similarity=speaker_similarity,
+            chunk_count=chunk_count,
+            generation_time_sec=generation_time_sec,
+            words=words,
+            gender=req.gender,
+            instructions=req.instructions,
+        )
+        audio_url = ctx.abs_url(f"/v1/jobs/{temp_job_id}/audio")
+        timings_url = (
+            ctx.abs_url(f"/v1/jobs/{temp_job_id}/timings")
+            if timings_payload is not None
+            else None
+        )
+        return temp_job_id, None, audio_url, timings_url
+
     @mcp.tool()
     async def synthesize_speech(
         text: str,
@@ -149,83 +230,28 @@ def register_speech_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
             if with_timings:
                 if whisper_language is not None:
                     kwargs["whisper_language"] = whisper_language
-                req = SpeechWithTimingsRequest(**kwargs)
-                tracked_job_id: str | None = None
-                if ctx.track_sync_job_fn is not None:
-                    async with ctx.track_sync_job_fn(req, with_timings=True) as job:
-                        tracked_job_id = job.job_id
+                req: SpeechRequest = SpeechWithTimingsRequest(**kwargs)
+            else:
+                req = SpeechRequest(**kwargs)
 
-                        resp = await eng.synthesize_with_timings(
-                            req,
-                            cancel_event=job.cancel_event,
-                            cancel_waiter=job.cancel_async_event,
-                            on_acquire=job.mark_running,
-                            chunk_callbacks=getattr(job, "chunk_callbacks", None),
-                        )
-                        audio_bytes = base64.b64decode(resp.audio_base64)
-                        words_dump = [w.model_dump() for w in resp.words]
-                        timings_payload = {
-                            "voice": resp.voice,
-                            "language": resp.language,
-                            "duration_sec": resp.duration_sec,
-                            "sample_rate": resp.sample_rate,
-                            "speaker_similarity": resp.speaker_similarity,
-                            "text": resp.text,
-                            "words": words_dump,
-                        }
-                        if should_save:
-                            hist_id = ctx.record_mcp_history(
-                                req=req,
-                                voice=resp.voice,
-                                audio_bytes=audio_bytes,
-                                audio_format=resp.format,
-                                duration_sec=resp.duration_sec,
-                                sample_rate=resp.sample_rate,
-                                language=resp.language,
-                                timings_payload=timings_payload,
-                                speaker_similarity=resp.speaker_similarity,
-                                generation_time_sec=resp.generation_time_sec,
-                                chunk_count=resp.chunk_count,
-                                request_params=resp.request_params,
-                            )
-                            job.result = SpeechJobResult(
-                                voice=resp.voice,
-                                language=resp.language,
-                                format=resp.format,
-                                sample_rate=resp.sample_rate,
-                                duration_sec=resp.duration_sec,
-                                text=resp.text,
-                                history_id=hist_id,
-                                speaker_similarity=resp.speaker_similarity,
-                                chunk_count=resp.chunk_count,
-                                generation_time_sec=resp.generation_time_sec,
-                                words=resp.words,
-                            )
-                            audio_url = ctx.abs_url(f"/history/{hist_id}/audio")
-                            timings_url = ctx.abs_url(f"/admin/history/{hist_id}/timings")
-                        else:
-                            hist_id = None
-                            temp_job_id = ctx.register_temp_audio_fn(
-                                voice=resp.voice,
-                                language=resp.language,
-                                audio_format=resp.format,
-                                sample_rate=resp.sample_rate,
-                                duration_sec=resp.duration_sec,
-                                text=resp.text,
-                                audio_bytes=audio_bytes,
-                                timings_payload=timings_payload,
-                                speaker_similarity=resp.speaker_similarity,
-                                chunk_count=resp.chunk_count,
-                                generation_time_sec=resp.generation_time_sec,
-                                words=resp.words,
-                                gender=req.gender,
-                                instructions=req.instructions,
-                            )
-                            tracked_job_id = temp_job_id
-                            audio_url = ctx.abs_url(f"/v1/jobs/{temp_job_id}/audio")
-                            timings_url = ctx.abs_url(f"/v1/jobs/{temp_job_id}/timings")
-                else:
-                    resp = await eng.synthesize_with_timings(req)
+            track_ctx = (
+                ctx.track_sync_job_fn(req, with_timings=with_timings)
+                if ctx.track_sync_job_fn is not None
+                else nullcontext(None)
+            )
+            async with track_ctx as job:
+                common_kw: dict[str, Any] = (
+                    {
+                        "cancel_event": job.cancel_event,
+                        "cancel_waiter": job.cancel_async_event,
+                        "on_acquire": job.mark_running,
+                        "chunk_callbacks": getattr(job, "chunk_callbacks", None),
+                    }
+                    if job is not None
+                    else {}
+                )
+                if with_timings:
+                    resp = await eng.synthesize_with_timings(req, **common_kw)
                     audio_bytes = base64.b64decode(resp.audio_base64)
                     words_dump = [w.model_dump() for w in resp.words]
                     timings_payload = {
@@ -237,173 +263,76 @@ def register_speech_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                         "text": resp.text,
                         "words": words_dump,
                     }
-                    if should_save:
-                        hist_id = ctx.record_mcp_history(
-                            req=req,
-                            voice=resp.voice,
-                            audio_bytes=audio_bytes,
-                            audio_format=resp.format,
-                            duration_sec=resp.duration_sec,
-                            sample_rate=resp.sample_rate,
-                            language=resp.language,
-                            timings_payload=timings_payload,
-                            speaker_similarity=resp.speaker_similarity,
-                            generation_time_sec=resp.generation_time_sec,
-                            chunk_count=resp.chunk_count,
-                            request_params=resp.request_params,
-                        )
-                        audio_url = ctx.abs_url(f"/history/{hist_id}/audio")
-                        timings_url = ctx.abs_url(f"/admin/history/{hist_id}/timings")
-                    else:
-                        hist_id = None
-                        temp_job_id = ctx.register_temp_audio_fn(
-                            voice=resp.voice,
-                            language=resp.language,
-                            audio_format=resp.format,
-                            sample_rate=resp.sample_rate,
-                            duration_sec=resp.duration_sec,
-                            text=resp.text,
-                            audio_bytes=audio_bytes,
-                            timings_payload=timings_payload,
-                            speaker_similarity=resp.speaker_similarity,
-                            chunk_count=resp.chunk_count,
-                            generation_time_sec=resp.generation_time_sec,
-                            words=resp.words,
-                            gender=req.gender,
-                            instructions=req.instructions,
-                        )
-                        tracked_job_id = temp_job_id
-                        audio_url = ctx.abs_url(f"/v1/jobs/{temp_job_id}/audio")
-                        timings_url = ctx.abs_url(f"/v1/jobs/{temp_job_id}/timings")
+                    tracked_job_id, hist_id, audio_url, timings_url = _store_mcp_result(
+                        job=job,
+                        req=req,
+                        should_save=should_save,
+                        voice=resp.voice,
+                        language=resp.language,
+                        audio_format=resp.format,
+                        sample_rate=resp.sample_rate,
+                        duration_sec=resp.duration_sec,
+                        generation_time_sec=resp.generation_time_sec,
+                        chunk_count=resp.chunk_count,
+                        speaker_similarity=resp.speaker_similarity,
+                        request_params=resp.request_params,
+                        audio_bytes=audio_bytes,
+                        text=resp.text,
+                        timings_payload=timings_payload,
+                        words=resp.words,
+                    )
+                    result: dict[str, Any] = {
+                        "job_id": tracked_job_id,
+                        "history_id": hist_id,
+                        "audio_url": audio_url,
+                        "timings_url": timings_url,
+                        "format": resp.format,
+                        "sample_rate": resp.sample_rate,
+                        "duration_sec": resp.duration_sec,
+                        "generation_time_sec": resp.generation_time_sec,
+                        "bytes_size": len(audio_bytes),
+                        "voice": resp.voice,
+                        "language": resp.language,
+                        "chunk_count": resp.chunk_count,
+                        "speaker_similarity": resp.speaker_similarity,
+                        "word_count": len(words_dump),
+                    }
+                    if include_words:
+                        result["words"] = words_dump
+                    return result
 
-                result: dict[str, Any] = {
+                synth = await eng.synthesize(req, **common_kw)
+                tracked_job_id, hist_id, audio_url, _ = _store_mcp_result(
+                    job=job,
+                    req=req,
+                    should_save=should_save,
+                    voice=synth.voice,
+                    language=synth.language,
+                    audio_format=synth.audio_format,
+                    sample_rate=synth.sample_rate,
+                    duration_sec=synth.duration_sec,
+                    generation_time_sec=synth.generation_time_sec,
+                    chunk_count=synth.chunk_count,
+                    speaker_similarity=synth.speaker_similarity,
+                    request_params=synth.request_params,
+                    audio_bytes=synth.encoded_bytes,
+                    text=req.input,
+                )
+                return {
                     "job_id": tracked_job_id,
                     "history_id": hist_id,
                     "audio_url": audio_url,
-                    "timings_url": timings_url,
-                    "format": resp.format,
-                    "sample_rate": resp.sample_rate,
-                    "duration_sec": resp.duration_sec,
-                    "generation_time_sec": resp.generation_time_sec,
-                    "bytes_size": len(audio_bytes),
-                    "voice": resp.voice,
-                    "language": resp.language,
-                    "chunk_count": resp.chunk_count,
-                    "speaker_similarity": resp.speaker_similarity,
-                    "word_count": len(words_dump),
+                    "timings_url": None,
+                    "format": synth.audio_format,
+                    "sample_rate": synth.sample_rate,
+                    "duration_sec": synth.duration_sec,
+                    "generation_time_sec": synth.generation_time_sec,
+                    "bytes_size": len(synth.encoded_bytes),
+                    "voice": synth.voice,
+                    "language": synth.language,
+                    "chunk_count": synth.chunk_count,
+                    "speaker_similarity": synth.speaker_similarity,
                 }
-                if include_words:
-                    result["words"] = words_dump
-                return result
-
-            req_basic = SpeechRequest(**kwargs)
-            tracked_basic_job_id: str | None = None
-            if ctx.track_sync_job_fn is not None:
-                async with ctx.track_sync_job_fn(req_basic, with_timings=False) as job:
-                    tracked_basic_job_id = job.job_id
-
-                    synth = await eng.synthesize(
-                        req_basic,
-                        cancel_event=job.cancel_event,
-                        cancel_waiter=job.cancel_async_event,
-                        on_acquire=job.mark_running,
-                        chunk_callbacks=getattr(job, "chunk_callbacks", None),
-                    )
-                    if should_save:
-                        hist_id = ctx.record_mcp_history(
-                            req=req_basic,
-                            voice=synth.voice,
-                            audio_bytes=synth.encoded_bytes,
-                            audio_format=synth.audio_format,
-                            duration_sec=synth.duration_sec,
-                            sample_rate=synth.sample_rate,
-                            language=synth.language,
-                            speaker_similarity=synth.speaker_similarity,
-                            generation_time_sec=synth.generation_time_sec,
-                            chunk_count=synth.chunk_count,
-                            request_params=synth.request_params,
-                        )
-                        job.result = SpeechJobResult(
-                            voice=synth.voice,
-                            language=synth.language,
-                            format=synth.audio_format,
-                            sample_rate=synth.sample_rate,
-                            duration_sec=synth.duration_sec,
-                            text=req_basic.input,
-                            history_id=hist_id,
-                            speaker_similarity=synth.speaker_similarity,
-                            chunk_count=synth.chunk_count,
-                            generation_time_sec=synth.generation_time_sec,
-                        )
-                        audio_url = ctx.abs_url(f"/history/{hist_id}/audio")
-                    else:
-                        hist_id = None
-                        temp_job_id = ctx.register_temp_audio_fn(
-                            voice=synth.voice,
-                            language=synth.language,
-                            audio_format=synth.audio_format,
-                            sample_rate=synth.sample_rate,
-                            duration_sec=synth.duration_sec,
-                            text=req_basic.input,
-                            audio_bytes=synth.encoded_bytes,
-                            speaker_similarity=synth.speaker_similarity,
-                            chunk_count=synth.chunk_count,
-                            generation_time_sec=synth.generation_time_sec,
-                            gender=req_basic.gender,
-                            instructions=req_basic.instructions,
-                        )
-                        tracked_basic_job_id = temp_job_id
-                        audio_url = ctx.abs_url(f"/v1/jobs/{temp_job_id}/audio")
-            else:
-                synth = await eng.synthesize(req_basic)
-                if should_save:
-                    hist_id = ctx.record_mcp_history(
-                        req=req_basic,
-                        voice=synth.voice,
-                        audio_bytes=synth.encoded_bytes,
-                        audio_format=synth.audio_format,
-                        duration_sec=synth.duration_sec,
-                        sample_rate=synth.sample_rate,
-                        language=synth.language,
-                        speaker_similarity=synth.speaker_similarity,
-                        generation_time_sec=synth.generation_time_sec,
-                        chunk_count=synth.chunk_count,
-                        request_params=synth.request_params,
-                    )
-                    audio_url = ctx.abs_url(f"/history/{hist_id}/audio")
-                else:
-                    hist_id = None
-                    temp_job_id = ctx.register_temp_audio_fn(
-                        voice=synth.voice,
-                        language=synth.language,
-                        audio_format=synth.audio_format,
-                        sample_rate=synth.sample_rate,
-                        duration_sec=synth.duration_sec,
-                        text=req_basic.input,
-                        audio_bytes=synth.encoded_bytes,
-                        speaker_similarity=synth.speaker_similarity,
-                        chunk_count=synth.chunk_count,
-                        generation_time_sec=synth.generation_time_sec,
-                        gender=req_basic.gender,
-                        instructions=req_basic.instructions,
-                    )
-                    tracked_basic_job_id = temp_job_id
-                    audio_url = ctx.abs_url(f"/v1/jobs/{temp_job_id}/audio")
-            return {
-                "job_id": tracked_basic_job_id,
-                "history_id": hist_id,
-                "audio_url": audio_url,
-                "timings_url": None,
-                "format": synth.audio_format,
-                "sample_rate": synth.sample_rate,
-                "duration_sec": synth.duration_sec,
-                "generation_time_sec": synth.generation_time_sec,
-                "bytes_size": len(synth.encoded_bytes),
-                "voice": synth.voice,
-                "language": synth.language,
-                "chunk_count": synth.chunk_count,
-                "speaker_similarity": synth.speaker_similarity,
-            }
         except (
             SynthesisCancelledError,
             ValidationError,
