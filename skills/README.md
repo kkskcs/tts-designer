@@ -2,19 +2,19 @@
 
 [한국어 문서](./README.ko.md)
 
-Portable, self-contained agent skills for `tts-designer`. Every skill requires the `tts-designer` MCP server (`/mcp`, `MCP_ENABLED=true`) to be connected in your agent session.
+Portable agent skills for `tts-designer`. All skills require the `tts-designer` MCP server (`/mcp`, `MCP_ENABLED=true`).
 
 ## Included skills
 
-- [`tts-voice-casting`](./tts-voice-casting/SKILL.md): Cast a new voice profile from natural-language nuances or a guided interview using English acoustic `VoiceDesign` auditions, direct audio review, and `design_voice` clone locking (with optional avatar thumbnail).
-- [`tts-voice-street-casting`](./tts-voice-street-casting/SKILL.md): Scout vocal style from a local file or YouTube/web URL, run 5-axis acoustic analysis on a 10-20s solo speech clip, and iterate A/B `VoiceDesign` auditions into a clean original clone profile without direct cloning.
-- [`tts-run`](./tts-run/SKILL.md): Synthesize a script into finished audio (MP3, WAV, FLAC, etc.) with optional Whisper word timestamps using an existing profile ID or a fresh voice description.
+| Skill | Input | Workflow |
+|---|---|---|
+| [`tts-voice-casting`](./tts-voice-casting/SKILL.md) | Vocal brief or guided interview | Craft English `VoiceDesign` instructions, audition, listen-verify, lock via `design_voice` (optional avatar). |
+| [`tts-voice-street-casting`](./tts-voice-street-casting/SKILL.md) | Local file or YouTube/web URL | Extract 10-20s solo speech, run 5-axis acoustic analysis, iterate A/B `VoiceDesign` auditions into a clean original clone profile. |
+| [`tts-run`](./tts-run/SKILL.md) | Script + profile ID or voice brief | Synthesize short or long scripts (MP3/WAV/FLAC, optional Whisper timestamps) and listen-verify. |
 
-## Harness installation
+## Global installation
 
-Inside this repository, `.agents/skills/tts-voice-casting`, `.agents/skills/tts-voice-street-casting`, and `.agents/skills/tts-run` are already symlinked for automatic workspace discovery.
-
-To install into an external harness globally (so you can use them in any project):
+Inside this repository, `.agents/skills/` is already symlinked for automatic workspace discovery. To install globally for other projects:
 
 ```bash
 # Antigravity / Gemini CLI

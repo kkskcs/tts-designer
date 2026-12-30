@@ -1,36 +1,29 @@
-# Inference Backends (`tts_designer.backends`)
+# Inference backends (`tts_designer.backends`)
 
 [한국어 문서](./backends.ko.md)
 
-`tts-designer` separates **shared voice production orchestration** (Web Studio, OpenAI-compatible HTTP API, MCP server, SQLite DB, chunking, crossfades, `ffmpeg` LUFS post-processing, and `.zip` voice packs) from the **runtime inference backend** (`InferenceBackend`).
+`tts-designer` separates orchestration (Web Studio, HTTP API, MCP server, SQLite DB, chunking, crossfades, `ffmpeg` post-processing, `.zip` voice packs) from the runtime inference backend (`InferenceBackend`). Apple Silicon (`MLXBackend`) is built in; implement `InferenceBackend` to add CUDA, ROCm, PyTorch CPU, ONNX, or remote runners without modifying `engine.py`, `manager.py`, or `server.py`.
 
-Apple Silicon (`MLXBackend`) is built in and selected automatically on Apple Silicon Macs. Any other runtime (NVIDIA CUDA, Linux ROCm, PyTorch CPU, ONNX, remote runner) can be plugged in by implementing `InferenceBackend` without modifying `engine.py`, `manager.py`, or `server.py`.
+Reference implementation: [`src/tts_designer/backends/mlx.py`](../src/tts_designer/backends/mlx.py).
 
----
-
-## What a backend owns
+## Interface contract
 
 Subclass `InferenceBackend` from `tts_designer.backends.base`:
 
-1. **Environment & model defaults**
-   - `name` (e.g. `"cuda"`), `display_name`, `priority` (higher wins when `TTS_BACKEND=auto`), `requires_hf_prefetch` (`True` for Hugging Face Hub repo IDs).
-   - `is_available() -> bool`: return `True` only when required OS/GPU/runtime packages are present.
-   - `default_models() -> BackendModels`: default `tts_custom_voice_model`, `tts_base_model`, `tts_voice_design_model`, and `whisper_model` for this architecture (injected automatically when the user has not overridden them).
-   - `model_presets()` *(optional)*: override to expose multiple dropdown choices in Settings.
-2. **3 required inference methods**
-   - `load_tts_model(model_id: str) -> Any`: load and return the TTS model instance.
-   - `generate_single(model, profile, *, text, language, instruct, ref_path, temperature, top_p, repetition_penalty) -> tuple[np.ndarray, int]`: synthesize one chunk for `profile.mode` (`"custom_voice"`, `"voice_design"`, or `"clone"`) and return `(float32_1d_mono_array, sample_rate)`.
-   - `transcribe(audio_path, *, model_id, language, word_timestamps) -> dict[str, Any]`: return `{"text": str, "segments": [{"words": [{"word": str, "start": float, "end": float, "probability": float | None}]}]}`.
-3. **3 optional optimization/quality hooks** (safe defaults already implemented on `InferenceBackend`)
-   - `clear_memory_cache() -> None`: release VRAM/runtime caches on model eviction or unload (e.g. `torch.cuda.empty_cache()`).
-   - `can_batch(...) -> bool` & `generate_batch(...) -> tuple[list[np.ndarray], int]`: multi-chunk batching; if omitted (`can_batch` returns `False`), `TTSEngine` automatically falls back to `generate_single()`.
-   - `extract_speaker_embedding(model, audio_np, sample_rate) -> np.ndarray | None`: return an L2-normalized 1D float32 vector for `speaker_similarity` scoring, or `None` to skip.
+| Member | Required | Contract |
+|---|---|---|
+| `name`, `display_name`, `priority`, `requires_hf_prefetch` | Yes | Backend ID (e.g. `"cuda"`), UI label, `TTS_BACKEND=auto` priority, and Hugging Face Hub prefetch flag. |
+| `is_available() -> bool` | Yes | Return `True` only when OS, GPU, and runtime packages are present. |
+| `default_models() -> BackendModels` | Yes | Return default `tts_custom_voice_model`, `tts_base_model`, `tts_voice_design_model`, and `whisper_model`. |
+| `model_presets()` | Optional | Override to expose multiple model choices in Settings dropdowns. |
+| `load_tts_model(model_id: str) -> Any` | Yes | Load and return a TTS model instance. |
+| `generate_single(model, profile, *, text, language, instruct, ref_path, temperature, top_p, repetition_penalty)` | Yes | Synthesize one chunk for `profile.mode` (`"custom_voice"`, `"voice_design"`, `"clone"`) and return `(float32_1d_mono_array, sample_rate)`. |
+| `transcribe(audio_path, *, model_id, language, word_timestamps)` | Yes | Return `{"text": str, "segments": [{"words": [{"word": str, "start": float, "end": float, "probability": float \| None}]}]}`. |
+| `clear_memory_cache() -> None` | Optional | Release VRAM or runtime caches on model eviction or unload (e.g. `torch.cuda.empty_cache()`). |
+| `can_batch(...)`, `generate_batch(...)` | Optional | Multi-chunk batching; if `can_batch` returns `False`, `TTSEngine` falls back to `generate_single()`. |
+| `extract_speaker_embedding(model, audio_np, sample_rate)` | Optional | Return an L2-normalized 1D float32 vector for `speaker_similarity`, or `None` to skip. |
 
-See [`src/tts_designer/backends/mlx.py`](../src/tts_designer/backends/mlx.py) for the complete reference implementation.
-
----
-
-## Minimal skeleton (e.g. PyTorch CUDA / ROCm)
+## Minimal skeleton (PyTorch CUDA / ROCm)
 
 ```python
 from pathlib import Path
@@ -99,20 +92,18 @@ class TorchBackend(InferenceBackend):
             torch.cuda.empty_cache()
 ```
 
----
+## Registration and testing
 
-## Registering & testing a backend
-
-- **In-repo PR**: add `src/tts_designer/backends/<name>.py` and register it in `_BACKEND_FACTORIES` inside `src/tts_designer/backends/__init__.py` (or call `register_backend("<name>", MyBackend)`).
-- **External package plugin**: expose a Python entry point under group `tts_designer.backends` in your `pyproject.toml`:
+- In-repo PR: add `src/tts_designer/backends/<name>.py` and register it in `_BACKEND_FACTORIES` inside `src/tts_designer/backends/__init__.py` (or call `register_backend("<name>", MyBackend)`).
+- External package plugin: expose an entry point under `tts_designer.backends` in `pyproject.toml`:
 
 ```toml
 [project.entry-points."tts_designer.backends"]
 cuda = "my_tts_backend:TorchBackend"
 ```
 
-- **Select explicitly**: set `TTS_BACKEND=<name>` in `.env` (or leave `TTS_BACKEND=auto` to pick the highest-priority available backend).
-- **Run contract tests**:
+- Selection: set `TTS_BACKEND=<name>` in `.env` (or leave `TTS_BACKEND=auto`).
+- Contract tests:
 
 ```bash
 uv sync
