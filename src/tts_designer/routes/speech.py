@@ -173,16 +173,11 @@ def register_speech_routes(application: FastAPI, ctx: AppContext) -> None:
     async def create_speech(request: SpeechRequest) -> Response:
         try:
             async with job_store.track_sync_job(request, source="api", with_timings=False) as job:
-                def _on_acquire() -> None:
-                    if not job.cancel_event.is_set():
-                        job.status = "running"
-                        job.started_at = datetime.now(timezone.utc).isoformat()
-
                 result = await eng.synthesize(
                     request,
                     cancel_event=job.cancel_event,
                     cancel_waiter=job.cancel_async_event,
-                    on_acquire=_on_acquire,
+                    on_acquire=job.mark_running,
                     chunk_callbacks=job.chunk_callbacks,
                 )
         except SynthesisCancelledError as exc:
@@ -253,16 +248,11 @@ def register_speech_routes(application: FastAPI, ctx: AppContext) -> None:
     ) -> SpeechWithTimingsResponse:
         try:
             async with job_store.track_sync_job(request, source="api", with_timings=True) as job:
-                def _on_acquire() -> None:
-                    if not job.cancel_event.is_set():
-                        job.status = "running"
-                        job.started_at = datetime.now(timezone.utc).isoformat()
-
                 resp = await eng.synthesize_with_timings(
                     request,
                     cancel_event=job.cancel_event,
                     cancel_waiter=job.cancel_async_event,
-                    on_acquire=_on_acquire,
+                    on_acquire=job.mark_running,
                     chunk_callbacks=job.chunk_callbacks,
                 )
         except SynthesisCancelledError as exc:

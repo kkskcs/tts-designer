@@ -67,6 +67,12 @@ class SpeechJob:
     chunk_wavs: dict[int, bytes] = field(default_factory=dict)
     chunk_callbacks: ChunkProgressCallbacks | None = None
 
+    def mark_running(self) -> None:
+        """Transition a queued job to running once it acquires the synthesis worker."""
+        if not self.cancel_event.is_set():
+            self.status = "running"
+            self.started_at = datetime.now(timezone.utc).isoformat()
+
 
 def _extract_request_params(req: SpeechRequest) -> dict[str, Any] | None:
     keys = (
@@ -570,11 +576,6 @@ class SpeechJobStore:
         *,
         source: HistorySource = "studio",
     ) -> None:
-        def _on_acquire() -> None:
-            if not job.cancel_event.is_set():
-                job.status = "running"
-                job.started_at = datetime.now(timezone.utc).isoformat()
-
         chunk_callbacks = self.make_chunk_callbacks(job)
         try:
             if req.with_timings:
@@ -582,7 +583,7 @@ class SpeechJobStore:
                     req,
                     cancel_event=job.cancel_event,
                     cancel_waiter=job.cancel_async_event,
-                    on_acquire=_on_acquire,
+                    on_acquire=job.mark_running,
                     chunk_callbacks=chunk_callbacks,
                 )
                 audio_bytes = base64.b64decode(resp.audio_base64)
@@ -630,7 +631,7 @@ class SpeechJobStore:
                     req,
                     cancel_event=job.cancel_event,
                     cancel_waiter=job.cancel_async_event,
-                    on_acquire=_on_acquire,
+                    on_acquire=job.mark_running,
                     chunk_callbacks=chunk_callbacks,
                 )
                 hist_id = self._record_job_history(

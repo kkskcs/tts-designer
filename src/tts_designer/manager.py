@@ -193,8 +193,8 @@ class ModelManager:
             )
             self.log_event(f"{label} cached locally: {short_name}", stage=stage)
             return local_path
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Local HF cache check failed for %s: %s", model_id, exc)
 
         self.set_activity(
             stage,

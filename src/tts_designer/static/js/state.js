@@ -13,7 +13,6 @@ export const state = {
   lastGeneratedInstructions: "",
   lastGeneratedSourceLabel: "",
   rafId: null,
-  pendingDeleteVoice: null,
   editingVoiceName: null,
   pendingRefFile: null,
   pendingRefPreviewUrl: null,

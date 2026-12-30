@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -11,6 +12,8 @@ from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
 from tts_designer.routes import AppContext
+
+logger = logging.getLogger(__name__)
 
 
 def register_web_routes(application: FastAPI, ctx: AppContext) -> None:
@@ -30,8 +33,8 @@ def register_web_routes(application: FastAPI, ctx: AppContext) -> None:
                         meta_name = (parsed.get("_meta") or {}).get("name")
                         if meta_name:
                             name = str(meta_name)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Failed to read locale %s: %s", entry, exc)
                 locales.append({"code": code, "name": name})
         locales.sort(key=lambda item: (0 if item["code"] == "en" else 1, item["code"]))
         return {"locales": locales}

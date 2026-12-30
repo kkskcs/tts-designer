@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import os
 import platform
 import tempfile
@@ -16,6 +17,8 @@ from pydantic import BaseModel, Field
 
 from tts_designer.config import Settings
 from tts_designer.db import AppDatabase, database_size_bytes
+
+logger = logging.getLogger(__name__)
 
 
 def detect_total_memory_gb() -> float | None:
@@ -251,7 +254,8 @@ class RuntimeSettingsStore:
         for row in rows:
             try:
                 raw[str(row["key"])] = json.loads(str(row["value_json"]))
-            except Exception:
+            except Exception as exc:
+                logger.debug("Skipping invalid runtime_settings row %s: %s", row["key"], exc)
                 continue
         return RuntimeSettingsPayload.model_validate(raw)
 

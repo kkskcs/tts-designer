@@ -155,16 +155,11 @@ def register_speech_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                     async with ctx.track_sync_job_fn(req, with_timings=True) as job:
                         tracked_job_id = job.job_id
 
-                        def _on_acquire() -> None:
-                            if not job.cancel_event.is_set():
-                                job.status = "running"
-                                job.started_at = datetime.now(timezone.utc).isoformat()
-
                         resp = await eng.synthesize_with_timings(
                             req,
                             cancel_event=job.cancel_event,
                             cancel_waiter=job.cancel_async_event,
-                            on_acquire=_on_acquire,
+                            on_acquire=job.mark_running,
                             chunk_callbacks=getattr(job, "chunk_callbacks", None),
                         )
                         audio_bytes = base64.b64decode(resp.audio_base64)
@@ -307,16 +302,11 @@ def register_speech_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                 async with ctx.track_sync_job_fn(req_basic, with_timings=False) as job:
                     tracked_basic_job_id = job.job_id
 
-                    def _on_acquire_basic() -> None:
-                        if not job.cancel_event.is_set():
-                            job.status = "running"
-                            job.started_at = datetime.now(timezone.utc).isoformat()
-
                     synth = await eng.synthesize(
                         req_basic,
                         cancel_event=job.cancel_event,
                         cancel_waiter=job.cancel_async_event,
-                        on_acquire=_on_acquire_basic,
+                        on_acquire=job.mark_running,
                         chunk_callbacks=getattr(job, "chunk_callbacks", None),
                     )
                     if should_save:
