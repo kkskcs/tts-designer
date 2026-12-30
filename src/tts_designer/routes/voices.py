@@ -34,6 +34,7 @@ from tts_designer.schemas import (
     VoicesResponse,
     VoiceUpsertRequest,
 )
+from tts_designer.voice_service import VoiceService, clean_tags as _clean_tags
 from tts_designer.voices import (
     AVATAR_MEDIA_TYPES,
     PAUSE_PRESET_VALUES,
@@ -55,16 +56,7 @@ def register_voice_routes(application: FastAPI, ctx: AppContext) -> None:
     mgr = ctx.mgr
     eng = ctx.eng
     job_store = ctx.job_store
-
-    def _clean_tags(raw_tags: list[str]) -> list[str]:
-        seen: set[str] = set()
-        cleaned: list[str] = []
-        for item in raw_tags:
-            t = item.strip().lstrip("#")
-            if t and t not in seen:
-                seen.add(t)
-                cleaned.append(t)
-        return cleaned
+    voice_svc = VoiceService(reg, mgr, eng, cfg)
 
     def _ensure_not_published(voice_name: str) -> None:
         try:
@@ -153,338 +145,42 @@ def register_voice_routes(application: FastAPI, ctx: AppContext) -> None:
         auto_transcribe: bool = False,
         overwrite: bool = False,
     ) -> VoiceProfile:
-        cleaned_name = validate_voice_name(name)
-        has_start = start_sec is not None
-        has_end = end_sec is not None
-        if has_start != has_end:
-            raise VoiceConfigurationError(
-                "Both start_sec and end_sec are required when trimming."
-            )
-        try:
-            existing = reg.get_profile(cleaned_name)
-        except VoiceNotFoundError:
-            existing = None
-
-        if existing is not None:
-            if not overwrite:
-                raise VoiceConfigurationError(
-                    f"Voice '{cleaned_name}' already exists. Choose a different name or pass overwrite=true."
-                )
-            if existing.published:
-                raise VoiceConfigurationError(
-                    f"Voice '{cleaned_name}' is published and cannot be overwritten."
-                )
-
-        if has_start and has_end:
-            wav_bytes, _dur = await mgr.run_in_worker(
-                trim_audio_to_reference_wav,
-                raw_bytes,
-                filename,
-                float(start_sec),
-                float(end_sec),
-            )
-        else:
-            wav_bytes, _dur = await mgr.run_in_worker(
-                convert_to_reference_wav,
-                raw_bytes,
-                filename,
-            )
-
-        final_ref_text = ref_text.strip() if ref_text and ref_text.strip() else None
-        if auto_transcribe and not final_ref_text:
-            final_ref_text = await eng.transcribe_wav_bytes(wav_bytes, language=language)
-        if not final_ref_text:
-            raise VoiceConfigurationError(
-                "Clone profile requires non-empty 'ref_text' (or enable auto_transcribe)."
-            )
-
-        rel_path = reg.save_reference_audio(cleaned_name, wav_bytes)
-        profile = VoiceProfile(
-            name=cleaned_name,
-            display_name=display_name.strip() or cleaned_name,
-            mode="clone",
+        saved, _dur = await voice_svc.save_clone_from_bytes(
+            name=name,
+            raw_bytes=raw_bytes,
+            filename=filename,
+            display_name=display_name,
             gender=gender,
-            language=language.strip() or cfg.default_language,
-            ref_audio=rel_path,
-            ref_text=final_ref_text,
-            description=description.strip(),
-            tags=_clean_tags(tags or []),
+            language=language,
+            ref_text=ref_text,
+            description=description,
+            tags=tags,
             sampling_preset=sampling_preset,
             pause_preset=pause_preset,
             target_lufs=target_lufs,
-            favorite=existing.favorite if existing is not None else False,
-            published=False,
-            deprecated=False,
+            start_sec=start_sec,
+            end_sec=end_sec,
+            auto_transcribe=auto_transcribe,
+            overwrite=overwrite,
         )
-        return reg.upsert_profile(profile)
+        return saved
 
     def _apply_voice_patch(name: str, payload: VoicePatchRequest) -> VoiceProfile:
-        current = reg.get_profile(name)
-        fields = payload.model_fields_set
-        updates: dict[str, object] = {}
-
-        next_published = (
-            bool(payload.published)
-            if "published" in fields and payload.published is not None
-            else current.published
-        )
-        next_deprecated = (
-            bool(payload.deprecated)
-            if "deprecated" in fields and payload.deprecated is not None
-            else current.deprecated
-        )
-
-        non_flag_fields = fields - {"favorite", "published", "deprecated"}
-        if next_published and non_flag_fields:
-            raise VoiceConfigurationError(
-                f"Voice '{current.name}' is published. Unpublish it before editing metadata or presets."
-            )
-        if next_published and next_deprecated:
-            raise VoiceConfigurationError(
-                f"Voice '{current.name}' cannot be both published and deprecated."
-            )
-
-        if "display_name" in fields and payload.display_name is not None:
-            updates["display_name"] = payload.display_name.strip()
-        if "description" in fields and payload.description is not None:
-            updates["description"] = payload.description.strip()
-        if "gender" in fields:
-            updates["gender"] = payload.gender
-        if "language" in fields and payload.language is not None and payload.language.strip():
-            updates["language"] = payload.language.strip()
-        if "tags" in fields and payload.tags is not None:
-            updates["tags"] = _clean_tags(payload.tags)
-        if "favorite" in fields and payload.favorite is not None:
-            updates["favorite"] = bool(payload.favorite)
-        if "sampling_preset" in fields:
-            updates["sampling_preset"] = payload.sampling_preset
-        if "pause_preset" in fields:
-            updates["pause_preset"] = payload.pause_preset
-        if "target_lufs" in fields:
-            updates["target_lufs"] = payload.target_lufs
-        updates["published"] = next_published
-        updates["deprecated"] = next_deprecated
-
-        candidate = current.model_copy(update=updates)
-        if next_published:
-            ready, err = reg.is_ready(candidate)
-            if not ready:
-                raise VoiceConfigurationError(
-                    f"Cannot publish '{current.name}' until it is ready: {err}"
-                )
-        return reg.upsert_profile(candidate)
+        return voice_svc.patch_voice(name, payload)
 
     async def _clip_voice_profile(name: str, payload: VoiceClipRequest) -> VoiceProfile:
-        src_profile = reg.get_profile(name)
-        if src_profile.mode != "clone":
-            raise VoiceConfigurationError(
-                "Audio clipping is only supported for 'clone' voices."
-            )
-        if not src_profile.ref_audio:
-            raise VoiceNotFoundError(f"Source voice '{name}' has no reference audio.")
-        src_path = reg.resolve_ref_audio_path(src_profile.ref_audio, src_profile.name)
-        if not src_path.is_file():
-            raise VoiceNotFoundError("Source reference audio file not found.")
-
-        src_raw = await asyncio.to_thread(src_path.read_bytes)
-        wav_bytes, _dur = await mgr.run_in_worker(
-            trim_audio_to_reference_wav,
-            src_raw,
-            "ref.wav",
-            payload.start_sec,
-            payload.end_sec,
-        )
-
-        target_raw = payload.new_name.strip() if payload.new_name and payload.new_name.strip() else src_profile.name
-        cleaned_target = validate_voice_name(target_raw)
-        is_in_place = cleaned_target.lower() == src_profile.name.lower()
-
-        if is_in_place:
-            if src_profile.published:
-                raise VoiceConfigurationError(
-                    f"Voice '{src_profile.name}' is published. Unpublish it before clipping in-place."
-                )
-            existing: VoiceProfile | None = src_profile
-        else:
-            try:
-                existing = reg.get_profile(cleaned_target)
-            except VoiceNotFoundError:
-                existing = None
-            if existing is not None:
-                if not payload.overwrite:
-                    raise VoiceConfigurationError(
-                        f"Voice '{cleaned_target}' already exists. Choose a different name or pass overwrite=true."
-                    )
-                if existing.published:
-                    raise VoiceConfigurationError(
-                        f"Voice '{cleaned_target}' is published and cannot be overwritten."
-                    )
-
-        fields = payload.model_fields_set
-        final_ref_text: str | None
-        if payload.ref_text is not None and payload.ref_text.strip():
-            final_ref_text = payload.ref_text.strip()
-        elif payload.auto_transcribe:
-            final_ref_text = await eng.transcribe_wav_bytes(
-                wav_bytes, language=src_profile.language
-            )
-        elif is_in_place:
-            final_ref_text = src_profile.ref_text
-        else:
-            final_ref_text = src_profile.ref_text
-
-        rel_path = reg.save_reference_audio(cleaned_target, wav_bytes)
-        base = existing if existing is not None else src_profile
-        updated = base.model_copy(
-            update={
-                "name": cleaned_target,
-                "mode": "clone",
-                "ref_audio": rel_path,
-                "ref_text": final_ref_text,
-                "display_name": (
-                    payload.display_name.strip()
-                    if "display_name" in fields and payload.display_name is not None
-                    else (
-                        src_profile.display_name
-                        if is_in_place
-                        else f"{src_profile.display_name} (Clip)" if src_profile.display_name else cleaned_target
-                    )
-                ),
-                "description": (
-                    payload.description.strip()
-                    if "description" in fields and payload.description is not None
-                    else base.description
-                ),
-                "tags": (
-                    _clean_tags(payload.tags)
-                    if "tags" in fields and payload.tags is not None
-                    else list(base.tags)
-                ),
-                "sampling_preset": (
-                    payload.sampling_preset
-                    if "sampling_preset" in fields
-                    else base.sampling_preset
-                ),
-                "pause_preset": (
-                    payload.pause_preset
-                    if "pause_preset" in fields
-                    else base.pause_preset
-                ),
-                "target_lufs": (
-                    payload.target_lufs
-                    if "target_lufs" in fields
-                    else base.target_lufs
-                ),
-                "published": False,
-                "deprecated": False,
-            }
-        )
-        return reg.upsert_profile(updated)
+        saved, _dur = await voice_svc.clip_voice(name, payload)
+        return saved
 
     async def _duplicate_voice_profile(
         name: str,
         payload: VoiceDuplicateRequest | None = None,
     ) -> VoiceProfile:
         try:
-            src_profile = reg.get_profile(name)
+            return await voice_svc.duplicate_voice(name, payload)
         except VoiceNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-
-        requested_new_name = (
-            payload.new_name.strip()
-            if payload and payload.new_name and payload.new_name.strip()
-            else None
-        )
-        if requested_new_name is not None:
-            try:
-                if reg.voice_exists(requested_new_name):
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Voice '{requested_new_name}' already exists.",
-                    )
-            except VoiceConfigurationError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-                ) from exc
-
-        trimmed_wav_bytes: bytes | None = None
-        resolved_ref_text: str | None = None
-        update_ref_text = False
-        instruct_override: str | None = None
-        update_instruct = False
-
-        if payload is not None:
-            has_start = payload.start_sec is not None
-            has_end = payload.end_sec is not None
-            if has_start != has_end:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Both start_sec and end_sec are required when trimming.",
-                )
-
-            if has_start and has_end:
-                if src_profile.mode != "clone":
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Audio trimming is only supported for 'clone' voices.",
-                    )
-                if not src_profile.ref_audio:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail=f"Source voice '{name}' has no reference audio.",
-                    )
-                src_path = reg.resolve_ref_audio_path(src_profile.ref_audio, src_profile.name)
-                if not src_path.is_file():
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail="Source reference audio file not found.",
-                    )
-                try:
-                    src_raw = await asyncio.to_thread(src_path.read_bytes)
-                    trimmed_wav_bytes, _dur = await mgr.run_in_worker(
-                        trim_audio_to_reference_wav,
-                        src_raw,
-                        "ref.wav",
-                        payload.start_sec,
-                        payload.end_sec,
-                    )
-                except AudioProcessingError as exc:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-                    ) from exc
-
-                if payload.ref_text is not None and payload.ref_text.strip():
-                    resolved_ref_text = payload.ref_text.strip()
-                    update_ref_text = True
-                elif payload.auto_transcribe:
-                    resolved_ref_text = await eng.transcribe_wav_bytes(
-                        trimmed_wav_bytes, language=src_profile.language
-                    )
-                    update_ref_text = True
-                elif payload.ref_text is not None:
-                    resolved_ref_text = None
-                    update_ref_text = True
-            elif payload.ref_text is not None:
-                resolved_ref_text = payload.ref_text
-                update_ref_text = True
-
-            if payload.instruct is not None and src_profile.mode == "custom_voice":
-                instruct_override = payload.instruct
-                update_instruct = True
-
-        try:
-            return reg.duplicate_profile(
-                name,
-                new_name=requested_new_name,
-                ref_audio_bytes=trimmed_wav_bytes,
-                ref_text_override=resolved_ref_text,
-                update_ref_text=update_ref_text,
-                instruct_override=instruct_override,
-                update_instruct=update_instruct,
-            )
-        except VoiceNotFoundError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        except VoiceConfigurationError as exc:
+        except (VoiceConfigurationError, AudioProcessingError) as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     @application.get(

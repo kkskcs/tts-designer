@@ -16,7 +16,13 @@ from tts_designer.audio import (
 )
 from tts_designer.engine import SynthesisCancelledError
 from tts_designer.mcp.context import MCPToolContext, VOICE_NAME_RE
-from tts_designer.schemas import SpeechRequest
+from tts_designer.schemas import (
+    SpeechRequest,
+    VoiceClipRequest,
+    VoiceDuplicateRequest,
+    VoicePatchRequest,
+)
+from tts_designer.voice_service import VoiceService
 from tts_designer.voices import (
     PAUSE_PRESET_HELP,
     SAMPLING_PRESET_HELP,
@@ -38,6 +44,7 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
     mgr = ctx.mgr
     reg = ctx.reg
     eng = ctx.eng
+    voice_svc = VoiceService(reg, mgr, eng, cfg)
 
     @mcp.tool()
     async def list_voices(
@@ -235,11 +242,6 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
             if has_source:
                 if ctx.resolve_generation_audio_fn is None:
                     raise ToolError("Resolving audio from job/history is not configured.")
-                has_start = start_sec is not None
-                has_end = end_sec is not None
-                if has_start != has_end:
-                    raise ToolError("Both start_sec and end_sec are required when trimming.")
-
                 raw_bytes, filename, meta = await asyncio.to_thread(
                     ctx.resolve_generation_audio_fn,
                     source_job_id,
@@ -251,35 +253,25 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                     else str(meta.get("language") or cfg.default_language)
                 )
                 eff_gender = gender if gender is not None else meta.get("gender")
-                if has_start and has_end:
-                    wav_bytes, duration_sec = await mgr.run_in_worker(
-                        trim_audio_to_reference_wav,
-                        raw_bytes,
-                        filename,
-                        float(start_sec),
-                        float(end_sec),
-                    )
-                else:
-                    wav_bytes, duration_sec = await mgr.run_in_worker(
-                        convert_to_reference_wav,
-                        raw_bytes,
-                        filename,
-                    )
-
-                final_ref_text = ref_text.strip() if ref_text and ref_text.strip() else None
-                if not final_ref_text and auto_transcribe:
-                    final_ref_text = await eng.transcribe_wav_bytes(
-                        wav_bytes, language=eff_language
-                    )
-                if not final_ref_text:
-                    final_ref_text = str(meta.get("text") or "").strip() or None
-                if not final_ref_text:
-                    raise ToolError(
-                        "Clone profile requires non-empty 'ref_text' (or enable auto_transcribe)."
-                    )
-                eff_desc = (
-                    description.strip()
-                    or str(meta.get("instructions") or "").strip()
+                eff_desc = description.strip() or str(meta.get("instructions") or "").strip()
+                saved, duration_sec = await voice_svc.save_clone_from_bytes(
+                    name=clean_name,
+                    raw_bytes=raw_bytes,
+                    filename=filename,
+                    display_name=display_name,
+                    gender=eff_gender,
+                    language=eff_language,
+                    ref_text=ref_text,
+                    fallback_ref_text=str(meta.get("text") or "").strip() or None,
+                    description=eff_desc,
+                    tags=tags,
+                    sampling_preset=sampling_preset,
+                    pause_preset=pause_preset,
+                    target_lufs=target_lufs,
+                    start_sec=start_sec,
+                    end_sec=end_sec,
+                    auto_transcribe=auto_transcribe,
+                    overwrite=overwrite,
                 )
             else:
                 clean_instructions = instructions.strip() if instructions else ""
@@ -309,31 +301,21 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
                     save_history=False,
                 )
                 synth = await eng.synthesize(audition_req)
-                wav_bytes, duration_sec = await mgr.run_in_worker(
-                    convert_to_reference_wav, synth.encoded_bytes, "ref.wav"
+                saved, duration_sec = await voice_svc.save_clone_from_bytes(
+                    name=clean_name,
+                    raw_bytes=synth.encoded_bytes,
+                    filename="ref.wav",
+                    display_name=display_name,
+                    gender=eff_gender,
+                    language=eff_language,
+                    ref_text=clean_sample_text,
+                    description=description.strip() or clean_instructions,
+                    tags=tags,
+                    sampling_preset=sampling_preset,
+                    pause_preset=pause_preset,
+                    target_lufs=target_lufs,
+                    overwrite=overwrite,
                 )
-                final_ref_text = clean_sample_text
-                eff_desc = description.strip() or clean_instructions
-
-            rel_path = reg.save_reference_audio(clean_name, wav_bytes)
-            profile = VoiceProfile(
-                name=clean_name,
-                display_name=display_name.strip() or clean_name,
-                mode="clone",
-                gender=eff_gender,
-                language=eff_language,
-                ref_audio=rel_path,
-                ref_text=final_ref_text,
-                description=eff_desc,
-                tags=ctx.clean_tags(tags),
-                sampling_preset=sampling_preset,
-                pause_preset=pause_preset,
-                target_lufs=target_lufs,
-                favorite=existing.favorite if existing is not None else False,
-                published=False,
-                deprecated=False,
-            )
-            saved = reg.upsert_profile(profile)
         except (
             SynthesisCancelledError,
             ValidationError,
@@ -383,70 +365,26 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
         ] = None,
     ) -> dict[str, Any]:
         """Update metadata, tags, presets, favorite, publish, or deprecated state for an existing voice profile."""
+        patch_kwargs: dict[str, Any] = {}
+        for k, val in (
+            ("display_name", display_name),
+            ("description", description),
+            ("gender", gender),
+            ("language", language),
+            ("tags", tags),
+            ("favorite", favorite),
+            ("published", published),
+            ("deprecated", deprecated),
+            ("sampling_preset", sampling_preset),
+            ("pause_preset", pause_preset),
+            ("target_lufs", target_lufs),
+        ):
+            if val is not None:
+                patch_kwargs[k] = val
         try:
-            current = reg.get_profile(name)
-        except VoiceNotFoundError as exc:
-            raise ToolError(str(exc)) from exc
-
-        next_published = bool(published) if published is not None else current.published
-        next_deprecated = bool(deprecated) if deprecated is not None else current.deprecated
-        has_non_flag_edits = any(
-            val is not None
-            for val in (
-                display_name,
-                description,
-                gender,
-                language,
-                tags,
-                sampling_preset,
-                pause_preset,
-                target_lufs,
-            )
-        )
-        if next_published and has_non_flag_edits:
-            raise ToolError(
-                f"Voice '{current.name}' is published. Unpublish it (published=False) before editing metadata or presets."
-            )
-        if next_published and next_deprecated:
-            raise ToolError(
-                f"Voice '{current.name}' cannot be both published and deprecated."
-            )
-
-        updates: dict[str, Any] = {
-            "published": next_published,
-            "deprecated": next_deprecated,
-        }
-        if display_name is not None:
-            updates["display_name"] = display_name.strip()
-        if description is not None:
-            updates["description"] = description.strip()
-        if gender is not None:
-            updates["gender"] = gender
-        if language is not None and language.strip():
-            updates["language"] = language.strip()
-        if tags is not None:
-            updates["tags"] = ctx.clean_tags(tags)
-        if favorite is not None:
-            updates["favorite"] = bool(favorite)
-        if sampling_preset is not None:
-            updates["sampling_preset"] = sampling_preset
-        if pause_preset is not None:
-            updates["pause_preset"] = pause_preset
-        if target_lufs is not None:
-            if not (-36.0 <= float(target_lufs) <= -6.0):
-                raise ToolError("target_lufs must be between -36.0 and -6.0.")
-            updates["target_lufs"] = float(target_lufs)
-
-        candidate = current.model_copy(update=updates)
-        try:
-            if next_published:
-                ready, err = reg.is_ready(candidate)
-                if not ready:
-                    raise VoiceConfigurationError(
-                        f"Cannot publish '{current.name}' until it is ready: {err}"
-                    )
-            saved = reg.upsert_profile(candidate)
-        except VoiceConfigurationError as exc:
+            patch_req = VoicePatchRequest(**patch_kwargs)
+            saved = voice_svc.patch_voice(name, patch_req)
+        except (ValidationError, VoiceNotFoundError, VoiceConfigurationError) as exc:
             raise ToolError(str(exc)) from exc
 
         is_ready, _err = reg.is_ready(saved)
@@ -507,78 +445,25 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
     ) -> dict[str, Any]:
         """Duplicate an existing voice profile with optional reference trimming and preset overrides."""
         try:
-            src_profile = reg.get_profile(source_name)
-        except VoiceNotFoundError as exc:
-            raise ToolError(str(exc)) from exc
-
-        has_start = start_sec is not None
-        has_end = end_sec is not None
-        if has_start != has_end:
-            raise ToolError("Both start_sec and end_sec are required when trimming.")
-
-        trimmed_wav_bytes: bytes | None = None
-        resolved_ref_text: str | None = None
-        update_ref_text = False
-        try:
-            if has_start and has_end:
-                if src_profile.mode != "clone":
-                    raise VoiceConfigurationError(
-                        "Audio trimming is only supported for 'clone' voices."
-                    )
-                if not src_profile.ref_audio:
-                    raise VoiceNotFoundError(
-                        f"Source voice '{source_name}' has no reference audio."
-                    )
-                src_path = reg.resolve_ref_audio_path(
-                    src_profile.ref_audio, src_profile.name
-                )
-                if not src_path.is_file():
-                    raise VoiceNotFoundError("Source reference audio file not found.")
-                src_raw = await asyncio.to_thread(src_path.read_bytes)
-                trimmed_wav_bytes, _dur = await mgr.run_in_worker(
-                    trim_audio_to_reference_wav,
-                    src_raw,
-                    "ref.wav",
-                    float(start_sec),
-                    float(end_sec),
-                )
-                if ref_text is not None and ref_text.strip():
-                    resolved_ref_text = ref_text.strip()
-                    update_ref_text = True
-                elif auto_transcribe:
-                    resolved_ref_text = await eng.transcribe_wav_bytes(
-                        trimmed_wav_bytes, language=src_profile.language
-                    )
-                    update_ref_text = True
-            elif ref_text is not None:
-                resolved_ref_text = ref_text.strip() or None
-                update_ref_text = True
-
-            duplicated = reg.duplicate_profile(
-                source_name,
-                new_name=new_name.strip() if new_name and new_name.strip() else None,
-                ref_audio_bytes=trimmed_wav_bytes,
-                ref_text_override=resolved_ref_text,
-                update_ref_text=update_ref_text,
+            dup_req = VoiceDuplicateRequest(
+                new_name=new_name,
+                start_sec=start_sec,
+                end_sec=end_sec,
+                ref_text=ref_text,
+                auto_transcribe=auto_transcribe,
             )
-            override_updates: dict[str, Any] = {}
-            if display_name is not None:
-                override_updates["display_name"] = display_name.strip()
-            if description is not None:
-                override_updates["description"] = description.strip()
-            if tags is not None:
-                override_updates["tags"] = ctx.clean_tags(tags)
-            if sampling_preset is not None:
-                override_updates["sampling_preset"] = sampling_preset
-            if pause_preset is not None:
-                override_updates["pause_preset"] = pause_preset
-            if target_lufs is not None:
-                override_updates["target_lufs"] = float(target_lufs)
-            if override_updates:
-                duplicated = reg.upsert_profile(
-                    duplicated.model_copy(update=override_updates)
-                )
+            duplicated = await voice_svc.duplicate_voice(
+                source_name,
+                dup_req,
+                display_name=display_name,
+                description=description,
+                tags=tags,
+                sampling_preset=sampling_preset,
+                pause_preset=pause_preset,
+                target_lufs=target_lufs,
+            )
         except (
+            ValidationError,
             VoiceNotFoundError,
             VoiceConfigurationError,
             AudioProcessingError,
@@ -631,109 +516,29 @@ def register_voice_tools(mcp: MCPServer, ctx: MCPToolContext) -> None:
         overwrite: bool = False,
     ) -> dict[str, Any]:
         """Clip a clone voice's reference audio to [start_sec, end_sec] in-place or into a new profile."""
+        clip_kwargs: dict[str, Any] = {
+            "start_sec": start_sec,
+            "end_sec": end_sec,
+            "new_name": new_name,
+            "ref_text": ref_text,
+            "auto_transcribe": auto_transcribe,
+            "overwrite": overwrite,
+        }
+        for k, val in (
+            ("display_name", display_name),
+            ("description", description),
+            ("tags", tags),
+            ("sampling_preset", sampling_preset),
+            ("pause_preset", pause_preset),
+            ("target_lufs", target_lufs),
+        ):
+            if val is not None:
+                clip_kwargs[k] = val
         try:
-            src_profile = reg.get_profile(source_name)
-            if src_profile.mode != "clone":
-                raise VoiceConfigurationError(
-                    "Audio clipping is only supported for 'clone' voices."
-                )
-            if not src_profile.ref_audio:
-                raise VoiceNotFoundError(
-                    f"Source voice '{source_name}' has no reference audio."
-                )
-            src_path = reg.resolve_ref_audio_path(src_profile.ref_audio, src_profile.name)
-            if not src_path.is_file():
-                raise VoiceNotFoundError("Source reference audio file not found.")
-
-            src_raw = await asyncio.to_thread(src_path.read_bytes)
-            wav_bytes, duration_sec = await mgr.run_in_worker(
-                trim_audio_to_reference_wav,
-                src_raw,
-                "ref.wav",
-                float(start_sec),
-                float(end_sec),
-            )
-            target_raw = (
-                new_name.strip() if new_name and new_name.strip() else src_profile.name
-            )
-            cleaned_target = validate_voice_name(target_raw)
-            is_in_place = cleaned_target.lower() == src_profile.name.lower()
-            if is_in_place:
-                if src_profile.published:
-                    raise VoiceConfigurationError(
-                        f"Voice '{src_profile.name}' is published. Unpublish it before clipping in-place."
-                    )
-                existing: VoiceProfile | None = src_profile
-            else:
-                try:
-                    existing = reg.get_profile(cleaned_target)
-                except VoiceNotFoundError:
-                    existing = None
-                if existing is not None:
-                    if not overwrite:
-                        raise VoiceConfigurationError(
-                            f"Voice '{cleaned_target}' already exists. Choose a different name or pass overwrite=True."
-                        )
-                    if existing.published:
-                        raise VoiceConfigurationError(
-                            f"Voice '{cleaned_target}' is published and cannot be overwritten."
-                        )
-
-            if ref_text is not None and ref_text.strip():
-                final_ref_text = ref_text.strip()
-            elif auto_transcribe:
-                final_ref_text = await eng.transcribe_wav_bytes(
-                    wav_bytes, language=src_profile.language
-                )
-            else:
-                final_ref_text = src_profile.ref_text
-
-            rel_path = reg.save_reference_audio(cleaned_target, wav_bytes)
-            base = existing if existing is not None else src_profile
-            updated = base.model_copy(
-                update={
-                    "name": cleaned_target,
-                    "mode": "clone",
-                    "ref_audio": rel_path,
-                    "ref_text": final_ref_text,
-                    "display_name": (
-                        display_name.strip()
-                        if display_name is not None
-                        else (
-                            src_profile.display_name
-                            if is_in_place
-                            else (
-                                f"{src_profile.display_name} (Clip)"
-                                if src_profile.display_name
-                                else cleaned_target
-                            )
-                        )
-                    ),
-                    "description": (
-                        description.strip()
-                        if description is not None
-                        else base.description
-                    ),
-                    "tags": ctx.clean_tags(tags) if tags is not None else list(base.tags),
-                    "sampling_preset": (
-                        sampling_preset
-                        if sampling_preset is not None
-                        else base.sampling_preset
-                    ),
-                    "pause_preset": (
-                        pause_preset if pause_preset is not None else base.pause_preset
-                    ),
-                    "target_lufs": (
-                        float(target_lufs)
-                        if target_lufs is not None
-                        else base.target_lufs
-                    ),
-                    "published": False,
-                    "deprecated": False,
-                }
-            )
-            saved = reg.upsert_profile(updated)
+            clip_req = VoiceClipRequest(**clip_kwargs)
+            saved, duration_sec = await voice_svc.clip_voice(source_name, clip_req)
         except (
+            ValidationError,
             VoiceNotFoundError,
             VoiceConfigurationError,
             AudioProcessingError,
