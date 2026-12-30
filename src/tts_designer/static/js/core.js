@@ -2,7 +2,47 @@
 
 import { ICONS, state } from "./state.js";
 import { el } from "./dom.js";
-import { updateBrowserStorageBadge } from "./studio.js";
+
+let _tabSwitcher = null;
+
+export function registerTabSwitcher(fn) {
+  _tabSwitcher = typeof fn === "function" ? fn : null;
+}
+
+export function navigateToTab(tabName, opts) {
+  if (_tabSwitcher) _tabSwitcher(tabName, opts);
+}
+
+export function getAppStorageKeys() {
+  const keys = [];
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (
+        k &&
+        (k === "color-scheme" ||
+          (k.startsWith("tts-designer:") &&
+            !k.startsWith("tts-designer:locale-cache:")))
+      ) {
+        keys.push(k);
+      }
+    }
+  } catch (_) {}
+  return keys;
+}
+
+export function updateBrowserStorageBadge() {
+  const keys = getAppStorageKeys();
+  const count = keys.length;
+  if (el.browserStorageBadge) {
+    el.browserStorageBadge.textContent =
+      count > 0 ? tr("browserPrefs.count", { count }) : tr("browserPrefs.empty");
+    el.browserStorageBadge.className = count > 0 ? "mono-badge badge-ok" : "mono-badge";
+  }
+  if (el.btnResetLocalStorage) {
+    el.btnResetLocalStorage.disabled = count === 0;
+  }
+}
 
 export function tr(key, vars) {
   return window.t ? window.t(key, vars) : key;

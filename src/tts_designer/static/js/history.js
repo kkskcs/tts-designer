@@ -2,10 +2,9 @@
 
 import { ICONS, state } from "./state.js";
 import { el } from "./dom.js";
-import { apiFetch, appUrl, confirmDestructiveAction, formatHistoryTime, getSourceLabel, setIconButton, showToast, tr } from "./core.js";
+import { apiFetch, appUrl, confirmDestructiveAction, formatHistoryTime, getSourceLabel, navigateToTab, setIconButton, showToast, tr } from "./core.js";
 import { openVoiceDialogFromHistory, renderVoiceSelect, stopReferenceAudio, syncSelectedVoiceCards } from "./voices.js";
 import { buildSimilarityBadge, renderPresetChips, renderResultMeta, renderWordTokens, saveStudioPrefs, setPlaygroundMode, syncInstructionsAvailability } from "./studio.js";
-import { switchTab } from "./main.js";
 
 export function isHistoryAudioReady(item) {
   return (item?.status || "done") === "done" && Boolean(item?.audio_url);
@@ -584,7 +583,7 @@ export function renderHistoryTab() {
       });
       btnRetest.addEventListener("click", () => {
         loadHistoryIntoPlayground(item);
-        switchTab("studio");
+        navigateToTab("studio");
       });
       actions.appendChild(btnRetest);
 
@@ -669,7 +668,7 @@ export function _bindHistoryDetailControls() {
       const item = _historyDetailItem;
       dialog.close();
       loadHistoryIntoPlayground(item);
-      switchTab("studio");
+      navigateToTab("studio");
     });
   }
   if (btnClone) {

@@ -2,41 +2,12 @@
 
 import { CLONE_SIMILARITY_WARN_THRESHOLD, CLONE_STABILITY_PRESETS, PAUSE_PRESETS, STUDIO_PREFS_KEY, state } from "./state.js";
 import { el } from "./dom.js";
-import { apiFetch, appUrl, confirmDestructiveAction, getLangShortCode, setIconButton, showToast, tr } from "./core.js";
+import { apiFetch, appUrl, confirmDestructiveAction, getAppStorageKeys, getLangShortCode, setIconButton, showToast, tr, updateBrowserStorageBadge } from "./core.js";
 import { clearActiveJobSession, loadActiveJobSession, refreshActivity, refreshHealth, renderProgressChunks, renderProgressPanel, saveActiveJobSession, scheduleNextPoll, stopChunkPreview, syncGenerateButtonState } from "./jobs.js";
 import { renderVoiceSelect, renderVoicesList, stopReferenceAudio, syncSelectedVoiceCards } from "./voices.js";
 import { loadHistory, renderHistoryList } from "./history.js";
 
-export function getAppStorageKeys() {
-  const keys = [];
-  try {
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const k = localStorage.key(i);
-      if (
-        k &&
-        (k === "color-scheme" ||
-          (k.startsWith("tts-designer:") &&
-            !k.startsWith("tts-designer:locale-cache:")))
-      ) {
-        keys.push(k);
-      }
-    }
-  } catch (_) {}
-  return keys;
-}
-
-export function updateBrowserStorageBadge() {
-  const keys = getAppStorageKeys();
-  const count = keys.length;
-  if (el.browserStorageBadge) {
-    el.browserStorageBadge.textContent =
-      count > 0 ? tr("browserPrefs.count", { count }) : tr("browserPrefs.empty");
-    el.browserStorageBadge.className = count > 0 ? "mono-badge badge-ok" : "mono-badge";
-  }
-  if (el.btnResetLocalStorage) {
-    el.btnResetLocalStorage.disabled = count === 0;
-  }
-}
+export { getAppStorageKeys, updateBrowserStorageBadge };
 
 export function saveStudioPrefs() {
   try {

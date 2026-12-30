@@ -2,11 +2,11 @@
 
 import { TAB_PATHS, state } from "./state.js";
 import { el } from "./dom.js";
-import { apiFetch, appUrl, getRelativeAppPath, setupDialogFallbacks, setupGlobalTooltips, setupThemeToggle, showToast, tr } from "./core.js";
+import { apiFetch, appUrl, getRelativeAppPath, registerTabSwitcher, setupDialogFallbacks, setupGlobalTooltips, setupThemeToggle, showToast, tr, updateBrowserStorageBadge } from "./core.js";
 import { cancelJobById, loadLiveJobs, refreshActivity, refreshHealth, renderProgressChunks, stopChunkPreview, syncGenerateButtonState } from "./jobs.js";
 import { setupInlineTrimmer } from "./trimmer.js";
 import { exportVoiceProfile, handleAutoTranscribe, handleAvatarFileSelection, handleSaveVoice, importVoiceArchive, loadVoices, openDeleteDialog, openDuplicateVoiceDialog, openSaveAsCloneDialog, openVoiceDialog, renderDynamicFilterPopovers, renderVoiceSelect, renderVoicesList, resetFilters, resetPendingAvatar, setPendingRefBlob, setupDuplicateDialog, setupSaveCloneDialog, stopMicRecording, stopReferenceAudio, syncSelectedVoiceCards, syncVoiceModeSections, toggleDeprecateVoice, toggleMicRecording, togglePublishVoice, updateAvatarPreview } from "./voices.js";
-import { fillPresetFormFromCurrent, handleGenerateSubmit, handleSavePreset, loadPresets, loadStudioPrefs, openPresetsDialog, renderPresetChips, resetBrowserLocalStorage, resetPresetForm, resumeActiveJobIfAny, saveStudioPrefs, setPlaygroundMode, setResultDrawerOpen, startSyncLoop, stopSyncLoop, syncInstructionsAvailability, syncLogPanel, syncPlaygroundClonePresetHint, syncPlaygroundLufsHint, syncPlaygroundPausePresetHint, syncStudioPanels, updateActiveWord, updateBrowserStorageBadge } from "./studio.js";
+import { fillPresetFormFromCurrent, handleGenerateSubmit, handleSavePreset, loadPresets, loadStudioPrefs, openPresetsDialog, renderPresetChips, resetBrowserLocalStorage, resetPresetForm, resumeActiveJobIfAny, saveStudioPrefs, setPlaygroundMode, setResultDrawerOpen, startSyncLoop, stopSyncLoop, syncInstructionsAvailability, syncLogPanel, syncPlaygroundClonePresetHint, syncPlaygroundLufsHint, syncPlaygroundPausePresetHint, syncStudioPanels, updateActiveWord } from "./studio.js";
 import { clearAllHistory, clearHistoryTab, closeHistoryTabPlayer, loadHistory, loadHistoryTab, renderHistoryList, renderHistoryTab, syncHistoryVoiceOptions } from "./history.js";
 import { applyCloneStabilityPreset, applyPausePreset, applyRuntimeSettingsData, handleResetChunking, handleResetCloneStability, handleResetPostprocess, handleSaveRuntimeSettings, handleSaveSynthSettings, loadCatalogPreview, loadRuntimeSettings, renderApiSnippets, renderApiVoiceSelect, saveModelCacheDir, switchDataRoot, syncChunkingInputsState, syncClonePresetSelect, syncLoudnessInputsState, syncLufsPresetSelect, syncPausePresetSelect } from "./settings.js";
 
@@ -129,6 +129,7 @@ export async function initI18nUI() {
 }
 
 export async function init() {
+  registerTabSwitcher(switchTab);
   switchTab(tabFromLocation(), { push: false });
   const voicesReq = apiFetch("v1/voices?all=true&deprecated=all");
   const settingsReq = apiFetch("admin/settings");

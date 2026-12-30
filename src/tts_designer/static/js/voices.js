@@ -2,13 +2,12 @@
 
 import { VOICE_ID_RE, state } from "./state.js";
 import { el } from "./dom.js";
-import { apiFetch, appUrl, confirmDestructiveAction, getGenderLabel, getModeLabel, setIconButton, showToast, tr } from "./core.js";
+import { apiFetch, appUrl, confirmDestructiveAction, getGenderLabel, getModeLabel, navigateToTab, setIconButton, showToast, tr } from "./core.js";
 import { refreshHealth } from "./jobs.js";
 import { bindWaveformHandles, decodeAudioPeaks, drawDupWaveform, drawScWaveform, updateDupRangeBadge, updateScRangeBadge } from "./trimmer.js";
 import { renderPresetChips, saveStudioPrefs, setPlaygroundMode, syncInstructionsAvailability } from "./studio.js";
 import { selectHistoryItem, syncHistoryVoiceOptions } from "./history.js";
 import { loadCatalogPreview, renderApiSnippets, renderApiVoiceSelect, syncLoudnessInputsState } from "./settings.js";
-import { switchTab } from "./main.js";
 
 export async function loadVoices({ prefetched = null } = {}) {
   try {
@@ -898,7 +897,7 @@ export function renderVoicesList() {
       ev.stopPropagation();
       el.apiVoiceSelect.value = v.name;
       renderApiSnippets();
-      switchTab("api");
+      navigateToTab("api");
     });
     actions.appendChild(btnApi);
 

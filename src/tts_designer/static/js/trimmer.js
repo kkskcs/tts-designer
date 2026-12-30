@@ -269,27 +269,43 @@ export function bindWaveformHandles({
   canvas.addEventListener("lostpointercapture", endDrag);
 }
 
-export function drawTrimWaveform() {
-  renderWaveformCanvas(el.vfTrimWaveform, {
-    peaks: state.trimPeaks,
-    duration: state.trimDuration,
-    start: Number(el.vfTrimStart.value) || 0,
-    end: Number(el.vfTrimEnd.value) || 0,
-    currentTime: el.vfRefPreview.currentTime,
-    isPlaying: !el.vfRefPreview.paused,
-    activeHandle: state.trimActiveHandle,
+function drawBoundWaveform(canvas, audioEl, startInput, endInput, peaks, duration, activeHandle) {
+  renderWaveformCanvas(canvas, {
+    peaks,
+    duration,
+    start: Number(startInput.value) || 0,
+    end: Number(endInput.value) || 0,
+    currentTime: audioEl.currentTime,
+    isPlaying: !audioEl.paused,
+    activeHandle,
   });
 }
 
-export function updateTrimRangeBadge() {
-  const s = Math.max(0, Number(el.vfTrimStart.value) || 0);
-  const e = Math.max(0, Number(el.vfTrimEnd.value) || 0);
+function updateBoundRangeBadge(startInput, endInput, badgeEl, drawFn) {
+  const s = Math.max(0, Number(startInput.value) || 0);
+  const e = Math.max(0, Number(endInput.value) || 0);
   const span = Math.max(0, e - s);
   const hint = span >= 7.0 && span <= 12.0 ? tr("trim.optimal") : "";
-  el.vfTrimDuration.textContent = `${span.toFixed(1)}s${hint}`;
-  el.vfTrimDuration.className =
+  badgeEl.textContent = `${span.toFixed(1)}s${hint}`;
+  badgeEl.className =
     span >= 0.5 && span <= 60.0 ? "mono-badge badge-ok" : "mono-badge badge-err";
-  drawTrimWaveform();
+  drawFn();
+}
+
+export function drawTrimWaveform() {
+  drawBoundWaveform(
+    el.vfTrimWaveform,
+    el.vfRefPreview,
+    el.vfTrimStart,
+    el.vfTrimEnd,
+    state.trimPeaks,
+    state.trimDuration,
+    state.trimActiveHandle
+  );
+}
+
+export function updateTrimRangeBadge() {
+  updateBoundRangeBadge(el.vfTrimStart, el.vfTrimEnd, el.vfTrimDuration, drawTrimWaveform);
 }
 
 export async function loadTrimAudioBlob(blob) {
@@ -382,47 +398,33 @@ export function setupInlineTrimmer() {
 /* ---------- Dedicated Duplicate Voice Modal (#duplicate-dialog) ---------- */
 
 export function drawDupWaveform() {
-  renderWaveformCanvas(el.dupTrimWaveform, {
-    peaks: state.dupPeaks,
-    duration: state.dupDuration,
-    start: Number(el.dupTrimStart.value) || 0,
-    end: Number(el.dupTrimEnd.value) || 0,
-    currentTime: el.dupRefPreview.currentTime,
-    isPlaying: !el.dupRefPreview.paused,
-    activeHandle: state.dupActiveHandle,
-  });
+  drawBoundWaveform(
+    el.dupTrimWaveform,
+    el.dupRefPreview,
+    el.dupTrimStart,
+    el.dupTrimEnd,
+    state.dupPeaks,
+    state.dupDuration,
+    state.dupActiveHandle
+  );
 }
 
 export function updateDupRangeBadge() {
-  const s = Math.max(0, Number(el.dupTrimStart.value) || 0);
-  const e = Math.max(0, Number(el.dupTrimEnd.value) || 0);
-  const span = Math.max(0, e - s);
-  const hint = span >= 7.0 && span <= 12.0 ? tr("trim.optimal") : "";
-  el.dupTrimDuration.textContent = `${span.toFixed(1)}s${hint}`;
-  el.dupTrimDuration.className =
-    span >= 0.5 && span <= 60.0 ? "mono-badge badge-ok" : "mono-badge badge-err";
-  drawDupWaveform();
+  updateBoundRangeBadge(el.dupTrimStart, el.dupTrimEnd, el.dupTrimDuration, drawDupWaveform);
 }
 
 export function drawScWaveform() {
-  renderWaveformCanvas(el.scTrimWaveform, {
-    peaks: state.scPeaks,
-    duration: state.scDuration,
-    start: Number(el.scTrimStart.value) || 0,
-    end: Number(el.scTrimEnd.value) || 0,
-    currentTime: el.scRefPreview.currentTime,
-    isPlaying: !el.scRefPreview.paused,
-    activeHandle: state.scActiveHandle,
-  });
+  drawBoundWaveform(
+    el.scTrimWaveform,
+    el.scRefPreview,
+    el.scTrimStart,
+    el.scTrimEnd,
+    state.scPeaks,
+    state.scDuration,
+    state.scActiveHandle
+  );
 }
 
 export function updateScRangeBadge() {
-  const s = Math.max(0, Number(el.scTrimStart.value) || 0);
-  const e = Math.max(0, Number(el.scTrimEnd.value) || 0);
-  const span = Math.max(0, e - s);
-  const hint = span >= 7.0 && span <= 12.0 ? tr("trim.optimal") : "";
-  el.scTrimDuration.textContent = `${span.toFixed(1)}s${hint}`;
-  el.scTrimDuration.className =
-    span >= 0.5 && span <= 60.0 ? "mono-badge badge-ok" : "mono-badge badge-err";
-  drawScWaveform();
+  updateBoundRangeBadge(el.scTrimStart, el.scTrimEnd, el.scTrimDuration, drawScWaveform);
 }
