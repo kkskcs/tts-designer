@@ -574,7 +574,9 @@
     flex-wrap: wrap;
   }
 
-  .pagination-bar .btn-icon {
+  .pagination-bar .btn-icon,
+  .history-actions-cell .btn-icon,
+  .history-item-actions .btn-icon {
     width: 38px;
     height: 38px;
     min-width: 38px;
@@ -583,11 +585,17 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  .brand-dot.is-ok,
+  .progress-chunk.is-running,
+  .toast,
+  .popover-menu,
+  .filter-popover {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .progress-spinner,
+  .btn.is-loading::after {
+    animation-duration: 2.4s !important;
   }
 }

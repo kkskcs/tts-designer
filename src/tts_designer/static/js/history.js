@@ -2,7 +2,7 @@
 
 import { ICONS, state } from "./state.js";
 import { el } from "./dom.js";
-import { apiFetch, appUrl, formatHistoryTime, getSourceLabel, setIconButton, showToast, tr } from "./core.js";
+import { apiFetch, appUrl, confirmDestructiveAction, formatHistoryTime, getSourceLabel, setIconButton, showToast, tr } from "./core.js";
 import { openVoiceDialogFromHistory, renderVoiceSelect, stopReferenceAudio, syncSelectedVoiceCards } from "./voices.js";
 import { buildSimilarityBadge, renderPresetChips, renderResultMeta, renderWordTokens, saveStudioPrefs, setPlaygroundMode, syncInstructionsAvailability } from "./studio.js";
 import { switchTab } from "./main.js";
@@ -20,6 +20,90 @@ export function buildHistoryStatusBadge(status) {
     return { text: tr("historyTab.statusCancelled"), className: "history-status-cancelled" };
   }
   return { text: tr("historyTab.statusDone"), className: "" };
+}
+
+let _historyRowMenuBound = false;
+
+function _bindHistoryRowMenu() {
+  if (_historyRowMenuBound) return;
+  _historyRowMenuBound = true;
+
+  el.btnHistMenuClone?.addEventListener("click", () => {
+    const target = state.historyMenuTarget;
+    el.historyRowMenu?.hidePopover();
+    if (target?.item && isHistoryAudioReady(target.item)) {
+      openVoiceDialogFromHistory(target.item);
+    }
+  });
+  el.btnHistMenuDownload?.addEventListener("click", () => {
+    el.historyRowMenu?.hidePopover();
+  });
+  el.btnHistMenuTimings?.addEventListener("click", () => {
+    const target = state.historyMenuTarget;
+    el.historyRowMenu?.hidePopover();
+    if (target?.item && isHistoryAudioReady(target.item) && target.item.has_timings) {
+      downloadHistoryTimings(target.item);
+    }
+  });
+  el.btnHistMenuDelete?.addEventListener("click", () => {
+    const target = state.historyMenuTarget;
+    el.historyRowMenu?.hidePopover();
+    if (!target?.item) return;
+    if (target.scope === "tab") {
+      deleteHistoryTabItem(target.item.id);
+    } else {
+      deleteHistoryItem(target.item.id);
+    }
+  });
+}
+
+export function openHistoryRowMenu(item, anchorBtn, { scope = "studio" } = {}) {
+  const menu = el.historyRowMenu;
+  if (!menu || !item || !anchorBtn) return;
+  _bindHistoryRowMenu();
+
+  if (
+    menu.matches(":popover-open") &&
+    state.historyMenuTarget?.item?.id === item.id &&
+    state.historyMenuTarget?.scope === scope
+  ) {
+    menu.hidePopover();
+    return;
+  }
+
+  state.historyMenuTarget = { item, scope };
+  const ready = isHistoryAudioReady(item);
+
+  if (el.btnHistMenuClone) {
+    el.btnHistMenuClone.disabled = !ready;
+  }
+  if (el.btnHistMenuDownload) {
+    if (ready) {
+      el.btnHistMenuDownload.hidden = false;
+      el.btnHistMenuDownload.href = appUrl(item.audio_url);
+      el.btnHistMenuDownload.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
+    } else {
+      el.btnHistMenuDownload.hidden = true;
+      el.btnHistMenuDownload.removeAttribute("href");
+    }
+  }
+  if (el.btnHistMenuTimings) {
+    el.btnHistMenuTimings.disabled = !(ready && item.has_timings);
+  }
+
+  menu.showPopover();
+  const rect = anchorBtn.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const top =
+    rect.bottom + 6 + menuRect.height > window.innerHeight - 12
+      ? Math.max(8, rect.top - menuRect.height - 6)
+      : rect.bottom + 6;
+  const left = Math.max(
+    8,
+    Math.min(window.innerWidth - menuRect.width - 8, rect.right - menuRect.width)
+  );
+  menu.style.top = `${Math.round(top)}px`;
+  menu.style.left = `${Math.round(left)}px`;
 }
 
 export async function loadHistory({ prefetched = null } = {}) {
@@ -171,6 +255,12 @@ export async function deleteHistoryItem(itemId) {
 
 export async function clearAllHistory() {
   if (!state.history.length) return;
+  const confirmed = await confirmDestructiveAction({
+    title: tr("confirm.clearHistoryTitle"),
+    message: tr("confirm.clearHistory"),
+    confirmLabel: tr("common.delete"),
+  });
+  if (!confirmed) return;
   try {
     await apiFetch("admin/history?source=studio", { method: "DELETE" });
     state.activeHistoryId = null;
@@ -266,6 +356,14 @@ export async function clearHistoryTab() {
   const src = state.historyTab.source;
   const count = src ? Number(state.historyTab.counts[src] || 0) : Number(state.historyTab.counts.total || 0);
   if (count <= 0) return;
+  const confirmed = await confirmDestructiveAction({
+    title: tr("confirm.clearHistoryTitle"),
+    message: src
+      ? tr("confirm.clearHistorySource", { source: getSourceLabel(src) })
+      : tr("confirm.clearHistoryAll"),
+    confirmLabel: tr("common.delete"),
+  });
+  if (!confirmed) return;
   try {
     const query = src ? `?source=${encodeURIComponent(src)}` : "";
     await apiFetch(`admin/history${query}`, { method: "DELETE" });
@@ -490,54 +588,17 @@ export function renderHistoryTab() {
       });
       actions.appendChild(btnRetest);
 
-      const btnPin = document.createElement("button");
-      btnPin.type = "button";
-      setIconButton(btnPin, "userPlus", tr("result.saveAsClone"), {
+      const btnMore = document.createElement("button");
+      btnMore.type = "button";
+      setIconButton(btnMore, "moreVertical", tr("history.moreActions"), {
         className: "btn btn-secondary btn-icon",
       });
-      btnPin.disabled = !ready;
-      btnPin.addEventListener("click", () => {
-        if (ready) openVoiceDialogFromHistory(item);
+      btnMore.setAttribute("aria-haspopup", "menu");
+      btnMore.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openHistoryRowMenu(item, btnMore, { scope: "tab" });
       });
-      actions.appendChild(btnPin);
-
-      if (ready) {
-        const linkDownload = document.createElement("a");
-        linkDownload.className = "btn btn-secondary btn-icon";
-        linkDownload.href = appUrl(item.audio_url);
-        linkDownload.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
-        linkDownload.innerHTML = ICONS.fileAudio;
-        linkDownload.dataset.tooltip = tr("result.downloadAudio");
-        linkDownload.setAttribute("aria-label", tr("result.downloadAudio"));
-        actions.appendChild(linkDownload);
-      } else {
-        const btnDownloadDisabled = document.createElement("button");
-        btnDownloadDisabled.type = "button";
-        setIconButton(btnDownloadDisabled, "fileAudio", tr("result.downloadAudio"), {
-          className: "btn btn-secondary btn-icon",
-        });
-        btnDownloadDisabled.disabled = true;
-        actions.appendChild(btnDownloadDisabled);
-      }
-
-      const btnDownTimings = document.createElement("button");
-      btnDownTimings.type = "button";
-      setIconButton(btnDownTimings, "fileJson", tr("result.downloadTimings"), {
-        className: "btn btn-secondary btn-icon",
-      });
-      btnDownTimings.disabled = !(ready && item.has_timings);
-      btnDownTimings.addEventListener("click", () => {
-        if (ready && item.has_timings) downloadHistoryTimings(item);
-      });
-      actions.appendChild(btnDownTimings);
-
-      const btnDel = document.createElement("button");
-      btnDel.type = "button";
-      setIconButton(btnDel, "trash", tr("history.delete"), {
-        className: "btn btn-secondary btn-icon",
-      });
-      btnDel.addEventListener("click", () => deleteHistoryTabItem(item.id));
-      actions.appendChild(btnDel);
+      actions.appendChild(btnMore);
 
       tdActions.appendChild(actions);
       row.appendChild(tdActions);
@@ -979,55 +1040,18 @@ export function renderHistoryList() {
     btnRetest.addEventListener("click", () => loadHistoryIntoPlayground(item));
     actions.appendChild(btnRetest);
 
-    const btnPin = document.createElement("button");
-    btnPin.type = "button";
-    setIconButton(btnPin, "userPlus", tr("result.saveAsClone"), {
-      className: "btn btn-secondary btn-icon",
-    });
-    btnPin.disabled = !ready;
-    btnPin.addEventListener("click", () => {
-      if (ready) openVoiceDialogFromHistory(item);
-    });
-    actions.appendChild(btnPin);
-
-    if (ready) {
-      const linkDownload = document.createElement("a");
-      linkDownload.className = "btn btn-secondary btn-icon";
-      linkDownload.href = appUrl(item.audio_url);
-      linkDownload.download = `tts-${item.voice}-${item.id}.${item.response_format || "mp3"}`;
-      linkDownload.innerHTML = ICONS.fileAudio;
-      linkDownload.dataset.tooltip = tr("result.downloadAudio");
-      linkDownload.setAttribute("aria-label", tr("result.downloadAudio"));
-      actions.appendChild(linkDownload);
-    } else {
-      const btnDownloadDisabled = document.createElement("button");
-      btnDownloadDisabled.type = "button";
-      setIconButton(btnDownloadDisabled, "fileAudio", tr("result.downloadAudio"), {
-        className: "btn btn-secondary btn-icon",
-      });
-      btnDownloadDisabled.disabled = true;
-      actions.appendChild(btnDownloadDisabled);
-    }
-
-    const btnDownTimings = document.createElement("button");
-    btnDownTimings.type = "button";
-    setIconButton(btnDownTimings, "fileJson", tr("result.downloadTimings"), {
-      className: "btn btn-secondary btn-icon",
-    });
-    btnDownTimings.disabled = !(ready && item.has_timings);
-    btnDownTimings.addEventListener("click", () => {
-      if (ready && item.has_timings) downloadHistoryTimings(item);
-    });
-    actions.appendChild(btnDownTimings);
-
-    const btnDel = document.createElement("button");
-    btnDel.type = "button";
-    setIconButton(btnDel, "trash", tr("history.delete"), {
+    const btnMore = document.createElement("button");
+    btnMore.type = "button";
+    setIconButton(btnMore, "moreVertical", tr("history.moreActions"), {
       className: "btn btn-secondary btn-icon",
       align: "right",
     });
-    btnDel.addEventListener("click", () => deleteHistoryItem(item.id));
-    actions.appendChild(btnDel);
+    btnMore.setAttribute("aria-haspopup", "menu");
+    btnMore.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      openHistoryRowMenu(item, btnMore, { scope: "studio" });
+    });
+    actions.appendChild(btnMore);
 
     head.append(meta, actions);
 

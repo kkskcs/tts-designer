@@ -2,7 +2,7 @@
 
 import { CLONE_SIMILARITY_WARN_THRESHOLD, CLONE_STABILITY_PRESETS, PAUSE_PRESETS, STUDIO_PREFS_KEY, state } from "./state.js";
 import { el } from "./dom.js";
-import { apiFetch, appUrl, getLangShortCode, setIconButton, showToast, tr } from "./core.js";
+import { apiFetch, appUrl, confirmDestructiveAction, getLangShortCode, setIconButton, showToast, tr } from "./core.js";
 import { clearActiveJobSession, loadActiveJobSession, refreshActivity, refreshHealth, renderProgressChunks, renderProgressPanel, saveActiveJobSession, scheduleNextPoll, stopChunkPreview, syncGenerateButtonState } from "./jobs.js";
 import { renderVoiceSelect, renderVoicesList, stopReferenceAudio, syncSelectedVoiceCards } from "./voices.js";
 import { loadHistory, renderHistoryList } from "./history.js";
@@ -161,6 +161,13 @@ export function loadStudioPrefs() {
 }
 
 export async function resetBrowserLocalStorage() {
+  const confirmed = await confirmDestructiveAction({
+    title: tr("confirm.resetStorageTitle"),
+    message: tr("confirm.resetStorage"),
+    confirmLabel: tr("browserPrefs.resetBtn"),
+  });
+  if (!confirmed) return;
+
   for (const key of getAppStorageKeys()) {
     try {
       localStorage.removeItem(key);
@@ -391,7 +398,9 @@ export function setPlaygroundMode(mode, { persist = true, syncLangFromVoice = tr
   const isDesign = next === "design";
 
   el.pgTabDesign.setAttribute("aria-selected", String(isDesign));
+  el.pgTabDesign.setAttribute("tabindex", isDesign ? "0" : "-1");
   el.pgTabProfile.setAttribute("aria-selected", String(!isDesign));
+  el.pgTabProfile.setAttribute("tabindex", !isDesign ? "0" : "-1");
   el.pgDesignRow.hidden = !isDesign;
   el.pgProfileRow.hidden = isDesign;
   el.ttsVoice.required = !isDesign;

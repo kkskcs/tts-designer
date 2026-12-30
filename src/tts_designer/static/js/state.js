@@ -49,6 +49,7 @@ export const state = {
   logOpen: true,
   resultDrawerOpen: false,
   cardMenuVoice: null,
+  historyMenuTarget: null,
   activeTab: "studio",
   runtimeSettings: null,
   filters: {

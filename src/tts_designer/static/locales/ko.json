@@ -593,6 +593,14 @@
   "delete.confirm": "'{name}' 보이스 프로필과 연결된 음성·이미지 파일을 모두 삭제할까요?",
   "delete.done": "보이스 '{name}'을(를) 삭제했습니다.",
 
+  "confirm.clearHistoryTitle": "생성 기록 비우기",
+  "confirm.clearHistory": "스튜디오 생성 기록을 모두 삭제할까요?",
+  "confirm.clearHistorySource": "{source} 생성 기록을 모두 삭제할까요?",
+  "confirm.clearHistoryAll": "모든 출처의 생성 기록을 삭제할까요?",
+  "confirm.resetStorageTitle": "로컬 설정 초기화",
+  "confirm.resetStorage": "브라우저에 저장된 모든 화면 설정(필터, 테마, 패널 배치, 선택값)을 초기화할까요?",
+  "history.moreActions": "더보기",
+
   "presets.title": "예시 관리",
   "presets.scriptsTitle": "예시 문장 관리",
   "presets.designsTitle": "목소리 예시 관리",

@@ -11,9 +11,49 @@ export function tr(key, vars) {
 export function showToast(message, isError = false) {
   const toast = document.createElement("div");
   toast.className = isError ? "toast is-error" : "toast";
+  toast.setAttribute("role", isError ? "alert" : "status");
+  toast.setAttribute("aria-live", isError ? "assertive" : "polite");
   toast.textContent = message;
+  const dismiss = () => toast.remove();
+  toast.addEventListener("click", dismiss);
   el.toastRegion.appendChild(toast);
-  setTimeout(() => toast.remove(), 4000);
+  setTimeout(dismiss, isError ? 7000 : 4000);
+}
+
+export function confirmDestructiveAction({
+  title,
+  message,
+  confirmLabel = tr("common.delete"),
+}) {
+  return new Promise((resolve) => {
+    const dialog = el.deleteDialog;
+    if (!dialog) {
+      resolve(false);
+      return;
+    }
+    const prevTitle = el.deleteDialogTitle ? el.deleteDialogTitle.textContent : "";
+    const prevConfirm = el.deleteConfirmLabel ? el.deleteConfirmLabel.textContent : "";
+    if (el.deleteDialogTitle && title != null) {
+      el.deleteDialogTitle.textContent = title;
+    }
+    if (el.deleteDesc) {
+      el.deleteDesc.textContent = message;
+    }
+    if (el.deleteConfirmLabel && confirmLabel != null) {
+      el.deleteConfirmLabel.textContent = confirmLabel;
+    }
+    dialog.returnValue = "";
+    const handleClose = () => {
+      dialog.removeEventListener("close", handleClose);
+      const confirmed = dialog.returnValue === "confirm";
+      dialog.returnValue = "";
+      if (el.deleteDialogTitle) el.deleteDialogTitle.textContent = prevTitle;
+      if (el.deleteConfirmLabel) el.deleteConfirmLabel.textContent = prevConfirm;
+      resolve(confirmed);
+    };
+    dialog.addEventListener("close", handleClose);
+    dialog.showModal();
+  });
 }
 
 export function getBasePath() {

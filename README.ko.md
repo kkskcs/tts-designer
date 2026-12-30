@@ -9,7 +9,7 @@ Apple Silicon(MLX) 환경에서 동작하는 로컬 Voice Studio 및 OpenAI 호�
 
 [English Documentation](./README.md)
 
-https://github.com/user-attachments/assets/5600a245-e3af-4259-8c94-b4d9df0c3797
+https://github.com/user-attachments/assets/097a1302-3dfc-45b7-b989-0c4caa96afa4
 
 ## 핵심 특징
 
@@ -61,7 +61,7 @@ flowchart TD
 - 자연어 지시문(`instructions`)으로 목소리를 오디션(`40어절` 이하, 장문은 클론 프로필로 저장)하거나, 마이크 녹음·오디오 업로드·생성된 음성에서 듀얼 핸들 파형 트리밍과 `mlx-whisper` 자동 전사로 클론 보이스 프로필을 만듭니다. 클론 레퍼런스 WAV 저장 시 앞뒤 무음 트리밍과 선형 RMS 음량 평탄화(`-18 dBFS` 목표, `-1.5 dBFS` 피크 상한)가 자동 적용됩니다.
 - 배포 잠금(`published`)으로 외부 앱에 노출할 프로필(`GET /v1/voices?published=true&ready=true`)을 편집·삭제로부터 보호하고, 레퍼런스 음성과 아바타가 포함된 `.zip` 아카이브로 프로필을 내보내거나 가져옵니다.
 - 샘플링 프리셋(`표현형`, `원본`, `균형형`, `안정형`, `기계적`), 텍스트 정규화, 선택형 `ffmpeg` 후처리(앞뒤 무음 트리밍 + EBU R128 라우드니스 정규화, `target_lufs` 요청 > 프로필 > 전역 설정 우선순위), 클론 화자 유사도(`X-Speaker-Similarity` / `speaker_similarity`) 검증을 지원합니다.
-- 긴 대본은 문장·어절(일본어·중국어는 `budoux` 문절) 기준으로 자동 분할하고, `clone`·`custom_voice`는 `batch_generate` GPU 배치로 병렬 합성한 뒤 크로스페이드와 문장/문단 휴지로 이어붙입니다. 웹 스튜디오는 비동기 Job 폴링으로 동작해 Cloudflare 등 프록시 환경에서도 100초 타임아웃 없이 장문을 생성합니다.
+- 긴 대본은 문장·어절(일본어·중국어는 `budoux` 문절) 기준으로 자동 분할하고, `clone`·`custom_voice`는 `batch_generate` GPU 배치로 병렬 합성한 뒤 크로스페이드와 문장/문단 간격으로 이어붙입니다. 웹 스튜디오는 비동기 Job 폴링으로 동작해 Cloudflare 등 프록시 환경에서도 100초 타임아웃 없이 장문을 생성합니다.
 - `Studio` · `API` · `MCP` 전 채널의 생성 결과를 모으는 `/history` 탭(기본 100개 보관, 실패·취소된 작업의 오류 메시지와 상태 필터 포함)에서 적용 파라미터·소요 시간·단어 타임스탬프 상세 확인, 스튜디오 원클릭 재테스트, 실시간 진행/대기 큐 조회 및 취소를 제공합니다.
 - `src/tts_designer/static/locales/`에 JSON 언어 파일을 추가하면 새 UI 언어를 바로 적용할 수 있습니다(영어·한국어 기본 포함, [새 UI 언어 팩 추가하기](#새-ui-언어-팩-추가하기) 참고).
 
@@ -172,7 +172,7 @@ uv run tts-designer speak "안녕하세요, 로컬 TTS 테스트입니다." --vo
 | `MCP_ENABLED` | `false` | `.env`, 설정 탭 | 서버 내장 Streamable HTTP MCP 엔드포인트(`/mcp`) 활성화 여부입니다. |
 | `NORMALIZE_TEXT`, `TEMPERATURE`, `TOP_P`, `REPETITION_PENALTY` | `true`, `0.9`, `1.0`, `1.05` | `.env`, 설정 탭 | 기본 입력 텍스트 정규화 및 샘플링 파라미터입니다(샘플링 프리셋·프로필·요청별 값으로 오버라이드 가능). |
 | `TRIM_SILENCE`, `NORMALIZE_LOUDNESS`, `TARGET_LUFS` | `false`, `true`, `-16.0` | `.env`, 설정 탭 | 선택형 `ffmpeg` 앞뒤 무음 트리밍과 EBU R128 라우드니스 정규화(`-36 ~ -6 LUFS`, 요청 > 프로필 > 전역 순 적용) 설정입니다. |
-| `AUTO_CHUNK`, `DYNAMIC_BATCH`, `CHUNK_MAX_WORDS`, `CHUNK_BATCH_SIZE`, `CHUNK_MAX_BATCH_SIZE`, `CROSSFADE_MS`, `SENTENCE_PAUSE_MS`, `PARAGRAPH_PAUSE_MS` | `true`, `true`, `25`, `4`, `auto`, `50`, `1000`, `2000` | `.env`, 설정 탭 | 문장 단위 분할, 길이 기반 동적 GPU 배치(RAM 기준 자동 또는 수동 상한), 경계 크로스페이드 및 문장/문단 간 휴지 설정입니다(요청 > `pause_preset` > 프로필 > 전역 순 적용). |
+| `AUTO_CHUNK`, `DYNAMIC_BATCH`, `CHUNK_MAX_WORDS`, `CHUNK_BATCH_SIZE`, `CHUNK_MAX_BATCH_SIZE`, `CROSSFADE_MS`, `SENTENCE_PAUSE_MS`, `PARAGRAPH_PAUSE_MS` | `true`, `true`, `25`, `4`, `auto`, `50`, `1000`, `2000` | `.env`, 설정 탭 | 문장 단위 분할, 길이 기반 동적 GPU 배치(RAM 기준 자동 또는 수동 상한), 경계 크로스페이드 및 문장/문단 간 간격 설정입니다(요청 > `pause_preset` > 프로필 > 전역 순 적용). |
 | `DATA_ROOT` | `./data` | `.env`, 설정 탭 | `tts_designer.db`, `voices/`, `history/`가 저장되는 루트 폴더입니다. 설정 탭에서 경로를 바꾸면 재시작 없이 즉시 리로드됩니다. |
 | `MODEL_CACHE_DIR` | OS 기본값 (`~/.cache/huggingface/hub`) | `.env`, 설정 탭 | Hugging Face 모델 다운로드 및 캐시 경로입니다. `{data_root}/models` 표기를 지원합니다. |
 

@@ -2,7 +2,7 @@
 
 import { VOICE_ID_RE, state } from "./state.js";
 import { el } from "./dom.js";
-import { apiFetch, appUrl, getGenderLabel, getModeLabel, setIconButton, showToast, tr } from "./core.js";
+import { apiFetch, appUrl, confirmDestructiveAction, getGenderLabel, getModeLabel, setIconButton, showToast, tr } from "./core.js";
 import { refreshHealth } from "./jobs.js";
 import { bindWaveformHandles, decodeAudioPeaks, drawDupWaveform, drawScWaveform, updateDupRangeBadge, updateScRangeBadge } from "./trimmer.js";
 import { renderPresetChips, saveStudioPrefs, setPlaygroundMode, syncInstructionsAvailability } from "./studio.js";
@@ -245,7 +245,7 @@ export function getFilteredVoices() {
   const filtered = state.voices.filter((v) => {
     if (rawQ) {
       const tagStr = Array.isArray(v.tags) ? v.tags.join(" ") : "";
-      const genderLabel = v.gender && GENDER_LABELS[v.gender] ? GENDER_LABELS[v.gender] : "";
+      const genderLabel = v.gender ? getGenderLabel(v.gender) : "";
       const hay = `${v.display_name || ""} ${v.name} ${v.description || ""} ${v.speaker || ""} ${v.language || ""} ${genderLabel} ${tagStr}`;
       if (regex) {
         if (!regex.test(hay)) return false;
@@ -686,6 +686,8 @@ export function renderVoicesList() {
       const img = document.createElement("img");
       img.src = appUrl(v.avatar_url);
       img.alt = v.display_name || v.name;
+      img.loading = "lazy";
+      img.decoding = "async";
       avatarBox.appendChild(img);
     } else {
       const label = (v.display_name || v.name || "?").trim();
@@ -1714,29 +1716,23 @@ export async function handleSaveVoice(e) {
 
 /* ---------- Delete Voice Dialog ---------- */
 
-export function openDeleteDialog(name) {
-  state.pendingDeleteVoice = name;
-  el.deleteDesc.textContent = tr("delete.confirm", { name });
-  el.deleteDialog.showModal();
-}
-
-el.deleteDialog.addEventListener("close", async () => {
-  const action = el.deleteDialog.returnValue;
-  el.deleteDialog.returnValue = "";
-  const target = state.pendingDeleteVoice;
-  state.pendingDeleteVoice = null;
-
-  if (action !== "confirm" || !target) return;
+export async function openDeleteDialog(name) {
+  const confirmed = await confirmDestructiveAction({
+    title: tr("delete.title"),
+    message: tr("delete.confirm", { name }),
+    confirmLabel: tr("common.delete"),
+  });
+  if (!confirmed) return;
   try {
-    await apiFetch(`admin/voices/${encodeURIComponent(target)}`, {
+    await apiFetch(`admin/voices/${encodeURIComponent(name)}`, {
       method: "DELETE",
     });
-    showToast(tr("delete.done", { name: target }));
+    showToast(tr("delete.done", { name }));
     await loadVoices();
   } catch (err) {
     showToast(err.message, true);
   }
-});
+}
 
 /* ---------- Tab Switching & Studio Collapse ---------- */
 

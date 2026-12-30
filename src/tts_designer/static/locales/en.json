@@ -593,6 +593,14 @@
   "delete.confirm": "Delete '{name}' and all associated audio/image files?",
   "delete.done": "Deleted voice '{name}'.",
 
+  "confirm.clearHistoryTitle": "Clear History",
+  "confirm.clearHistory": "Delete all studio generation history items?",
+  "confirm.clearHistorySource": "Delete all {source} history items?",
+  "confirm.clearHistoryAll": "Delete all generation history across all sources?",
+  "confirm.resetStorageTitle": "Reset Local Storage",
+  "confirm.resetStorage": "Reset all saved browser preferences (filters, theme, panel layout, and selections)?",
+  "history.moreActions": "More actions",
+
   "presets.title": "Manage Presets",
   "presets.scriptsTitle": "Manage Script Presets",
   "presets.designsTitle": "Manage Voice Presets",

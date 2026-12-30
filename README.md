@@ -9,7 +9,7 @@
 
 [한국어 문서 (Korean)](./README.ko.md)
 
-https://github.com/user-attachments/assets/5600a245-e3af-4259-8c94-b4d9df0c3797
+https://github.com/user-attachments/assets/097a1302-3dfc-45b7-b989-0c4caa96afa4
 
 ## Why tts-designer
 

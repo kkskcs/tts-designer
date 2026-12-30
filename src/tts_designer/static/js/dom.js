@@ -360,8 +360,16 @@ export const el = {
   btnSubmitSc: document.getElementById("btn-submit-sc"),
 
   deleteDialog: document.getElementById("delete-dialog"),
+  deleteDialogTitle: document.getElementById("delete-dialog-title"),
   deleteForm: document.getElementById("delete-form"),
   deleteDesc: document.getElementById("delete-dialog-desc"),
+  deleteConfirmLabel: document.getElementById("delete-dialog-confirm-label"),
+
+  historyRowMenu: document.getElementById("history-row-menu"),
+  btnHistMenuClone: document.getElementById("btn-hist-menu-clone"),
+  btnHistMenuDownload: document.getElementById("btn-hist-menu-download"),
+  btnHistMenuTimings: document.getElementById("btn-hist-menu-timings"),
+  btnHistMenuDelete: document.getElementById("btn-hist-menu-delete"),
 
   toastRegion: document.getElementById("toast-region"),
   appTooltip: document.getElementById("app-tooltip"),

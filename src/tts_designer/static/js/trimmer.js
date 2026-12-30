@@ -42,19 +42,29 @@ export function renderWaveformCanvas(
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
+  const cs = getComputedStyle(canvas);
+  const accent = cs.getPropertyValue("--accent").trim() || "#2563eb";
+  const accentHover = cs.getPropertyValue("--accent-hover").trim() || "#1d4ed8";
+  const muted = cs.getPropertyValue("--fg-subtle").trim() || "#94a3b8";
+  const isDark = document.documentElement.dataset.theme === "dark";
+  const outsideShade = isDark ? "rgba(0, 0, 0, 0.32)" : "rgba(15, 23, 42, 0.10)";
+  const selShade = isDark ? "rgba(96, 165, 250, 0.22)" : "rgba(37, 99, 235, 0.16)";
+  const danger = cs.getPropertyValue("--danger").trim() || "#dc2626";
+  const onPrimary = cs.getPropertyValue("--on-primary").trim() || "#ffffff";
+
   const dur = duration || 0;
   let x1 = 0;
   let x2 = 0;
   if (dur > 0) {
     x1 = Math.max(0, Math.min(w, (start / dur) * w));
     x2 = Math.max(x1, Math.min(w, (end / dur) * w));
-    ctx.fillStyle = "rgba(15, 23, 42, 0.10)";
+    ctx.fillStyle = outsideShade;
     if (x1 > 0) ctx.fillRect(0, 0, x1, h);
     if (x2 < w) ctx.fillRect(x2, 0, w - x2, h);
 
-    ctx.fillStyle = "rgba(37, 99, 235, 0.16)";
+    ctx.fillStyle = selShade;
     ctx.fillRect(x1, 0, x2 - x1, h);
-    ctx.fillStyle = "#2563eb";
+    ctx.fillStyle = accent;
     ctx.fillRect(x1, 0, Math.max(0, x2 - x1), 2);
     ctx.fillRect(x1, h - 2, Math.max(0, x2 - x1), 2);
   }
@@ -66,11 +76,11 @@ export function renderWaveformCanvas(
       const x = i * barW;
       const t = dur > 0 ? ((i + 0.5) / peaks.length) * dur : 0;
       const inSel = dur > 0 && t >= start && t <= end;
-      ctx.fillStyle = inSel ? "#2563eb" : "#94a3b8";
+      ctx.fillStyle = inSel ? accent : muted;
       ctx.fillRect(x + 0.5, (h - barH) / 2, Math.max(1.5, barW - 1.5), barH);
     }
   } else {
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = muted;
     ctx.font = "12px sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(tr("trim.loading"), w / 2, h / 2 + 4);
@@ -78,13 +88,13 @@ export function renderWaveformCanvas(
 
   if (dur > 0 && (isPlaying || currentTime > 0)) {
     const cx = Math.max(0, Math.min(w, (currentTime / dur) * w));
-    ctx.fillStyle = "#dc2626";
+    ctx.fillStyle = danger;
     ctx.fillRect(cx - 1, 0, 2, h);
   }
 
   if (dur > 0) {
     const drawHandle = (hx, isActive) => {
-      ctx.fillStyle = isActive ? "#1d4ed8" : "#2563eb";
+      ctx.fillStyle = isActive ? accentHover : accent;
       ctx.fillRect(Math.max(0, Math.min(w - 2.5, hx - 1.25)), 0, 2.5, h);
 
       const gw = 12;
@@ -95,13 +105,13 @@ export function renderWaveformCanvas(
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(gx, gy, gw, gh, 4);
-      ctx.fillStyle = isActive ? "#1d4ed8" : "#2563eb";
+      ctx.fillStyle = isActive ? accentHover : accent;
       ctx.fill();
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = "#ffffff";
+      ctx.strokeStyle = onPrimary;
       ctx.stroke();
 
-      ctx.fillStyle = "#ffffff";
+      ctx.fillStyle = onPrimary;
       ctx.fillRect(gx + 3.5, gy + 8, 1.5, gh - 16);
       ctx.fillRect(gx + 7, gy + 8, 1.5, gh - 16);
       ctx.restore();
@@ -123,6 +133,7 @@ export function bindWaveformHandles({
   setActiveHandle,
 }) {
   const HANDLE_HIT_PX = 14;
+  const TOUCH_HIT_PX = 22;
   const DRAG_THRESHOLD_PX = 4;
 
   let dragMode = null;
@@ -142,10 +153,11 @@ export function bindWaveformHandles({
     return ratio * dur;
   };
 
-  const hitTest = (clientX) => {
+  const hitTest = (clientX, pointerType = "mouse") => {
     const rect = canvas.getBoundingClientRect();
     const dur = getDuration() || 0;
     if (!dur || rect.width <= 0) return "seek";
+    const hitPx = pointerType === "touch" ? TOUCH_HIT_PX : HANDLE_HIT_PX;
     const px = clientX - rect.left;
     const start = Number(startInput.value) || 0;
     const end = Number(endInput.value) || 0;
@@ -153,15 +165,15 @@ export function bindWaveformHandles({
     const x2Px = (end / dur) * rect.width;
     const d1 = Math.abs(px - x1Px);
     const d2 = Math.abs(px - x2Px);
-    if (d1 <= HANDLE_HIT_PX || d2 <= HANDLE_HIT_PX) {
+    if (d1 <= hitPx || d2 <= hitPx) {
       return d1 <= d2 ? "start" : "end";
     }
     if (px > x1Px && px < x2Px) return "move";
     return "seek";
   };
 
-  const updateHover = (clientX) => {
-    const hit = hitTest(clientX);
+  const updateHover = (clientX, pointerType = "mouse") => {
+    const hit = hitTest(clientX, pointerType);
     const nextHandle = hit === "start" || hit === "end" ? hit : null;
     canvas.style.cursor =
       hit === "start" || hit === "end" ? "ew-resize" : hit === "move" ? "grab" : "pointer";
@@ -183,7 +195,7 @@ export function bindWaveformHandles({
   canvas.addEventListener("pointerdown", (ev) => {
     const dur = getDuration() || 0;
     if (!dur) return;
-    dragMode = hitTest(ev.clientX);
+    dragMode = hitTest(ev.clientX, ev.pointerType);
     downX = ev.clientX;
     moved = false;
     origStart = clamp(Number(startInput.value) || 0, 0, dur);
@@ -207,7 +219,7 @@ export function bindWaveformHandles({
     const dur = getDuration() || 0;
     if (!dur) return;
     if (!dragMode) {
-      updateHover(ev.clientX);
+      updateHover(ev.clientX, ev.pointerType);
       return;
     }
 
@@ -254,6 +266,7 @@ export function bindWaveformHandles({
 
   canvas.addEventListener("pointerup", endDrag);
   canvas.addEventListener("pointercancel", endDrag);
+  canvas.addEventListener("lostpointercapture", endDrag);
 }
 
 export function drawTrimWaveform() {

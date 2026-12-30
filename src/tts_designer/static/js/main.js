@@ -44,6 +44,7 @@ export function switchTab(tabName, { push = true } = {}) {
     if (!btn || !panel) continue;
     const active = key === valid;
     btn.setAttribute("aria-selected", String(active));
+    btn.setAttribute("tabindex", active ? "0" : "-1");
     panel.hidden = !active;
   }
 
@@ -215,6 +216,23 @@ export async function init() {
   el.tabBtnHistory?.addEventListener("click", () => switchTab("history"));
   el.tabBtnApi.addEventListener("click", () => switchTab("api"));
   el.tabBtnSettings.addEventListener("click", () => switchTab("settings"));
+
+  for (const tablist of document.querySelectorAll('[role="tablist"]')) {
+    tablist.addEventListener("keydown", (ev) => {
+      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+      const idx = tabs.indexOf(document.activeElement);
+      if (idx === -1) return;
+      let next = idx;
+      if (ev.key === "ArrowRight") next = (idx + 1) % tabs.length;
+      else if (ev.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+      else if (ev.key === "Home") next = 0;
+      else if (ev.key === "End") next = tabs.length - 1;
+      else return;
+      ev.preventDefault();
+      tabs[next].focus();
+      tabs[next].click();
+    });
+  }
 
   el.btnCancelCurrentJob?.addEventListener("click", () => {
     if (state.activeJobId) cancelJobById(state.activeJobId);
@@ -543,6 +561,9 @@ export async function init() {
 
   el.voicesList.addEventListener("scroll", () => {
     if (el.voiceCardMenu?.matches(":popover-open")) el.voiceCardMenu.hidePopover();
+  });
+  el.historyList?.addEventListener("scroll", () => {
+    if (el.historyRowMenu?.matches(":popover-open")) el.historyRowMenu.hidePopover();
   });
   el.btnCardMenuPublish?.addEventListener("click", () => {
     const target = state.cardMenuVoice;
