@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/097a1302-3dfc-45b7-b989-0c4caa96afa4
 
 1. 기본 내장 Qwen3-TTS 스피커(`CustomVoice`)를 바로 쓰거나, 스튜디오에서 자연어 지시문으로 새 목소리를 오디션(`VoiceDesign`)하고 샘플을 잘라 클론 프로필로 고정(**배포** 잠금)한 뒤, HTTP API(`/v1/*`)와 MCP(`/mcp`)에서 계속 재사용합니다.
 2. 오디션 과정 자체를 LLM 에이전트에게 맡길 수 있습니다. `/mcp`를 연결하면 에이전트가 지시문 작성, 오디션 생성, 오디오 직접 청취·검증, 클론 프로필 저장까지 스스로 반복 처리합니다.
-3. 번들 스킬(`tts-voice-casting`, 레퍼런스 영상·음성 기반 `tts-voice-street-casting`, 대본 즉시 합성 `tts-run`)을 쓰면 채팅 한 줄로 보이스 캐스팅부터 나레이션 생성까지 간단하게 실행할 수 있습니다.
+3. 번들 스킬(`tts-voice-casting`, 음향 계측·프롬프트 추출 `tts-voice-scout`, 레퍼런스 기반 `tts-voice-street-casting`, 대본 즉시 합성 `tts-run`)을 쓰면 채팅 한 줄로 음향 프로파일링부터 보이스 캐스팅, 나레이션 생성까지 간단하게 실행할 수 있습니다.
 
 | 사용 방식 | 추천 용도 | 진입점 |
 |---|---|---|
@@ -131,7 +131,8 @@ tts-designer MCP로 차분한 30대 남성 다큐 내레이터 목소리를 오�
 | 스킬 | 역할 | 문서 |
 |---|---|---|
 | `tts-voice-casting` | 자연어 뉘앙스 기반 오디션, 직접 청취, 클론 프로필 저장 | [skills/tts-voice-casting/SKILL.md](./skills/tts-voice-casting/SKILL.md) |
-| `tts-voice-street-casting` | 레퍼런스 영상·오디오 분석 후 반복 오디션으로 새 오리지널 프로필 캐스팅 | [skills/tts-voice-street-casting/SKILL.md](./skills/tts-voice-street-casting/SKILL.md) |
+| `tts-voice-scout` | 레퍼런스 영상·오디오의 음향 수치(`ref_profile.json`) 및 `VoiceDesign` 프롬프트 추출 (단독 실행) | [skills/tts-voice-scout/SKILL.md](./skills/tts-voice-scout/SKILL.md) |
+| `tts-voice-street-casting` | 레퍼런스 음향 계측 후 수치·청취 하이브리드 오디션으로 새 오리지널 프로필 캐스팅 | [skills/tts-voice-street-casting/SKILL.md](./skills/tts-voice-street-casting/SKILL.md) |
 | `tts-run` | 대본과 프로필 ID(또는 목소리 묘사)로 완성 오디오·타임스탬프 즉시 생성 | [skills/tts-run/SKILL.md](./skills/tts-run/SKILL.md) |
 
 ## 상세 문서

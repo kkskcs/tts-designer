@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/097a1302-3dfc-45b7-b989-0c4caa96afa4
 
 1. Use built-in Qwen3-TTS speakers (`CustomVoice`) immediately, design a new voice from a prompt (`VoiceDesign`), or trim an audio sample in Studio, lock the winning 12-15s take as a `clone` profile with `Publish`, and reuse it across HTTP API (`/v1/*`) and MCP (`/mcp`).
 2. Delegate the audition loop to an LLM agent over `/mcp`: the agent writes prompts, runs auditions, listens to the audio, retries until clean, and saves the clone profile automatically.
-3. Run bundled skills (`tts-voice-casting`, `tts-voice-street-casting`, `tts-run`) to cast a new voice or synthesize a script with timestamps from a single chat request.
+3. Run bundled skills (`tts-voice-casting`, `tts-voice-scout`, `tts-voice-street-casting`, `tts-run`) to scout vocal metrics, cast a new voice, or synthesize a script with timestamps from a single chat request.
 
 | Mode | Best for | Entry point |
 |---|---|---|
@@ -131,7 +131,8 @@ Using tts-designer MCP, audition a calm 30s male documentary voice, listen until
 | Skill | Workflow | Definition |
 |---|---|---|
 | `tts-voice-casting` | Natural-language brief, VoiceDesign audition, audio review, and clone profile locking | [skills/tts-voice-casting/SKILL.md](./skills/tts-voice-casting/SKILL.md) |
-| `tts-voice-street-casting` | Reference video/audio analysis and iterative auditions to cast a clean original voice | [skills/tts-voice-street-casting/SKILL.md](./skills/tts-voice-street-casting/SKILL.md) |
+| `tts-voice-scout` | Standalone acoustic metric extraction (`ref_profile.json`) and `VoiceDesign` prompt generation | [skills/tts-voice-scout/SKILL.md](./skills/tts-voice-scout/SKILL.md) |
+| `tts-voice-street-casting` | Reference video/audio profiling and hybrid numeric/listening auditions for a clean original voice | [skills/tts-voice-street-casting/SKILL.md](./skills/tts-voice-street-casting/SKILL.md) |
 | `tts-run` | Script + profile ID (or voice description) to finished audio with optional timestamps | [skills/tts-run/SKILL.md](./skills/tts-run/SKILL.md) |
 
 ## Documentation

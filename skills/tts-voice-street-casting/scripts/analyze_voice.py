@@ -1,0 +1,1 @@
+../../tts-voice-scout/scripts/analyze_voice.py
