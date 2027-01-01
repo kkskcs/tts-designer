@@ -176,6 +176,11 @@
   .drawer-mobile-close {
     display: inline-flex;
   }
+
+  .panel-playground .form-footer {
+    position: static;
+    padding-bottom: 0;
+  }
 }
 
 @media (max-width: 768px) {
@@ -250,6 +255,11 @@
     width: auto !important;
     min-width: 0;
     max-width: none;
+  }
+
+  .history-tab-filters #hist-tab-page-size {
+    flex: 0 0 88px;
+    max-width: 88px;
   }
 
   .history-player-bar {
@@ -394,6 +404,11 @@
 @media (max-width: 440px) {
   .topbar-tabs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: var(--radius);
+  }
+
+  .topbar-tabs .tab-btn {
+    border-radius: var(--radius-sm);
   }
 }
 
@@ -418,10 +433,27 @@
   }
 
   .voice-avatar {
-    width: 64px;
-    min-height: 64px;
-    font-size: 18px;
+    width: 56px;
+    height: 56px;
+    min-height: 56px;
+    aspect-ratio: 1 / 1;
+    align-self: flex-start;
+    font-size: 16px;
     border-radius: 10px;
+  }
+
+  .voice-avatar.is-published:not(:has(img)) {
+    padding-bottom: 16px;
+  }
+
+  .voice-name {
+    font-size: 15px;
+    word-break: keep-all;
+  }
+
+  .pg-controls-row select,
+  .pg-controls-row input {
+    padding-inline: 9px;
   }
 
   .voice-card-bottom {
@@ -560,6 +592,13 @@
   .btn-add-voice {
     min-height: 38px;
     height: auto;
+  }
+
+  .filter-toolbar .filter-btn,
+  .filter-toolbar #btn-reset-filters {
+    min-width: 34px;
+    min-height: 38px;
+    height: 38px;
   }
 
   .history-tab-filters {

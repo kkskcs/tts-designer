@@ -1,5 +1,6 @@
 /* Voice Multi-Filter Toolbar & Popover Menus */
 .voice-filters {
+  container: voice-filters / inline-size;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -14,6 +15,23 @@
   flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+}
+
+@container voice-filters (inline-size < 470px) {
+  .filter-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .filter-toolbar input[type="search"] {
+    flex: 1 1 calc(100% - 70px);
+  }
+
+  .filter-toolbar .filter-btn,
+  .filter-toolbar #btn-reset-filters {
+    flex: 1 1 0;
+    min-width: 32px;
+    width: auto;
+  }
 }
 
 .filter-toolbar input[type="search"] {
