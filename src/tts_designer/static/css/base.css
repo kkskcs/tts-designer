@@ -18,6 +18,7 @@
   --border-strong: light-dark(#cbd5e1, #3b4a63);
   --primary: #dc2626;
   --primary-hover: #b91c1c;
+  --primary-fg: light-dark(#dc2626, #f87171);
   --on-primary: #ffffff;
   --accent: light-dark(#2563eb, #60a5fa);
   --accent-fg: light-dark(#1d4ed8, #93c5fd);
@@ -46,6 +47,30 @@ html {
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--fg);
+}
+
+input,
+textarea {
+  caret-color: var(--accent);
+}
+
+.panel-scroll-body,
+#studio-col-right .voices-list,
+.panel-log .activity-log,
+.panel-tab-body,
+.history-table-wrap,
+.drawer-result-scroll,
+.drawer-history-pane .history-list,
+.catalog-pre,
+.live-jobs-list,
+.tab-col-stack {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 body {

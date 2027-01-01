@@ -38,7 +38,7 @@
 }
 
 .req {
-  color: var(--primary);
+  color: var(--primary-fg);
 }
 
 .help-text,
@@ -181,7 +181,8 @@ select:user-invalid {
   font: inherit;
   font-size: 11.5px;
   line-height: 1.25;
-  padding: 3px 9px;
+  min-height: 24px;
+  padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface-muted);
@@ -438,8 +439,8 @@ select:user-invalid {
 
 .btn-danger-outline {
   background: transparent;
-  color: var(--primary);
-  border-color: var(--primary);
+  color: var(--primary-fg);
+  border-color: var(--primary-fg);
 }
 
 .btn-danger-outline:hover:not(:disabled) {

@@ -823,8 +823,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: none;
   border-radius: 999px;
@@ -853,7 +853,7 @@
 }
 
 .badge-err {
-  color: var(--primary);
+  color: var(--primary-fg);
 }
 
 .voice-card-bottom {

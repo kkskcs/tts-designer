@@ -40,8 +40,8 @@
 }
 
 #pg-tab-design[aria-selected="true"] {
-  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
-  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary-fg) 45%, var(--border));
+  color: var(--primary-fg);
 }
 
 .pg-mode-box {
@@ -224,7 +224,7 @@
   }
 
   .vs-opt-warn {
-    color: var(--primary);
+    color: var(--primary-fg);
     font-size: 12px;
     white-space: nowrap;
     flex-shrink: 0;

@@ -71,13 +71,11 @@
 .live-job-row.is-running {
   background: color-mix(in srgb, var(--accent-soft) 75%, var(--surface));
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-  box-shadow: inset 3px 0 0 var(--accent-solid);
 }
 
 .live-job-row.is-cancelling {
   background: color-mix(in srgb, var(--warn) 10%, var(--surface));
   border-color: color-mix(in srgb, var(--warn) 50%, var(--border));
-  box-shadow: inset 3px 0 0 var(--warn);
 }
 
 .live-job-row.is-queued {
