@@ -145,6 +145,13 @@ Using tts-designer MCP, audition a calm 30s male documentary voice, listen until
 | [docs/backends.md](./docs/backends.md) | Implementing custom `InferenceBackend` engines (CUDA / ROCm / CPU) |
 | [skills/README.md](./skills/README.md) | Installing bundled skills globally for Antigravity, Claude Code, and Codex |
 
+## Responsible use
+
+> [!WARNING]
+> Do not clone or upload anyone's voice without their explicit consent. Even when you generate an original or similar-sounding voice from text prompts (`VoiceDesign`, `tts-voice-casting`, `tts-voice-street-casting`), do not impersonate real people, produce deceptive or fraudulent audio, or pass synthetic speech off as a real person's recording.
+
+You are responsible for checking local laws, rights of publicity, and platform AI disclosure rules before publishing generated audio. Review the upstream model documentation and notices for [Qwen3-TTS on GitHub](https://github.com/QwenLM/Qwen3-TTS) and [Qwen3-TTS-12Hz-1.7B-Base on Hugging Face](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base).
+
 ## License
 
 Source code is licensed under the [MIT License](./LICENSE). Downloaded model weights and external binaries follow their own licenses: Qwen3-TTS and `budoux` (Apache-2.0), Whisper / MLX / `mlx-audio` / `mlx-whisper` (MIT), and `ffmpeg` (LGPL / GPL).

@@ -145,6 +145,13 @@ tts-designer MCP로 차분한 30대 남성 다큐 내레이터 목소리를 오�
 | [docs/backends.ko.md](./docs/backends.ko.md) | 커스텀 `InferenceBackend` 구현 가이드 (CUDA / ROCm / CPU) |
 | [skills/README.ko.md](./skills/README.ko.md) | Antigravity · Claude Code · Codex용 전역 스킬 설치 안내 |
 
+## 윤리적 사용 및 주의사항
+
+> [!WARNING]
+> 당사자의 명시적인 동의 없이 타인의 목소리를 무단으로 복제하거나 업로드하지 마세요. 텍스트 프롬프트나 스타일 캐스팅(`VoiceDesign`, `tts-voice-casting`, `tts-voice-street-casting`)으로 비슷한 느낌의 새 목소리를 생성하더라도, 특정 실존 인물을 사칭하거나 실제 인물의 녹음인 것처럼 오인하게 만드는 용도로 사용해서는 안 됩니다.
+
+생성한 음성을 공개하거나 배포할 때는 관련 법령, 퍼블리시티권, 각 플랫폼의 AI 생성물 표기 정책을 반드시 확인해야 합니다. 업스트림 모델의 안내와 라이선스는 [Qwen3-TTS GitHub](https://github.com/QwenLM/Qwen3-TTS)와 [Qwen3-TTS-12Hz-1.7B-Base Hugging Face](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base)에서 확인할 수 있습니다.
+
 ## 라이선스
 
 소스코드는 [MIT License](./LICENSE)로 배포됩니다. 런타임에 내려받는 모델과 외부 바이너리는 각각의 라이선스를 따릅니다: Qwen3-TTS 및 `budoux` (Apache-2.0), Whisper / MLX / `mlx-audio` / `mlx-whisper` (MIT), `ffmpeg` (LGPL / GPL).
